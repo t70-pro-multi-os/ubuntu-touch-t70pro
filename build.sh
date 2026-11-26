@@ -59,10 +59,11 @@ export RUST_PATH
 export KBUILD_GENDWARFKSYMS_STABLE=1
 
 # halium-generic-adaptation-build-tools main, which builds natively on arm64
-# hosts, plus host pahole and Rust toolchain options
-# (deviceinfo_kernel_host_pahole, RUST_PATH). The GKI branch the Halium 16
-# reference port builds with (personal/notkit/build-kleaf-modules) has no
-# arm64 host support, and this port needs none of its additions.
+# hosts, with the GKI vendor module support of the branch the Halium 16
+# reference port builds with (personal/notkit/build-kleaf-modules: extra
+# kernel repositories, config fragments, external module trees), plus host
+# pahole and Rust toolchain options (deviceinfo_kernel_host_pahole,
+# RUST_PATH).
 BUILD_TOOLS="${BUILD_TOOLS:-https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools.git}"
 BUILD_TOOLS_BRANCH="${BUILD_TOOLS_BRANCH:-t70pro}"
 [ -d build ] || git clone -b "$BUILD_TOOLS_BRANCH" "$BUILD_TOOLS" build

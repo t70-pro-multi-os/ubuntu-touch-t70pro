@@ -35,8 +35,9 @@ else the vendor ships is used from the device's own partitions at run time.
   stock vendor modules. The C symbols are identical to the stock set;
   Rust modules (rust_binder) come from this build.
 - Build tools: [halium-generic-adaptation-build-tools](https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools),
-  branch `t70pro`. This is upstream `main` plus `deviceinfo_kernel_host_pahole`
-  and `RUST_PATH`.
+  branch `t70pro`. This is upstream `main` with the vendor module support of
+  the `personal/notkit/build-kleaf-modules` branch, plus
+  `deviceinfo_kernel_host_pahole` and `RUST_PATH`.
 - Boot ramdisk: Halium's initramfs-tools-halium (`dynparts`), as the build
   tools fetch it.
 - Halium 16 GSI and recovery: `host/build-halium.sh` builds them in a Halium
