@@ -42,6 +42,7 @@ deviceinfo_vendor_boot_partition_size="67108864"
 
 deviceinfo_rootfs_image_sector_size="4096"
 deviceinfo_halium_version="16"
+deviceinfo_ubuntu_touch_release="26.04-1.x"
 # The logical system_a in super (10 GiB, about 3.9 GB used by stock).
 deviceinfo_system_partition_size="4500M"
 
