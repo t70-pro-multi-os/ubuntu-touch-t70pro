@@ -31,6 +31,11 @@ deviceinfo_bootimg_os_version="16"
 deviceinfo_bootimg_os_patch_level="2026-08"
 deviceinfo_bootimg_has_init_boot_partition="true"
 deviceinfo_ramdisk_compression="lz4"
+# From extract-files.sh (stock V1.08 vendor_boot and dtbo).
+deviceinfo_bootimg_prebuilt_dtb="stock/dtb"
+deviceinfo_prebuilt_dtbo="stock/dtbo.img"
+deviceinfo_vendor_bootconfig_path="stock/bootconfig"
+deviceinfo_vendor_boot_partition_size="67108864"
 
 deviceinfo_rootfs_image_sector_size="4096"
 deviceinfo_halium_version="16"
