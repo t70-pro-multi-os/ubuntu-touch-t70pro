@@ -1,0 +1,2 @@
+# SD cards: use the full request size the host allows
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTRS{type}=="SD", ATTR{queue/max_sectors_kb}="$attr{queue/max_hw_sectors_kb}"

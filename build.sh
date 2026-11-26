@@ -27,13 +27,32 @@ if [ "$(uname -m)" = aarch64 ]; then
     mkdir -p "$BUILD_DIR/downloads/linux-arm64"
     ln -sfn "$clang" "$BUILD_DIR/downloads/linux-arm64/clang-r536225"
 fi
+# uMTP-Responder serves MTP for usb-moded's mtp modes (overlay
+# etc/usb-moded); the Volla ports ship a binary of it, this port builds it.
+umtprd_tag=umtprd-1.6.8
+umtprd_commit=149efca9d5e236171e770938174a6064edbf44f7
+if [ ! -x "$here/overlay/system/usr/bin/umtprd" ]; then
+    umtprd_src="$here/$BUILD_DIR/downloads/uMTP-Responder"
+    [ -d "$umtprd_src" ] || git clone -q --depth 1 -b "$umtprd_tag" \
+        https://github.com/viveris/uMTP-Responder.git "$umtprd_src"
+    [ "$(git -C "$umtprd_src" rev-parse HEAD)" = "$umtprd_commit" ] || {
+        echo "uMTP-Responder $umtprd_tag is not $umtprd_commit" >&2; exit 1; }
+    umtprd_cc=gcc
+    [ "$(uname -m)" = aarch64 ] || umtprd_cc=aarch64-linux-gnu-gcc
+    make -C "$umtprd_src" CC="$umtprd_cc"
+    install -D -m 0755 "$umtprd_src/umtprd" "$here/overlay/system/usr/bin/umtprd"
+fi
+
 RUST_PATH="$("$here/host/prepare-kernel-rust.sh" | tail -n 1)"
 export RUST_PATH
 # Symbol CRCs from DWARF, stable as in the stock GKI build.
 export KBUILD_GENDWARFKSYMS_STABLE=1
 
-# halium-generic-adaptation-build-tools main, plus host pahole and Rust
-# toolchain options (deviceinfo_kernel_host_pahole, RUST_PATH).
+# halium-generic-adaptation-build-tools main, which builds natively on arm64
+# hosts, plus host pahole and Rust toolchain options
+# (deviceinfo_kernel_host_pahole, RUST_PATH). The GKI branch the Halium 16
+# reference port builds with (personal/notkit/build-kleaf-modules) has no
+# arm64 host support, and this port needs none of its additions.
 BUILD_TOOLS="${BUILD_TOOLS:-https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools.git}"
 BUILD_TOOLS_BRANCH="${BUILD_TOOLS_BRANCH:-t70pro}"
 [ -d build ] || git clone -b "$BUILD_TOOLS_BRANCH" "$BUILD_TOOLS" build

@@ -1,0 +1,16 @@
+# Teclast T70 Pro properties over Halium's empty prop.halium.
+
+# Mali GLES directly instead of MediaTek's MEOW wrapper (stock
+# ro.hardware.egl=meow), as on the Volla Tablet (mimir, also MT6789).
+ro.hardware.egl=mali
+
+# Camera orientation for qtubuntu-camera (Qt's sensor orientation). The HAL
+# reports Android's SENSOR_ORIENTATION (back 90, front 270, back aux 90)
+# against stock Android's natural orientation, the panel turned by
+# ro.surface_flinger.primary_display_orientation=ORIENTATION_270 (portrait).
+# Lomiri uses the panel itself as its primary orientation (Landscape), so
+# the viewfinder and photos came out turned by 90 degrees (2026-11-26).
+# Against the panel, Qt's orientation is (360 - android - 270) mod 360.
+aal.camera.orientations.0=0
+aal.camera.orientations.1=180
+aal.camera.orientations.2=0

@@ -1,0 +1,305 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Network-based location for lomiri-location-service on the T70 Pro.
+
+Stock Android finds the tablet from nearby Wi-Fi access points and the
+serving cell. Ubuntu Touch has no such provider; lomiri-location-service only
+has GPS and a remote::Provider slot for out-of-process providers. This is one,
+on the system bus as dev.t70pro.NetworkLocation, implementing
+com.lomiri.remote.Service.Provider. It looks positions up with BeaconDB
+(https://beacondb.net, the open successor of the Mozilla Location Service).
+
+It only sends anything while the location service's "report Wi-Fi and cell
+ids" state is on (WifiAndCellIdReportingState::on, the service property
+DoesReportCellAndWifiIds), the switch Ubuntu Touch keeps for online location
+services, and only while a client wants position updates. Access points whose
+SSID ends in "_nomap" are never sent. The log has counts and accuracy only:
+no access point addresses, cell ids or coordinates.
+"""
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+NAME = "dev.t70pro.NetworkLocation"
+PATH = "/dev/t70pro/NetworkLocation"
+IFACE = "com.lomiri.remote.Service.Provider"
+PROPS = "org.freedesktop.DBus.Properties"
+URL = "https://api.beacondb.net/v1/geolocate"
+USER_AGENT = "t70-network-location/1 (Ubuntu Touch)"
+INTERVAL_S = 30
+REUSE_S = 300
+
+# com::lomiri::location enums (provider.h, wifi_and_cell_reporting_state.h).
+FEATURE_POSITION = 1
+REQUIRES_CELL_NETWORK = 2
+REQUIRES_DATA_NETWORK = 4
+REPORTING_ON = 0
+
+RADIO = {"gsm": "gsm", "edge": "gsm", "umts": "wcdma", "hspa": "wcdma",
+         "hsdpa": "wcdma", "hsupa": "wcdma", "lte": "lte", "nr": "nr"}
+
+
+def log(*words):
+    print(*words, flush=True)
+
+
+def first_value(args):
+    for arg in args:
+        try:
+            return int(arg)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def wifi_access_points(bus, now_boot):
+    nm = bus.get_object("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager")
+    found = []
+    for device_path in dbus.Interface(nm, "org.freedesktop.NetworkManager").GetDevices():
+        device = bus.get_object("org.freedesktop.NetworkManager", device_path)
+        props = dbus.Interface(device, PROPS)
+        if int(props.Get("org.freedesktop.NetworkManager.Device", "DeviceType")) != 2:
+            continue
+        for ap_path in props.Get("org.freedesktop.NetworkManager.Device.Wireless", "AccessPoints"):
+            ap = dbus.Interface(bus.get_object("org.freedesktop.NetworkManager", ap_path), PROPS)
+            values = ap.GetAll("org.freedesktop.NetworkManager.AccessPoint")
+            ssid = bytes(values.get("Ssid", b""))
+            if ssid.endswith(b"_nomap"):
+                continue
+            last_seen = int(values.get("LastSeen", -1))
+            if last_seen < 0 or now_boot - last_seen > 120:
+                continue
+            strength = int(values.get("Strength", 0))
+            found.append({
+                "macAddress": str(values["HwAddress"]).lower(),
+                "signalStrength": strength // 2 - 100,
+                "frequency": int(values.get("Frequency", 0)),
+            })
+    return found
+
+
+def serving_cells(bus):
+    manager = dbus.Interface(bus.get_object("org.ofono", "/"), "org.ofono.Manager")
+    cells = []
+    for path, props in manager.GetModems():
+        if "org.ofono.NetworkRegistration" not in props.get("Interfaces", []):
+            continue
+        reg = dbus.Interface(bus.get_object("org.ofono", path), "org.ofono.NetworkRegistration").GetProperties()
+        if str(reg.get("Status")) not in ("registered", "roaming"):
+            continue
+        radio = RADIO.get(str(reg.get("Technology", "")))
+        try:
+            cell = {
+                "radioType": radio,
+                "mobileCountryCode": int(reg["MobileCountryCode"]),
+                "mobileNetworkCode": int(reg["MobileNetworkCode"]),
+                "locationAreaCode": int(reg["LocationAreaCode"]),
+                "cellId": int(reg["CellId"]),
+            }
+        except (KeyError, ValueError):
+            continue
+        if radio:
+            cells.append(cell)
+    return cells
+
+
+def lookup(wifi, cells):
+    """Returns (latitude, longitude, accuracy in metres) or None."""
+    body = {"considerIp": False}
+    if len(wifi) >= 2:
+        body["wifiAccessPoints"] = wifi
+    if cells:
+        body["cellTowers"] = cells
+    if len(body) == 1:
+        return None
+    request = urllib.request.Request(
+        URL, data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as reply:
+            data = json.load(reply)
+    except urllib.error.HTTPError as error:
+        log(f"lookup: HTTP {error.code}")
+        return None
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        log(f"lookup failed: {type(error).__name__}")
+        return None
+    location = data.get("location", {})
+    if "lat" not in location or "lng" not in location:
+        return None
+    return float(location["lat"]), float(location["lng"]), float(data.get("accuracy", 1000.0))
+
+
+class Provider(dbus.service.Object):
+    def __init__(self, bus):
+        super().__init__(bus, PATH)
+        self.bus = bus
+        self.running = False
+        # The location service starts after this provider and tells it only
+        # about changes, so the worker reads the state before each lookup.
+        self.reporting = False
+        self.busy = False
+        self.last = None   # (inputs, result, monotonic time)
+        GLib.timeout_add_seconds(INTERVAL_S, self.tick)
+        log("ready")
+
+    def read_reporting_state(self):
+        try:
+            service = self.bus.get_object("com.lomiri.location.Service", "/com/lomiri/location/Service")
+            return bool(dbus.Interface(service, PROPS).Get(
+                "com.lomiri.location.Service", "DoesReportCellAndWifiIds"))
+        except dbus.DBusException as error:
+            log(f"reporting state unknown ({error.get_dbus_name()}); off")
+            return False
+
+    # Engine queries.
+    @dbus.service.method(IFACE, out_signature="b")
+    def MatchesCriteria(self, *args):
+        return True
+
+    @dbus.service.method(IFACE, out_signature="b")
+    def Supports(self, *args):
+        return first_value(args) == FEATURE_POSITION
+
+    @dbus.service.method(IFACE, out_signature="b")
+    def Requires(self, *args):
+        return first_value(args) in (REQUIRES_CELL_NETWORK, REQUIRES_DATA_NETWORK)
+
+    @dbus.service.method(IFACE)
+    def OnWifiAndCellIdReportingStateChanged(self, *args):
+        self.reporting = first_value(args) == REPORTING_ON
+        log(f"reporting {'on' if self.reporting else 'off'}")
+        if self.reporting and self.running:
+            self.tick()
+
+    @dbus.service.method(IFACE)
+    def OnReferenceLocationChanged(self, *args):
+        pass
+
+    @dbus.service.method(IFACE)
+    def OnReferenceHeadingChanged(self, *args):
+        pass
+
+    @dbus.service.method(IFACE)
+    def OnReferenceVelocityChanged(self, *args):
+        pass
+
+    @dbus.service.method(IFACE)
+    def StartPositionUpdates(self, *args):
+        self.running = True
+        log("position updates started")
+        self.tick()
+
+    @dbus.service.method(IFACE)
+    def StopPositionUpdates(self, *args):
+        self.running = False
+        log("position updates stopped")
+
+    @dbus.service.method(IFACE)
+    def StartHeadingUpdates(self, *args):
+        pass
+
+    @dbus.service.method(IFACE)
+    def StopHeadingUpdates(self, *args):
+        pass
+
+    @dbus.service.method(IFACE)
+    def StartVelocityUpdates(self, *args):
+        pass
+
+    @dbus.service.method(IFACE)
+    def StopVelocityUpdates(self, *args):
+        pass
+
+    # Position as Codec<Position> writes it: latitude and longitude in degrees,
+    # then optional altitude, horizontal and vertical accuracy, each a flag
+    # followed by the value when present.
+    @dbus.service.signal(IFACE, signature="ddbbdb")
+    def PositionChanged(self, latitude, longitude, has_altitude, has_horizontal, horizontal, has_vertical):
+        pass
+
+    @dbus.service.signal(IFACE, signature="d")
+    def HeadingChanged(self, heading):
+        pass
+
+    @dbus.service.signal(IFACE, signature="d")
+    def VelocityChanged(self, velocity):
+        pass
+
+    def properties(self):
+        return {
+            "HasPosition": True, "HasVelocity": False, "HasHeading": False,
+            "RequiresSatellites": False, "RequiresCellNetwork": True,
+            "RequiresDataNetwork": True, "RequiresMonetarySpending": False,
+            "ArePositionUpdatesRunning": self.running,
+            "AreHeadingUpdatesRunning": False, "AreVelocityUpdatesRunning": False,
+        }
+
+    @dbus.service.method(PROPS, in_signature="ss", out_signature="v")
+    def Get(self, interface, name):
+        return dbus.Boolean(self.properties()[str(name)])
+
+    @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        return {k: dbus.Boolean(v) for k, v in self.properties().items()}
+
+    def tick(self):
+        if self.running and not self.busy:
+            self.busy = True
+            threading.Thread(target=self.update, daemon=True).start()
+        return True
+
+    def update(self):
+        try:
+            reporting = self.read_reporting_state()
+            if reporting != self.reporting:
+                log(f"reporting {'on' if reporting else 'off'}")
+            self.reporting = reporting
+            if not reporting:
+                return
+            wifi = wifi_access_points(self.bus, time.clock_gettime(time.CLOCK_BOOTTIME))
+            cells = serving_cells(self.bus)
+            inputs = (tuple(sorted(a["macAddress"] for a in wifi)),
+                      tuple(sorted(json.dumps(c, sort_keys=True) for c in cells)))
+            now = time.monotonic()
+            if self.last and self.last[0] == inputs and now - self.last[2] < REUSE_S:
+                result = self.last[1]
+            else:
+                result = lookup(wifi, cells)
+                self.last = (inputs, result, now)
+                log(f"lookup: {len(wifi)} access points, {len(cells)} cells, "
+                    + (f"accuracy {result[2]:.0f} m" if result else "no position"))
+            if result:
+                GLib.idle_add(self.emit_position, result)
+        except dbus.DBusException as error:
+            log(f"update failed: {error.get_dbus_name()}")
+        finally:
+            self.busy = False
+
+    def emit_position(self, result):
+        if self.running and self.reporting:
+            latitude, longitude, accuracy = result
+            self.PositionChanged(dbus.Double(latitude), dbus.Double(longitude),
+                                 False, True, dbus.Double(accuracy), False)
+        return False
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    name = dbus.service.BusName(NAME, bus, do_not_queue=True)
+    provider = Provider(bus)
+    loop = GLib.MainLoop()
+    loop.run()
+    del name, provider
+
+
+if __name__ == "__main__":
+    main()

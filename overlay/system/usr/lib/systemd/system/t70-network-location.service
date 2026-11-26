@@ -1,0 +1,22 @@
+# Network-based location for lomiri-location-service (t70-network-location.py).
+[Unit]
+Description=T70 network location provider (BeaconDB)
+After=dbus.service
+Before=lomiri-location-service.service
+
+[Service]
+Type=dbus
+BusName=dev.t70pro.NetworkLocation
+ExecStart=/usr/libexec/t70pro/network-location
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

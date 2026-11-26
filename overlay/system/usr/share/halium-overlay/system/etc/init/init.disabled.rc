@@ -1,0 +1,55 @@
+# Halium's init.disabled.rc with the services Ubuntu Touch owns on the T70.
+#
+# Copyright (C) 2020 - Dreemurrs Embedded Labs
+#
+# These services are disabled due to them being unnecessary critical process
+# and crash loop.
+
+service lmkd lmkd_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+service vendor.audio-hal-2-0 android.hardware.audio@2.0-service_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+service vendor.audio-hal android.hardware.audio.service_DISABLED
+    disabled
+    oneshot
+    override
+
+service vendor.usb-hal-1-1 android.hardware.usb@1.1-service_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+service vendor.usb-hal-1-2 android.hardware.usb@1.2-service_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+# Disable console as it conflicts with the rootfs console
+service console /system/bin/sh_HYBRIS_DISABLED
+    disabled
+    override
+
+# T70: PulseAudio loads the vendor audio HAL in its own process
+# (module-droid-card, with module-droid-hidl serving Android). The Android 16
+# AIDL service starts with class hal and creates the MediaTek speech driver
+# at once, holding the single-open /dev/ccci_aud, so PulseAudio's speech path
+# got EBUSY and calls had no voice (2026-11-26). The HIDL HALs before Android
+# 13 opened the hardware only for a client.
+service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio.service-aidl.mediatek_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override
+
+# T70: usb-moded sets up the USB gadget through configfs. The AIDL gadget HAL
+# aborts with "configfs setup not done yet" every few seconds, and each
+# restart dropped ADB (2026-11-26).
+service vendor.usb_gadget_default /vendor/bin/hw/android.hardware.usb.gadget_HYBRIS_DISABLED
+    disabled
+    oneshot
+    override

@@ -1,0 +1,6 @@
+# The Himax panel (mtk-tpd) reports portrait coordinates, X 0..1399 and
+# Y 0..2239, while the display scans out 2240x1400. Measured on 2026-11-25
+# with the keyboard along the bottom edge: top left is (1399, 0), bottom
+# left (0, 0), bottom right (0, 2239). Screen x = touch y and screen
+# y = 1 - touch x, libinput's 270 degree matrix.
+ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="mtk-tpd", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1"

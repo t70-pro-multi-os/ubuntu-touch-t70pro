@@ -1,0 +1,27 @@
+# From volla-mimir overlay etc/deviceinfo/devices/mimir.yaml. libdeviceinfo
+# picks the file by ro.product.vendor.device, which is T70Pro on the stock vendor.
+# GridUnit: stock density 280 (189 dpi), 8 * 280 / 160 = 14; mimir's 18 is for
+# its 240 dpi panel.
+# PrimaryOrientation: the panel scans out 2240x1400 upright with the keyboard
+# along the long edge; without it the halium default (Portrait) wins and
+# Lomiri turns the shell sideways (seen 2026-11-25).
+T70Pro:
+  Vendor: Teclast
+  PrettyName: T70 Pro
+  DeviceType: tablet
+  GridUnit: 14
+  PrimaryOrientation: Landscape
+  OfonoPlugin: binder
+  OfonoImplementsIms: true
+  VibrateDurationExtraMs: 30
+  # config: a copy of the stock audio policy in the 1.0 format; the
+  # Android 16 audio HAL keeps reading the stock 7.0 file in /vendor/etc.
+  PulseaudioModulesDroid_ExtraCardArgs: "hw_volume=false rate=48000 config=/usr/share/t70-audio/audio_policy_configuration.xml"
+  FilesystemEncryption: true
+  # The rear LED is on flashlights_cp2155 (stock A: only that driver is bound;
+  # the lm3643 in the device tree has none). Its flashlight_torch sysfs node
+  # wants "type ct part status" and leaves duty and safety timeout unset, so
+  # the LED goes out by itself (B 2026-11-25 kernel log: the driver's work
+  # switched it off again about 100 ms after the sysfs write; no light seen).
+  # The camera HAL programs all three, as on stock.
+  FlashlightBackend: camera-hal

@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+composer=android.hardware.graphics.composer3.IComposer/default
+not_found=0
+timed_out=0
+killed=0
+command_failed=0
+unexpected=0
+last=none
+for attempt in $(seq 1 15); do
+    # Inspect the service reply only if the command itself succeeded.
+    # Never emit raw container output or its stderr into the journal.
+    if reply=$({ timeout -k 0.25s 1s lxc-attach -n android -- /system/bin/service check "$composer"; } 2>/dev/null); then
+        if printf '%s\n' "$reply" | grep -Fxq "Service $composer: found"; then
+            exit 0
+        fi
+        if printf '%s\n' "$reply" | grep -Fxq "Service $composer: not found"; then
+            not_found=$((not_found + 1))
+            last=not-found
+        else
+            unexpected=$((unexpected + 1))
+            last=unexpected-reply
+        fi
+    else
+        status=$?
+        if [ "$status" -eq 124 ]; then
+            timed_out=$((timed_out + 1))
+            last=timeout
+        elif [ "$status" -eq 137 ]; then
+            # SIGKILL can come from timeout escalation or external termination.
+            killed=$((killed + 1))
+            last=killed
+        else
+            command_failed=$((command_failed + 1))
+            last=command-failed
+        fi
+    fi
+    sleep 0.5
+done
+printf 'Android graphics service did not register: %s (last=%s not-found=%d timeout=%d killed=%d command-failed=%d unexpected-reply=%d)\n'     "$composer" "$last" "$not_found" "$timed_out" "$killed" "$command_failed" "$unexpected" >&2
+exit 1
