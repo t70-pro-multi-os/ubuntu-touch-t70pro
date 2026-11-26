@@ -1,0 +1,42 @@
+deviceinfo_name="Teclast T70 Pro"
+deviceinfo_manufacturer="Teclast"
+deviceinfo_codename="t70pro"
+deviceinfo_arch="aarch64"
+
+# GKI android16-6.12-2025-08_r1 (the stock V1.08 kernel's base) with the T70
+# patches, configuration, stock module signer and GKI protection lists.
+deviceinfo_kernel_source="https://git.hanast.dev/lexia/t70pro-kernel.git"
+deviceinfo_kernel_source_branch="android16-6.12-t70pro"
+deviceinfo_kernel_defconfig="t70pro_defconfig t70pro-halium.config"
+# Stock vendor_boot's command line, the Ubuntu Touch system partition, and
+# AppArmor as the major LSM (app confinement).
+deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf"
+deviceinfo_kernel_clang_compile="true"
+deviceinfo_kernel_llvm_compile="true"
+# The stock GKI's compiler: the stock system_dlkm and vendor modules, among
+# them rust_binder.ko, must match the kernel's symbol CRCs.
+deviceinfo_kernel_clang_revision="r536225"
+
+# Stock V1.08 boot images (header v4, init_boot, vendor_boot).
+deviceinfo_flash_pagesize="4096"
+deviceinfo_flash_offset_base="0x0"
+deviceinfo_flash_offset_kernel="0x40000000"
+deviceinfo_flash_offset_ramdisk="0x66f00000"
+deviceinfo_flash_offset_tags="0x47c80000"
+deviceinfo_flash_offset_dtb="0x47c80000"
+deviceinfo_bootimg_qcdt="false"
+deviceinfo_bootimg_header_version="4"
+deviceinfo_bootimg_partition_size="67108864"
+deviceinfo_bootimg_os_version="16"
+deviceinfo_bootimg_os_patch_level="2026-08"
+deviceinfo_bootimg_has_init_boot_partition="true"
+deviceinfo_ramdisk_compression="lz4"
+
+deviceinfo_rootfs_image_sector_size="4096"
+deviceinfo_halium_version="16"
+# The logical system_a in super (10 GiB, about 3.9 GB used by stock).
+deviceinfo_system_partition_size="4500M"
+
+deviceinfo_use_unified_recovery="true"
+# Stock ro.sf.lcd_density 280.
+deviceinfo_unified_recovery_ui_density="xhdpi"
