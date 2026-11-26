@@ -13,9 +13,12 @@ deviceinfo_kernel_defconfig="t70pro_defconfig t70pro-halium.config"
 deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf"
 deviceinfo_kernel_clang_compile="true"
 deviceinfo_kernel_llvm_compile="true"
-# The stock GKI's compiler: the stock system_dlkm and vendor modules, among
-# them rust_binder.ko, must match the kernel's symbol CRCs.
+# The stock GKI's compiler: the stock vendor modules must match the kernel's
+# symbol CRCs (Rust modules, rust_binder.ko, come from this build instead).
+deviceinfo_kernel_clang_branch="llvm-r536225-release"
 deviceinfo_kernel_clang_revision="r536225"
+# The prebuilt arm64 pahole (1.25) stops at 4096 per-CPU variables; this kernel has more.
+deviceinfo_kernel_host_pahole="true"
 
 # Stock V1.08 boot images (header v4, init_boot, vendor_boot).
 deviceinfo_flash_pagesize="4096"
