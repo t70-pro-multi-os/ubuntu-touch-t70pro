@@ -1,0 +1,4 @@
+# Modules the Ubuntu side loads itself, beyond the first stage and
+# system_dlkm sets the rootfs also carries: hci_vhci gives bluebinder its
+# /dev/vhci (bluebinder.service.d/80-t70-vhci.conf).
+hci_vhci.ko

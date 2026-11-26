@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The second stage modules, from the Kleaf dist, laid out as on the stock
+system_dlkm and vendor_dlkm partitions, in the rootfs's Halium overlay store.
+
+  tools/dlkm-modules.py <Kleaf dist> <overlay store>
+
+For each partition, modules/<partition>.modules.load (the stock order) and
+modules/<partition>.modules (what it carries besides) name the modules. They
+go to <overlay store>/<partition>/lib/modules with modules.load, modules.dep
+(absolute /<partition>/lib/modules paths), modules.alias and modules.softdep,
+as on stock, and .halium-override-dir: mount-halium-overlay binds the
+directory over the stock one before the Android container starts, whose
+init.insmod.sh then loads these instead. Unsigned modules lose their debug
+info, as Kleaf strips them for the stock partitions; signed (GKI) modules
+are kept as they are.
+
+Checks that every listed module is in the dist, that the dependencies of a
+partition's modules are in it or loaded by an earlier stage (vendor_boot's
+first stage lists, then system_dlkm), that the whole set resolves its
+symbols against the kernel's System.map, and that unsigned modules use only
+kernel symbols of the KMI symbol list (abi_symbollist.raw, when the dist has
+it): the GKI kernel refuses them the others as protected symbols.
+"""
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+PORT = Path(__file__).resolve().parent.parent
+PARTITIONS = ("system_dlkm", "vendor_dlkm")
+SIGNATURE = b"~Module signature appended~\n"
+
+
+def names(path):
+    if not path.exists():
+        return []
+    return [line.strip() for line in path.read_text().splitlines()
+            if line.strip() and not line.startswith("#")]
+
+
+def strip_tool():
+    if os.environ.get("STRIP"):
+        return os.environ["STRIP"]
+    if shutil.which("llvm-strip"):
+        return "llvm-strip"
+    return "strip" if platform.machine() == "aarch64" else "aarch64-linux-gnu-strip"
+
+
+def depmod(modules, dist, system_map=None):
+    """Index copies of the given modules; returns (dir, deps by name, warnings)."""
+    root = Path(tempfile.mkdtemp())
+    flat = root / "lib/modules/0.0"
+    flat.mkdir(parents=True)
+    for name in modules:
+        data = (dist / name).read_bytes()
+        (flat / name).write_bytes(data)
+        if not data.endswith(SIGNATURE):
+            subprocess.run([strip_tool(), "--strip-debug", str(flat / name)], check=True)
+    args = [shutil.which("depmod") or "/sbin/depmod", "-b", str(root)]
+    if system_map:
+        args += ["-e", "-F", str(system_map)]
+    result = subprocess.run(args + ["0.0"], check=True, capture_output=True, text=True)
+    warnings = [line for line in result.stderr.splitlines() if "modules.order" not in line]
+    deps = {}
+    for line in (flat / "modules.dep").read_text().splitlines():
+        module, _, rest = line.partition(":")
+        deps[Path(module).name] = [Path(d).name for d in rest.split()]
+    return root, deps, warnings
+
+
+def kmi_violations(modules, dist):
+    """Kernel symbols outside the KMI list that unsigned modules use."""
+    kmi = set((dist / "abi_symbollist.raw").read_text().split())
+    kernel = {fields[2] for fields in map(str.split, (dist / "System.map").read_text().splitlines())
+              if len(fields) == 3}
+    nm = shutil.which("llvm-nm") or "nm"
+    exported, used = set(), {}
+    for name in modules:
+        for fields in map(str.split, subprocess.run([nm, str(dist / name)], check=True,
+                                                    capture_output=True, text=True).stdout.splitlines()):
+            if len(fields) == 2 and fields[0] == "U":
+                used.setdefault(name, set()).add(fields[1])
+            elif len(fields) == 3 and fields[2].startswith("__ksymtab_"):
+                exported.add(fields[2].removeprefix("__ksymtab_"))
+    return [f"{name}: {symbol}" for name in modules
+            if not (dist / name).read_bytes().endswith(SIGNATURE)
+            for symbol in sorted(used.get(name, ()))
+            if symbol in kernel and symbol not in exported and symbol not in kmi]
+
+
+def main():
+    dist, store = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    first = (set(names(PORT / "vendor-ramdisk-overlay/lib/modules/modules.load"))
+             | set(names(PORT / "vendor-ramdisk-overlay/lib/modules/modules.load.recovery")))
+    sets = {p: names(PORT / f"modules/{p}.modules.load") + names(PORT / f"modules/{p}.modules")
+            for p in PARTITIONS}
+    everything = sorted(first.union(*sets.values()))
+    missing = [m for m in everything if not (dist / m).is_file()]
+    if missing:
+        sys.exit(f"dlkm-modules: not in {dist}: {' '.join(missing)}")
+
+    # The device's whole module set: dependencies and unresolved symbols.
+    root, deps, warnings = depmod(everything, dist, dist / "System.map")
+    shutil.rmtree(root)
+    unknown = [w for w in warnings if "unknown symbol" in w]
+    if unknown:
+        sys.exit("dlkm-modules: unresolved symbols:\n" + "\n".join(unknown))
+    if (dist / "abi_symbollist.raw").exists():
+        protected = kmi_violations(everything, dist)
+        if protected:
+            sys.exit("dlkm-modules: unsigned modules use kernel symbols outside the KMI list:\n"
+                     + "\n".join(protected))
+    else:
+        print("dlkm-modules: no abi_symbollist.raw in the dist, KMI symbols not checked")
+    loaded = set(first)
+    for m in first:
+        loaded.update(deps.get(m, []))
+
+    for partition in PARTITIONS:
+        modules = sets[partition]
+        own = set(modules)
+        bad = [f"{m} needs {d}" for m in modules for d in deps.get(m, [])
+               if d not in own and d not in loaded]
+        if bad:
+            sys.exit(f"dlkm-modules: {partition}: no earlier stage loads these dependencies:\n"
+                     + "\n".join(bad))
+        root, _, _ = depmod(sorted(own), dist)
+        flat = root / "lib/modules/0.0"
+        out = store / partition / "lib/modules"
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        prefix = f"/{partition}/lib/modules/"
+        for name in sorted(own):
+            shutil.copyfile(flat / name, out / name)
+        dep_lines = []
+        for line in (flat / "modules.dep").read_text().splitlines():
+            module, _, rest = line.partition(":")
+            dep_lines.append(prefix + Path(module).name + ":"
+                             + "".join(" " + prefix + Path(d).name for d in rest.split()))
+        (out / "modules.dep").write_text("".join(line + "\n" for line in dep_lines))
+        for name in ("modules.alias", "modules.softdep"):
+            shutil.copyfile(flat / name, out / name)
+        (out / "modules.load").write_text("".join(m + "\n" for m in names(
+            PORT / f"modules/{partition}.modules.load")))
+        (out / ".halium-override-dir").touch()
+        for path in out.iterdir():
+            path.chmod(0o644)
+        shutil.rmtree(root)
+        loaded |= own
+        print(f"T70_DLKM {partition}: {len(own)} modules, "
+              f"{len(names(PORT / f'modules/{partition}.modules.load'))} in modules.load")
+
+
+if __name__ == "__main__":
+    main()

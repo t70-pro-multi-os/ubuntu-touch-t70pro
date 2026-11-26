@@ -3,8 +3,9 @@
 #
 # Build Android clang r536225 (clang 19.0.1, the T70 Pro stock GKI's compiler)
 # from source on an arm64 host; no native arm64 prebuilt of this revision
-# exists. The kernel must use this revision: the stock vendor modules only
-# load when the kernel's symbol CRCs (gendwarfksyms, from DWARF) match.
+# exists. The kernel tree asks for this revision (CLANG_VERSION in
+# build.config.constants); host/build-kleaf.sh hands it to the Kleaf
+# workspace's prebuilts, and the patched source (lld) with it.
 #   host/build-kernel-clang.sh [prefix]     (default ~/.cache/t70pro/clang-r536225)
 # Sources: llvm-project fc57f88f0074 and the patches toolchain/llvm_android
 # 43ef7af1325b selects for r536225 (PATCHES.json: platform android, version

@@ -12,7 +12,7 @@
 #
 # prepare takes the boot images of out/device_t70pro.tar.xz and lays out
 # what LK hands the kernel for a recovery boot: vendor_boot's ramdisk
-# fragments (the stock first stage modules, then the recovery one, which LK
+# fragments (the first stage modules, then the recovery one, which LK
 # adds only for recovery), init_boot's Halium initrd, and bootconfig without
 # force_normal_boot. The disk is a GPT NVMe drive with a copy of the stock
 # super (e.g. simg2img of the firmware's super.img), an empty ext4 userdata
@@ -24,14 +24,15 @@
 # The recovery gets that from init.recovery.project.rc, which the T70's
 # init.recovery.mt6789.rc imports and the image does not ship; it rides in
 # a copy of the recovery ramdisk in an archive after the image's own. The
-# image is otherwise unchanged. Stock modules for hardware QEMU lacks are
-# kept out with module_blacklist, and androidboot.first_stage_console=2 lets
-# the recovery's first stage init go on past the stock modules that find no
+# image is otherwise unchanged. First stage modules for hardware QEMU lacks
+# are kept out with module_blacklist, and androidboot.first_stage_console=2
+# lets the recovery's first stage init go on past the modules that find no
 # MediaTek hardware in QEMU (it otherwise reboots on the first one).
 #
 # QEMU has no display either, so recovery falls back to its stub UI, which
 # (unlike the screen UI on the device) reboots after 120 s without a key
-# press; run flashes right away, from an image on a local disk.
+# press; run flashes right away, from an image on a local disk. fastbootd's
+# port 5554 is forwarded from the same host port, or from T70_QEMU_PORT.
 #
 # check reads the super back: every logical partition but system_a keeps
 # its extents and contents, and system_a holds the Ubuntu Touch rootfs with
@@ -44,6 +45,7 @@ work="$(realpath -m "${2:?work directory}")"
 mkbootimg_tools="$port/workdir/downloads/android_system_tools_mkbootimg"
 blacklist=scp,btif_drv,mtk_lpm_plat_v1_legacy,mtk_lpm_dbg_mt6789_legacy
 fastboot_port=5554
+host_port="${T70_QEMU_PORT:-$fastboot_port}"
 
 prepare() {
     local super tar="$port/out/device_t70pro.tar.xz" modules name first last
@@ -51,9 +53,8 @@ prepare() {
     rm -rf "$work"
     mkdir -p "$work/boot" "$work/x" "$work/hook/qemu"
     tar -xJf "$tar" -C "$work/x" --wildcards partitions/boot.img partitions/init_boot.img \
-        partitions/vendor_boot.img 'system/usr/lib/modules/*/kernel/drivers/net/mii.ko' \
-        'system/usr/lib/modules/*/kernel/drivers/net/usb/usbnet.ko' \
-        'system/usr/lib/modules/*/kernel/drivers/net/usb/cdc_ether.ko'
+        partitions/vendor_boot.img 'system/usr/lib/modules/*/mii.ko' \
+        'system/usr/lib/modules/*/usbnet.ko' 'system/usr/lib/modules/*/cdc_ether.ko'
     for name in boot init_boot vendor_boot; do
         python3 "$mkbootimg_tools/unpack_bootimg.py" --boot_img "$work/x/partitions/$name.img" \
             --out "$work/boot/$name" > /dev/null
@@ -68,7 +69,7 @@ args = shlex.split(sys.stdin.read())
 print(" ".join(args[i + 1] for i, a in enumerate(args) if a in ("--cmdline", "--vendor_cmdline")))' \
         > "$work/cmdline"
     case "$(od -An -tx1 -N4 "$work/boot/boot/kernel" | tr -d ' ')" in
-        04224d18) lz4 -dc "$work/boot/boot/kernel" > "$work/Image" ;;
+        04224d18|02214c18) lz4 -dc "$work/boot/boot/kernel" > "$work/Image" ;;
         1f8b*) gzip -dc "$work/boot/boot/kernel" > "$work/Image" ;;
         *) cp "$work/boot/boot/kernel" "$work/Image" ;;
     esac
@@ -229,11 +230,11 @@ run() {
         -append "$(cat "$work/cmdline") console=ttyAMA0 earlycon=pl011,mmio32,0x09000000 bootconfig printk.devkmsg=on panic=5 module_blacklist=$blacklist" \
         -drive "if=none,format=raw,file=$work/disk.img,id=d0,cache=unsafe,file.locking=off" -device nvme,serial=t70qemu,drive=d0 \
         -device qemu-xhci,id=xhci -device usb-net,netdev=n0 \
-        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$fastboot_port-:$fastboot_port" \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$host_port-:$fastboot_port" \
         < /dev/null > "$log" 2>&1 &
     qemu=$!
     trap "kill $qemu 2>/dev/null || true" EXIT
-    fb=(fastboot -s "tcp:127.0.0.1:$fastboot_port")
+    fb=(fastboot -s "tcp:127.0.0.1:$host_port")
     for _ in $(seq 120); do
         kill -0 $qemu 2>/dev/null || { echo "FAIL: QEMU stopped"; tail -40 "$log"; exit 1; }
         ! grep -aq "Kernel panic" "$log" || { echo "FAIL: kernel panic"; grep -a -B5 -A20 "Kernel panic" "$log" | head -60; exit 1; }
@@ -311,7 +312,11 @@ PY
     local sys="$work/unpacked/system_a.img" path ok=1
     for path in /var/lib/lxc/android/android-rootfs.img /etc/deviceinfo/devices/T70Pro.yaml \
                 /usr/share/halium-overlay/system/etc/prop.halium /usr/bin/umtprd /usr/bin/lomiri \
-                /usr/share/halium-overlay/system/etc/init/init.disabled.rc; do
+                /usr/share/halium-overlay/system/etc/init/init.disabled.rc \
+                /usr/share/halium-overlay/system_dlkm/lib/modules/modules.load \
+                /usr/share/halium-overlay/system_dlkm/lib/modules/rust_binder.ko \
+                /usr/share/halium-overlay/vendor_dlkm/lib/modules/modules.load \
+                /usr/share/halium-overlay/vendor_dlkm/lib/modules/modules.dep; do
         if sudo debugfs -R "stat $path" "$sys" 2>/dev/null | grep -q "Type: regular"; then
             echo "system_a has $path"
         else

@@ -1,0 +1,24 @@
+# Modules the stock vendor_dlkm carries besides those of its modules.load.
+# The vendor's init files load them by name: Wi-Fi, Bluetooth, GPS and
+# connfem (init.wlan_drv.rc, init.bt_drv.rc, init.connfem.rc and the
+# connectivity rc files), touch helpers (init.insmod.touch.cfg); MET and
+# iommu_test are debug modules nothing loads.
+bt_drv_connac1x.ko
+connfem.ko
+gps_drv_stp.ko
+gps_pwr.ko
+iommu_test.ko
+met.ko
+met_backlight_api.ko
+met_emi_api.ko
+met_gpu_adv_api.ko
+met_gpu_api.ko
+met_ipi_api.ko
+met_mcupm_api.ko
+met_scmi_api.ko
+met_sspm_api.ko
+met_vcore_api.ko
+ts_scp_common.ko
+tui-common.ko
+wlan_drv_gen4m_6789.ko
+wmt_chrdev_wifi.ko

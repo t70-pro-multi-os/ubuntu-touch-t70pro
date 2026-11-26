@@ -5,39 +5,59 @@ A Halium 16 GSI port of Ubuntu Touch (26.04-1.x) to the Teclast T70 Pro
 firmware. It follows the standard layout of
 [halium-generic-adaptation-build-tools](https://gitlab.com/ubports/porting/community-ports/halium-generic-adaptation-build-tools)
 ports, with the Volla Phone Quintus (volla-algiz, `halium-16.0`) as the
-reference: the kernel and boot images come from source, Ubuntu Touch's
-rootfs and the Halium GSI go into the logical `system` partition, and the
-device's own stock `vendor`, `vendor_dlkm`, `odm`, `system_dlkm` and
-firmware partitions stay as they are.
+reference. The kernel, every kernel module (GKI and MediaTek vendor drivers)
+and the device tree are built from source; Ubuntu Touch's rootfs and the
+Halium GSI go into the logical `system` partition. The device's own stock
+`vendor`, `odm` and firmware partitions stay as they are, and so do
+`vendor_dlkm` and `system_dlkm`, whose modules the source-built ones replace
+at run time.
 
 ## Contents
 
 | Path | What |
 |---|---|
 | `deviceinfo` | Build and boot parameters for the build tools |
-| `build.sh` | Entry point: toolchain, build tools, kernel, boot images, device tarball |
-| `extract-files.sh` | Takes the stock DTB, DTBO, bootconfig and first stage modules from the stock firmware archive |
-| `host/` | Kernel toolchain: clang r536225 from source on arm64 hosts, Rust 1.82.0 and bindgen |
+| `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
+| `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
+| `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
+| `bootconfig` | Stock vendor_boot's bootconfig |
+| `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
+| `modules/` | The stock second stage module lists of `system_dlkm` and `vendor_dlkm`, and what the Ubuntu side loads |
+| `tools/dlkm-modules.py` | Lays out the second stage modules as on the stock partitions, in the Halium overlay store, and checks the module set against the kernel (dependencies, symbols, KMI list) |
 | `overlay/system/` | Device files for the rootfs (Ubuntu side and `usr/share/halium-overlay` for the Android container) |
 | `ramdisk-recovery-overlay/` | UBports recovery: T70 fstab (operating system partitions only) and USB setup |
-| `tools/dtbo-stylus.py` | Turns on the stylus in the stock DTBO |
+| `tests/qemu-recovery.sh` | The recovery flashing the system under QEMU |
 
-Nothing proprietary is kept here. `extract-files.sh` reads the stock
-pieces the boot images need from Teclast's firmware archive; everything
-else the vendor ships is used from the device's own partitions at run time.
+Nothing proprietary is kept here or used to build. The module lists are the
+stock configuration as text; the modules themselves come from the Kleaf
+build. The vendor's userspace (HALs, firmware) is used from the device's own
+partitions at run time.
 
 ## Sources
 
-- Kernel: [t70pro-kernel](https://git.hanast.dev/lexia/t70pro-kernel), branch
-  `android16-6.12-t70pro`. This is the stock GKI source (android16-6.12,
-  3c4da64) plus Ubuntu Touch's needs (SysV IPC, AppArmor, hci_vhci). It is
-  built with the stock GKI's clang r536225, so its symbol CRCs match the
-  stock vendor modules. The C symbols are identical to the stock set;
-  Rust modules (rust_binder) come from this build.
+- Kernel, modules and device tree: the
+  [t70pro-kleaf-manifest](https://git.hanast.dev/lexia/t70pro-kleaf-manifest),
+  which pins every project to a commit:
+  - [t70pro-kernel](https://git.hanast.dev/lexia/t70pro-kernel), branch
+    `android16-6.12-t70pro`: the stock GKI source (android16-6.12, 3c4da64)
+    plus Ubuntu Touch's needs (SysV IPC, AppArmor, hci_vhci).
+  - MediaTek's MT6789 kernel modules and device tree (`kernel_device_modules-6.12`,
+    `vendor/mediatek/kernel_modules`) from the onn 11" Core GPL release, with
+    the T70 Pro's board drivers, configuration and device tree (the Himax
+    stylus included).
+  - Kleaf (`kernel/build`) and MediaTek's Kleaf rules (`bazel_mgk_rules`),
+    with arm64 host support, and the T70 build entry point (`t70`).
+
+  `host/build-kleaf.sh` builds them with clang r536225 and Rust 1.82.0, the
+  stock GKI's toolchain, built from source on arm64 hosts
+  (`host/build-kernel-clang.sh`, `host/prepare-kernel-rust.sh`). Two stock
+  `vendor_dlkm` modules have no source and are left out: `fpsgo.ko` and
+  `perf_common_v.ko` (MediaTek's performance tuning).
 - Build tools: [halium-generic-adaptation-build-tools](https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools),
   branch `t70pro`. This is upstream `main` with the vendor module support of
   the `personal/notkit/build-kleaf-modules` branch, plus
-  `deviceinfo_kernel_host_pahole` and `RUST_PATH`.
+  `deviceinfo_kernel_host_pahole`, `RUST_PATH` and
+  `deviceinfo_kernel_prebuilt_dir` (a kernel built elsewhere, here with Kleaf).
 - Boot ramdisk: Halium's initramfs-tools-halium (`dynparts`), as the build
   tools fetch it.
 - Halium 16 GSI and recovery: `host/build-halium.sh` builds them in a Halium
@@ -53,23 +73,26 @@ else the vendor ships is used from the device's own partitions at run time.
 
 ## Building
 
-On Ubuntu 26.04 (arm64 or x86_64), with these packages:
+On Ubuntu 26.04 arm64, with these packages:
 
 ```
 sudo apt install bc bison build-essential clang cmake cpio curl fakeroot flex git \
-    kmod libdw-dev libelf-dev libssl-dev lz4 ninja-build pahole python3 unrar \
-    xz-utils android-sdk-libsparse-utils
+    kmod libdw-dev libelf-dev libssl-dev llvm lz4 ninja-build pahole python3 \
+    repo xz-utils android-sdk-libsparse-utils
 ```
 
 ```
-./extract-files.sh "T70Pro(G3D1)_Android 16_V1.08_20260803_ROW_SZ.rar"
+host/build-kleaf.sh
 ./build.sh -b workdir -o out
 ```
 
-On arm64 hosts the first run builds clang r536225 from source (about an
-hour), since no arm64 prebuilt of that revision exists. x86_64 hosts use
-AOSP's prebuilt from `llvm-r536225-release`. Both are cached under
-`~/.cache/t70pro`.
+`host/build-kleaf.sh` syncs the Kleaf workspace into `kleaf/` (or the
+directory given), prepares its arm64 host prebuilts and builds; the result
+is `kleaf/out/mgk_64_k612/dist`, where `deviceinfo_kernel_prebuilt_dir`
+points (`T70_KLEAF_DIST` names another one). The first run builds clang
+r536225 from source (about an hour), since no arm64 prebuilt of that
+revision exists; it is cached under `~/.cache/t70pro`. The manifest has no
+x86_64 host prebuilts, so the Kleaf build runs on arm64 hosts only.
 
 The result is `out/device_t70pro.tar.xz`, which holds the rootfs overlay,
 the kernel modules, and `boot.img`, `init_boot.img`, `vendor_boot.img` and
@@ -78,6 +101,7 @@ the kernel modules, and `boot.img`, `init_boot.img`, `vendor_boot.img` and
 The whole system, from source:
 
 ```
+host/build-kleaf.sh                                  # kernel, modules, device tree
 host/build-halium.sh ~/halium-16 ~/halium-out        # GSI and recovery
 host/build-rootfs.sh ~/rootfs-out                    # Ubuntu Touch rootfs
 T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img ./build.sh -b workdir -o out
@@ -98,14 +122,26 @@ keeps its extents and contents and that `system_a` holds the system.
 
 ## How the device runs
 
-- First stage: the Halium initrd loads the stock first stage modules from
-  `vendor_boot` in the stock order (`modules.load`, `modules.load.recovery`
-  in recovery).
+- Boot images: `boot.img` holds the Kleaf `Image.lz4`, as stock does;
+  `vendor_boot.img` the MT6789 DTB (in the DT table LK expects), stock's
+  bootconfig and the first stage modules; `dtbo.img` is the board overlay.
+- First stage: the Halium initrd loads the source-built first stage modules
+  from `vendor_boot` in the stock order (`modules.load`,
+  `modules.load.recovery` in recovery).
 - Android side: `mount-android-partitions` mounts the stock logical
-  partitions and the modem's NVRAM partitions from the stock fstab. Inside
-  the container, the stock vendor init loads the second stage modules from
-  `system_dlkm` and `vendor_dlkm`, and `ueventd` serves firmware from
-  `/vendor/firmware`, as on stock Android.
+  partitions and the modem's NVRAM partitions from the stock fstab. Before
+  the container starts, `mount-halium-overlay` binds the source-built
+  `system_dlkm` and `vendor_dlkm` module directories from
+  `/usr/share/halium-overlay` over the stock partitions' `lib/modules`
+  (`/system_dlkm` and `/vendor_dlkm` link to their mounts under `/android`).
+  They are laid out as on stock (flat, `modules.load` in the stock order,
+  `modules.dep` with `/vendor_dlkm/lib/modules/...` paths), so the stock
+  vendor init's `init.insmod.sh` loads them as it would the stock ones, and
+  the connectivity rc files find their modules there. `ueventd` serves
+  firmware from `/vendor/firmware`, as on stock Android.
+- Ubuntu side: `/usr/lib/modules` holds the first stage, `system_dlkm` and
+  `hci_vhci` modules (bluebinder's `/dev/vhci`), not the other vendor ones,
+  so udev does not load second stage drivers ahead of the vendor init.
 - Ubuntu Touch owns audio (PulseAudio loads the vendor audio HAL) and the USB
   gadget (usb-moded). The matching Android 16 AIDL services stay disabled
   (`overlay/system/usr/share/halium-overlay/system/etc/init/init.disabled.rc`).
@@ -114,7 +150,8 @@ keeps its extents and contents and that `system_a` holds the system.
 
 ## Status
 
-Everything builds from source on an arm64 host. Under QEMU the recovery
-starts from the stock `super` layout, enters fastbootd and writes the
-system into `system_a`, leaving the stock partitions untouched. The device
-itself has not booted this build yet.
+Everything builds from source on an arm64 host, with no stock binary in the
+boot images or the system. Under QEMU the recovery starts from the stock
+`super` layout, enters fastbootd and writes the system into `system_a`,
+leaving the stock partitions untouched. The device itself has not booted
+this build yet.

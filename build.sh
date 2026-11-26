@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Build the Teclast T70 Pro boot images and device tarball with
-# halium-generic-adaptation-build-tools:
-#   ./extract-files.sh <stock V1.08 firmware .rar>   (once)
+# halium-generic-adaptation-build-tools, from the kernel, modules and device
+# tree host/build-kleaf.sh builds:
+#   host/build-kleaf.sh                    (once, and when the kernel changes)
 #   ./build.sh [-b workdir] [output directory]
+# T70_KLEAF_DIST names a Kleaf dist dir other than deviceinfo's.
 set -e
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 BUILD_DIR=workdir
@@ -15,18 +17,25 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -f "$here/stock/dtb" ] || { echo "Run ./extract-files.sh with the stock V1.08 firmware first." >&2; exit 1; }
 
-# The kernel needs the stock GKI's clang (r536225) so the stock vendor
-# modules match its symbol CRCs, and Rust for rust_binder. The build tools
-# fetch that clang on x86_64 hosts (deviceinfo); on arm64 hosts no prebuilt
-# of this revision exists, so it is built from source and put where the
-# build tools look first.
-if [ "$(uname -m)" = aarch64 ]; then
-    clang="$("$here/host/build-kernel-clang.sh" | tail -n 1)"
-    mkdir -p "$BUILD_DIR/downloads/linux-arm64"
-    ln -sfn "$clang" "$BUILD_DIR/downloads/linux-arm64/clang-r536225"
+# The kernel, every module and the device tree come from the Kleaf dist; the
+# build tools take it as a prebuilt kernel (deviceinfo_kernel_prebuilt_dir).
+if [ -n "${T70_KLEAF_DIST:-}" ]; then
+    KERNEL_PREBUILT_DIR="$(realpath "$T70_KLEAF_DIST")"
+    export KERNEL_PREBUILT_DIR
 fi
+dist="${KERNEL_PREBUILT_DIR:-$here/$(. "$here/deviceinfo" && echo "$deviceinfo_kernel_prebuilt_dir")}"
+[ -f "$dist/Image.lz4" ] || {
+    echo "No Kleaf dist in $dist: run host/build-kleaf.sh, or set T70_KLEAF_DIST." >&2; exit 1; }
+if compgen -G "$here/vendor-ramdisk-overlay/lib/modules/*.ko" > /dev/null; then
+    echo "vendor-ramdisk-overlay/lib/modules has .ko files; it takes only the module lists." >&2
+    exit 1
+fi
+
+# The second stage modules: system_dlkm and vendor_dlkm as on stock, in the
+# Halium overlay store, for the Android container's init.insmod.sh.
+python3 -I "$here/tools/dlkm-modules.py" "$dist" "$here/overlay/system/usr/share/halium-overlay"
+
 # uMTP-Responder serves MTP for usb-moded's mtp modes (overlay
 # etc/usb-moded); the Volla ports ship a binary of it, this port builds it.
 umtprd_tag=umtprd-1.6.8
@@ -53,17 +62,10 @@ if [ -n "${T70_RECOVERY_RAMDISK:-}" ]; then
     fi
 fi
 
-RUST_PATH="$("$here/host/prepare-kernel-rust.sh" | tail -n 1)"
-export RUST_PATH
-# Symbol CRCs from DWARF, stable as in the stock GKI build.
-export KBUILD_GENDWARFKSYMS_STABLE=1
-
 # halium-generic-adaptation-build-tools main, which builds natively on arm64
 # hosts, with the GKI vendor module support of the branch the Halium 16
-# reference port builds with (personal/notkit/build-kleaf-modules: extra
-# kernel repositories, config fragments, external module trees), plus host
-# pahole and Rust toolchain options (deviceinfo_kernel_host_pahole,
-# RUST_PATH).
+# reference port builds with (personal/notkit/build-kleaf-modules), plus
+# deviceinfo_kernel_prebuilt_dir for a kernel built elsewhere.
 BUILD_TOOLS="${BUILD_TOOLS:-https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools.git}"
 BUILD_TOOLS_BRANCH="${BUILD_TOOLS_BRANCH:-t70pro}"
 [ -d build ] || git clone -b "$BUILD_TOOLS_BRANCH" "$BUILD_TOOLS" build

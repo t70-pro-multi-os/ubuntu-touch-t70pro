@@ -1,7 +1,8 @@
 /workdir/
 /out/
 /ota/
-/stock/
-/vendor-ramdisk-overlay/lib/modules/
 /build/
+/kleaf/
 /overlay/system/usr/bin/umtprd
+/overlay/system/usr/share/halium-overlay/system_dlkm/
+/overlay/system/usr/share/halium-overlay/vendor_dlkm/

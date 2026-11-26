@@ -3,22 +3,19 @@ deviceinfo_manufacturer="Teclast"
 deviceinfo_codename="t70pro"
 deviceinfo_arch="aarch64"
 
-# GKI android16-6.12-2025-08_r1 (the stock V1.08 kernel's base) with the T70
-# patches, configuration, stock module signer and GKI protection lists.
-deviceinfo_kernel_source="https://git.hanast.dev/lexia/t70pro-kernel.git"
-deviceinfo_kernel_source_branch="android16-6.12-t70pro"
-deviceinfo_kernel_defconfig="t70pro_defconfig t70pro-halium.config"
+# The kernel (GKI android16-6.12-2025-08_r1 with the T70 patches and
+# configuration), all its modules and the device tree, built from source with
+# Kleaf by host/build-kleaf.sh (build.sh takes T70_KLEAF_DIST instead).
+deviceinfo_kernel_prebuilt_dir="kleaf/out/mgk_64_k612/dist"
+# As stock boot.img
+deviceinfo_kernel_image_name="Image.lz4"
+# The modules the rootfs gets, and the vendor ramdisk its own from: the
+# first stage lists, system_dlkm's and what the Ubuntu side loads itself.
+# The second stage sets go to the Halium overlay store (tools/dlkm-modules.py).
+deviceinfo_kernel_modules_list="vendor-ramdisk-overlay/lib/modules/modules.load vendor-ramdisk-overlay/lib/modules/modules.load.recovery modules/system_dlkm.modules.load modules/rootfs.modules"
 # Stock vendor_boot's command line, the Ubuntu Touch system partition, and
 # AppArmor as the major LSM (app confinement).
 deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf"
-deviceinfo_kernel_clang_compile="true"
-deviceinfo_kernel_llvm_compile="true"
-# The stock GKI's compiler: the stock vendor modules must match the kernel's
-# symbol CRCs (Rust modules, rust_binder.ko, come from this build instead).
-deviceinfo_kernel_clang_branch="llvm-r536225-release"
-deviceinfo_kernel_clang_revision="r536225"
-# The prebuilt arm64 pahole (1.25) stops at 4096 per-CPU variables; this kernel has more.
-deviceinfo_kernel_host_pahole="true"
 
 # Stock V1.08 boot images (header v4, init_boot, vendor_boot).
 deviceinfo_flash_pagesize="4096"
@@ -34,10 +31,11 @@ deviceinfo_bootimg_os_version="16"
 deviceinfo_bootimg_os_patch_level="2026-08"
 deviceinfo_bootimg_has_init_boot_partition="true"
 deviceinfo_ramdisk_compression="lz4"
-# From extract-files.sh (stock V1.08 vendor_boot and dtbo).
-deviceinfo_bootimg_prebuilt_dtb="stock/dtb"
-deviceinfo_prebuilt_dtbo="stock/dtbo.img"
-deviceinfo_vendor_bootconfig_path="stock/bootconfig"
+# The MT6789 base DTB in a DT table, as LK expects it in vendor_boot; the
+# board overlay is the dist's dtbo.img.
+deviceinfo_dtb="mt6789.dtb"
+# Stock vendor_boot's bootconfig.
+deviceinfo_vendor_bootconfig_path="bootconfig"
 deviceinfo_vendor_boot_partition_size="67108864"
 
 deviceinfo_rootfs_image_sector_size="4096"

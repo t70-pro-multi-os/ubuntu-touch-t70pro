@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Rust for the T70 kernel (CONFIG_RUST, rust_binder) on an arm64 host: the
-# rust-lang 1.82.0 toolchain the stock GKI's Android Rust is based on, with
-# rust-src, and bindgen 0.69.5 built from crates.io.
+# rust-lang 1.82.0 toolchain the stock GKI's Android Rust is based on
+# (RUSTC_VERSION in the kernel's build.config.constants), with rust-src, and
+# bindgen 0.69.5 built from crates.io. host/build-kleaf.sh hands it to the
+# Kleaf workspace's prebuilts.
 #   host/prepare-kernel-rust.sh [prefix]     (default ~/.cache/t70pro/rust-1.82.0)
 set -euo pipefail
 version=1.82.0
