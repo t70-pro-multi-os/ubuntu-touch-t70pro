@@ -37,8 +37,17 @@ else the vendor ships is used from the device's own partitions at run time.
 - Build tools: [halium-generic-adaptation-build-tools](https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools),
   branch `t70pro`. This is upstream `main` plus `deviceinfo_kernel_host_pahole`
   and `RUST_PATH`.
-- Boot ramdisk: Halium's initramfs-tools-halium (`dynparts`), recovery:
-  UBports unified recovery, both as the build tools fetch them.
+- Boot ramdisk: Halium's initramfs-tools-halium (`dynparts`), as the build
+  tools fetch it.
+- Halium 16 GSI and recovery: `host/build-halium.sh` builds them in a Halium
+  16 tree (github.com/Halium/android `halium-16.0`; on arm64 hosts with the
+  LineagePorts host changes). The GSI is the generic `halium_arm64`, packed
+  as UBports' CI packs it. The recovery is the UBports recovery from the
+  `halium-16.0` port of halium_bootable_recovery, in place of the Halium 14
+  one the build tools download.
+- Rootfs: `host/build-rootfs.sh` builds Ubuntu Touch 26.04-1.x with UBports'
+  rootfs-builder-debos recipe, from a branch whose recipes also run without
+  fakemachine.
 - uMTP-Responder 1.6.8 for MTP, built from source by `build.sh`.
 
 ## Building
@@ -65,6 +74,27 @@ The result is `out/device_t70pro.tar.xz`, which holds the rootfs overlay,
 the kernel modules, and `boot.img`, `init_boot.img`, `vendor_boot.img` and
 `dtbo.img` under `partitions/`.
 
+The whole system, from source:
+
+```
+host/build-halium.sh ~/halium-16 ~/halium-out        # GSI and recovery
+host/build-rootfs.sh ~/rootfs-out                    # Ubuntu Touch rootfs
+T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img ./build.sh -b workdir -o out
+host/build-system-image.sh ~/rootfs-out/ubuntu-touch-android9plus-rootfs-arm64.tar.gz \
+    ~/halium-out/halium_halium_arm64.tar.xz
+```
+
+`out/system.img` (sparse) goes into the logical `system_a` partition; the
+recovery's fastbootd resizes it within the free space of `super`.
+
+## Testing
+
+`tests/qemu-recovery.sh` boots the boot images under QEMU in recovery mode
+with a copy of the stock V1.08 `super` (simg2img of the firmware's
+`super.img`), lets the recovery's fastbootd take `fastboot flash system_a
+out/system.img` over TCP, and checks that every other logical partition
+keeps its extents and contents and that `system_a` holds the system.
+
 ## How the device runs
 
 - First stage: the Halium initrd loads the stock first stage modules from
@@ -83,6 +113,7 @@ the kernel modules, and `boot.img`, `init_boot.img`, `vendor_boot.img` and
 
 ## Status
 
-The boot images and the device tarball build from source. Installing to
-the internal storage, and the system image that goes with it, are not
-done yet.
+Everything builds from source on an arm64 host. Under QEMU the recovery
+starts from the stock `super` layout, enters fastbootd and writes the
+system into `system_a`, leaving the stock partitions untouched. The device
+itself has not booted this build yet.

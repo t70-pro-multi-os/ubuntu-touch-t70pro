@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The Halium 16 pieces of the system image, built from source as UBports'
+# generic_arm64 CI job does: the GSI (halium_arm64, lunch
+# lineage_halium_arm64-bp4a-userdebug) packed like its build-tarball.sh, and
+# the UBports recovery on Halium 16, which the CI does not build yet.
+#   host/build-halium.sh <Halium 16 tree> <output directory>
+# Writes halium_halium_arm64.tar.xz (system/var/lib/lxc/android/
+# android-rootfs.img, shrunk to its minimum) and ramdisk-recovery.img.
+#
+# The tree is a Halium 16 checkout (github.com/Halium/android halium-16.0,
+# with the arm64 host changes of LineagePorts/android when built on arm64).
+# The script puts in device/halium/halium_arm64 and, for bootable/recovery,
+# the halium-16.0 port of halium_bootable_recovery, both pinned.
+set -euo pipefail
+tree="$(realpath "${1:?Halium 16 tree}")"
+out="$(realpath -m "${2:?output directory}")"
+device_rev=8dbc6dc51d521c8e0f89331148a3b13007f58c3c
+recovery_rev=93fd5295127cb0b4620f263263b1dc83112f4139
+
+pin() {
+    local dir="$1" url="$2" branch="$3" rev="$4"
+    [ -d "$dir/.git" ] || git clone -q -b "$branch" "$url" "$dir"
+    git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$branch"
+    git -C "$dir" checkout -q --detach "$rev"
+}
+pin "$tree/device/halium/halium_arm64" https://github.com/Halium/android_device_halium_halium_arm64 \
+    halium-16.0 "$device_rev"
+pin "$tree/bootable/recovery" https://github.com/JamiKettunen/halium_bootable_recovery \
+    halium-16.0 "$recovery_rev"
+
+cd "$tree"
+if [ "$(uname -m)" = aarch64 ]; then
+    # The arm64 host toolchain of LineagePorts' prepare-arm64-host.sh.
+    export LLVM_PREBUILTS_VERSION=clang-r584948b LLVM_RELEASE_VERSION=22 \
+        LLVM_BINDGEN_PREBUILTS_VERSION=clang-r584948b SKIP_ABI_CHECKS=true \
+        THINLTO_USE_MLGO=false ALLOW_MISSING_DEPENDENCIES=true
+fi
+set +u
+source build/envsetup.sh > /dev/null
+lunch lineage_halium_arm64-bp4a-userdebug > /dev/null
+set -u
+m systemimage recoveryramdisk
+
+product="$tree/out/target/product/halium_arm64"
+rm -rf "$out/w"
+mkdir -p "$out/w/partitions" "$out/w/system/var/lib/lxc/android"
+rootfs="$out/w/system/var/lib/lxc/android/android-rootfs.img"
+if file -b0 "$product/system.img" | grep -q "Android sparse image"; then
+    simg2img "$product/system.img" "$rootfs"
+else
+    cp "$product/system.img" "$rootfs"
+fi
+e2fsck -fy "$rootfs" || true
+resize2fs -p -M "$rootfs"
+chmod 755 "$out/w/system"
+rm -f "$out/halium_halium_arm64.tar" "$out/halium_halium_arm64.tar.xz"
+tar -cf "$out/halium_halium_arm64.tar" -C "$out/w" --owner=root --group=root partitions/ system/
+xz --threads=0 -1 "$out/halium_halium_arm64.tar"
+rm -rf "$out/w"
+cp "$product/ramdisk-recovery.img" "$out/ramdisk-recovery.img"
+ls -l "$out"

@@ -43,6 +43,16 @@ if [ ! -x "$here/overlay/system/usr/bin/umtprd" ]; then
     install -D -m 0755 "$umtprd_src/umtprd" "$here/overlay/system/usr/bin/umtprd"
 fi
 
+# The UBports recovery built on Halium 16 (bootable/recovery from the
+# halium-16.0 port of halium_bootable_recovery, target recoveryramdisk of
+# halium_arm64), in place of the Halium 14 one the build tools download.
+if [ -n "${T70_RECOVERY_RAMDISK:-}" ]; then
+    mkdir -p "$here/$BUILD_DIR/downloads"
+    if ! cmp -s "$T70_RECOVERY_RAMDISK" "$here/$BUILD_DIR/downloads/ramdisk-recovery.img"; then
+        cp "$T70_RECOVERY_RAMDISK" "$here/$BUILD_DIR/downloads/ramdisk-recovery.img"
+    fi
+fi
+
 RUST_PATH="$("$here/host/prepare-kernel-rust.sh" | tail -n 1)"
 export RUST_PATH
 # Symbol CRCs from DWARF, stable as in the stock GKI build.
