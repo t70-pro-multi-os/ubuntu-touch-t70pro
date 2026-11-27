@@ -1,0 +1,12 @@
+#!/bin/sh
+# The kernel log and Android's main, system and crash logs of this boot in
+# /userdata/t70-trace, for bugs in the Android side (HALs) that the journal
+# does not show: journald does not read the kernel log (lxc-android-config
+# sets ReadKMsg=no) and Android's logd serves its log to root only. Not the
+# radio log, which carries SIM and subscriber identities.
+d=/userdata/t70-trace
+b=$(date +%Y%m%d-%H%M%S)
+dmesg -w > "$d/kmsg-$b.log" 2>&1 &
+until lxc-info -n android -s 2>/dev/null | grep -q RUNNING; do sleep 2; done
+exec lxc-attach -n android -- /system/bin/logcat -b main,system,crash -v threadtime \
+    > "$d/logcat-$b.log" 2>&1

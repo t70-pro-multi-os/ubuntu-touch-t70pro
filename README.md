@@ -19,6 +19,7 @@ at run time.
 | `deviceinfo` | Build and boot parameters for the build tools |
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
+| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan) from source, as an apt repository for the rootfs |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
@@ -27,6 +28,7 @@ at run time.
 | `overlay/system/` | Device files for the rootfs (Ubuntu side and `usr/share/halium-overlay` for the Android container) |
 | `ramdisk-recovery-overlay/` | UBports recovery: T70 fstab (operating system partitions only) and USB setup |
 | `tests/qemu-recovery.sh` | The recovery flashing the system under QEMU |
+| `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
 
 Nothing proprietary is kept here or used to build. The module lists are the
 stock configuration as text; the modules themselves come from the Kleaf
@@ -70,6 +72,23 @@ partitions at run time.
   rootfs-builder-debos recipe, from a branch whose recipes also run without
   fakemachine.
 - uMTP-Responder 1.6.8 for MTP, built from source by `build.sh`.
+- The T70's packages, built by `host/build-debs.sh` in a clean Ubuntu 26.04
+  chroot with the UBports 26.04-1.x repository, each from a pinned commit:
+  - repowerd: [t70pro-repowerd](https://git.hanast.dev/lexia/t70pro-repowerd),
+    upstream with the binder booster driving the AIDL power HAL (the T70's
+    `android.hardware.power.IPower`), which upstream's build never reaches
+    without deviceinfo configuration.
+  - libhybris: UBports' packaging at a commit with patch 0025 (the EGL ws
+    display shared between surfaceless and default displays; without it
+    QtWebEngine falls back to llvmpipe), which the 26.04-1.x archive does not
+    ship yet.
+  - t70pro-vulkan: [t70pro-vulkan](https://git.hanast.dev/lexia/t70pro-vulkan),
+    the Khronos Vulkan loader diverted in place of libvulkan1-hybris's and the
+    Termux Vulkan wrapper ported to libhybris as an ICD for the stock Mali
+    driver, so that X11 programs get Vulkan too.
+
+  The rootfs recipe adds this repository above the UBports one
+  (`local_apt_repo`) and takes it out of the image afterwards.
 
 ## Building
 
@@ -103,7 +122,8 @@ The whole system, from source:
 ```
 host/build-kleaf.sh                                  # kernel, modules, device tree
 host/build-halium.sh ~/halium-16 ~/halium-out        # GSI and recovery
-host/build-rootfs.sh ~/rootfs-out                    # Ubuntu Touch rootfs
+host/build-debs.sh ~/t70-debs                        # the T70's packages
+host/build-rootfs.sh ~/rootfs-out ~/t70-debs         # Ubuntu Touch rootfs
 T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img ./build.sh -b workdir -o out
 host/build-system-image.sh ~/rootfs-out/ubuntu-touch-android9plus-rootfs-arm64.tar.gz \
     ~/halium-out/halium_halium_arm64.tar.xz
@@ -119,6 +139,13 @@ with a copy of the stock V1.08 `super` (simg2img of the firmware's
 `super.img`), lets the recovery's fastbootd take `fastboot flash system_a
 out/system.img` over TCP, and checks that every other logical partition
 keeps its extents and contents and that `system_a` holds the system.
+
+Bugs on the Android side (the HALs) show in neither the journal nor
+`dmesg` after the fact: journald does not read the kernel log here and
+Android's log is root only. `mkdir /userdata/t70-trace` (as root) turns on
+`t70-trace.service` from the next boot, which writes each boot's kernel log
+and Android's main, system and crash logs (not the radio log, which holds SIM
+identities) there; removing the directory turns it off.
 
 ## How the device runs
 

@@ -1,0 +1,15 @@
+# Off unless /userdata/t70-trace exists: mkdir /userdata/t70-trace (as root,
+# from Ubuntu Touch or from another system with the data partition mounted)
+# turns it on from the next boot, removing the directory turns it off.
+[Unit]
+Description=T70 Pro trace: kernel and Android logs in /userdata/t70-trace
+ConditionPathIsDirectory=/userdata/t70-trace
+After=lxc-android-config.service
+
+[Service]
+ExecStart=/usr/libexec/t70pro/trace
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
