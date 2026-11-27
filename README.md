@@ -19,7 +19,7 @@ at run time.
 | `deviceinfo` | Build and boot parameters for the build tools |
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
-| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan, lomiri-telephony-service) and the OpenStore click from source, as an apt repository for the rootfs |
+| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan, lomiri-telephony-service, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
@@ -93,6 +93,12 @@ partitions at run time.
     port. Upstream skips such a sink; the MediaTek HAL then never opens the
     call path, VoLTE calls end after 10 s ("RTP timeout") and the HAL leaves
     every output stream suspended (no sound until PulseAudio restarts).
+  - Libertine: [t70pro-libertine](https://git.hanast.dev/lexia/t70pro-libertine),
+    upstream with chroot containers extracting the Ubuntu base tarball as
+    before Python 3.14, whose default `data` filter refuses its absolute
+    symlinks ("'etc/alternatives/awk' is a link to an absolute path"); built
+    without upstream's tests, whose CLI test fails on 26.04 with or without
+    the patch.
   - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
     v4.2.0 as a click for ubuntu-touch-26.04-1.x, built as upstream's 26.04
     CI does (Qt 6) with `patches/openstore-app` (the Qt 6 snapd library,

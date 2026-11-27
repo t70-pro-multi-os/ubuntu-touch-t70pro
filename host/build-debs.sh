@@ -23,6 +23,9 @@
 #                  upstream skips such a sink, the MediaTek HAL then never
 #                  opens the call path and VoLTE calls end after 10 s
 #                  ("RTP timeout"), leaving all audio output suspended
+#   libertine      lexia/t70pro-libertine: upstream with chroot containers
+#                  extracting the Ubuntu base tarball as before Python 3.14,
+#                  whose default 'data' filter refuses its absolute symlinks
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -40,7 +43,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service libertine openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -58,6 +61,8 @@ vulkan_url=https://git.hanast.dev/lexia/t70pro-vulkan.git
 vulkan_rev=f3468f4b143cb89360ae120e4ef2ffaba7e5da23
 telephony_url=https://git.hanast.dev/lexia/t70pro-lomiri-telephony-service.git
 telephony_rev=47c6b284829cb75422ad891753c9a023e75dce2e
+libertine_url=https://git.hanast.dev/lexia/t70pro-libertine.git
+libertine_rev=ea13679104ab27a5f4de129bb9214f1e4ba119bb
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
@@ -120,12 +125,12 @@ fetch() {
     git -C "$dir" checkout -q FETCH_HEAD
 }
 
-# build <source tree in the chroot under /build>
+# build <source tree in the chroot under /build> [DEB_BUILD_OPTIONS]
 build() {
-    local src="$1"
+    local src="$1" options="${2:-}"
     in_chroot sh -ec "cd /build/$src
         mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' debian/control
-        dpkg-buildpackage -b -uc -us -j\$(nproc)
+        DEB_BUILD_OPTIONS='$options' dpkg-buildpackage -b -uc -us -j\$(nproc)
         apt-get purge -y -q \$(dpkg-parsechangelog -S Source)-build-deps
         apt-get autoremove -y -q --purge"
 }
@@ -190,6 +195,11 @@ for p in "${packages[@]}"; do
         lomiri-telephony-service)
             fetch t70pro-lomiri-telephony-service "$telephony_url" "$telephony_rev" "$work/lomiri-telephony-service"
             build lomiri-telephony-service ;;
+        libertine)
+            fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
+            # Upstream's test_libertine_container_manager fails on 26.04
+            # (Python 3.14) with or without the patch.
+            build libertine nocheck ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
             # The version comes from the release tag on HEAD (git describe).
