@@ -4,6 +4,7 @@
 # Installs a build into the T70 Pro's internal storage, slot A:
 #   host/flash-internal.sh [out directory] --wipe-userdata
 #   host/flash-internal.sh [out directory] --system-only
+#   host/flash-internal.sh [out directory] --update
 #
 # Start with the tablet in the bootloader's fastboot (adb reboot bootloader,
 # or the LK menu's Fastboot item). The script
@@ -17,6 +18,8 @@
 #      fastboot; the LK menu's fastbootd item does the same), which writes
 #      the system into the logical system_a, resizing it within super,
 #   4. reboots.
+# --update installs a newer build over an installed one: steps 1 to 4
+# without the userdata image, so the user's data stays.
 # --system-only does step 3 alone, from the recovery's fastbootd: to finish
 # an install whose system write broke off (the recovery restarting, a cable).
 # --wipe-userdata is required: the Android data on userdata is lost. Slot B,
@@ -30,18 +33,22 @@ set -euo pipefail
 out="out"
 wipe=
 system_only=
+update=
 for a in "$@"; do
     case "$a" in
+        --update) update=1 ;;
         --wipe-userdata) wipe=1 ;;
         --system-only) system_only=1 ;;
         -*) echo "unknown option $a" >&2; exit 2 ;;
         *) out="$a" ;;
     esac
 done
-[ -n "$wipe$system_only" ] || { echo "This erases the Android data on userdata; run with --wipe-userdata." >&2; exit 2; }
-for f in boot init_boot vendor_boot dtbo vbmeta userdata system; do
+[ -n "$wipe" ] && [ -n "$update" ] && { echo "--wipe-userdata and --update exclude each other" >&2; exit 2; }
+[ -n "$wipe$system_only$update" ] || { echo "This erases the Android data on userdata; run with --wipe-userdata." >&2; exit 2; }
+for f in boot init_boot vendor_boot dtbo vbmeta system; do
     [ -f "$out/$f.img" ] || { echo "no $out/$f.img" >&2; exit 1; }
 done
+[ -n "$update$system_only" ] || [ -f "$out/userdata.img" ] || { echo "no $out/userdata.img" >&2; exit 1; }
 
 # The T70's bootloader answers product as tb8781p1_64_td89, the recovery's
 # fastbootd as t70pro; both may end the value with a space.
@@ -65,7 +72,8 @@ flash_system() {
         exit 1
     fi
     fastboot reboot || true
-    echo "Installed. The first boot grows userdata and starts Ubuntu Touch."
+    if [ -n "$update" ]; then echo "Updated; userdata was left as it was."
+    else echo "Installed. The first boot grows userdata and starts Ubuntu Touch."; fi
 }
 
 if [ -n "$system_only" ]; then
@@ -88,7 +96,7 @@ echo "T70 Pro ($product), unlocked, current slot $(var current-slot)"
 for p in boot init_boot vendor_boot dtbo vbmeta; do
     fastboot flash "${p}_a" "$out/$p.img"
 done
-fastboot flash userdata "$out/userdata.img"
+[ -n "$update" ] || fastboot flash userdata "$out/userdata.img"
 fastboot set_active a
 
 fastboot reboot fastboot ||
