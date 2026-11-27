@@ -1,0 +1,18 @@
+# GKI modules the Ubuntu side needs that Android does not load: squashfs for
+# snapd's snaps and xt_CHECKSUM for Waydroid's network. They ride in the
+# system_dlkm set (modules/system_dlkm.modules); lxc-android-config binds that
+# set over /lib/modules, which hides /lib/modules/<release> from modprobe, so
+# they are loaded from the set's store here, ahead of their users.
+[Unit]
+Description=T70 Pro GKI modules for snapd and Waydroid
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=sysinit.target snapd.service waydroid-container.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'd=/usr/share/halium-overlay/system_dlkm/lib/modules; for m in squashfs xt_CHECKSUM; do grep -q "^$m " /proc/modules || insmod $d/$m.ko; done'
+
+[Install]
+WantedBy=sysinit.target
