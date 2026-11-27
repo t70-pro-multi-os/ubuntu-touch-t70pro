@@ -52,9 +52,11 @@ partitions at run time.
 
   `host/build-kleaf.sh` builds them with clang r536225 and Rust 1.82.0, the
   stock GKI's toolchain, built from source on arm64 hosts
-  (`host/build-kernel-clang.sh`, `host/prepare-kernel-rust.sh`). Two stock
-  `vendor_dlkm` modules have no source and are left out: `fpsgo.ko` and
-  `perf_common_v.ko` (MediaTek's performance tuning).
+  (`host/build-kernel-clang.sh`, `host/prepare-kernel-rust.sh`). One stock
+  `vendor_dlkm` module has no source and is left out: `fpsgo.ko`
+  (MediaTek's frame pacing), which the vendor's init loads by name and only
+  logs its absence. `perf_common_v.ko`, of which MediaTek ships two objects
+  only, is built from sources written from the stock module (same code).
 - Build tools: [halium-generic-adaptation-build-tools](https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools),
   branch `t70pro`. This is upstream `main` with the vendor module support of
   the `personal/notkit/build-kleaf-modules` branch, plus

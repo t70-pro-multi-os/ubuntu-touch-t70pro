@@ -6,7 +6,7 @@
 # (slot A, userdata) as it is. Test only: the port installs into system_a
 # and userdata; nothing here goes into its images.
 #
-#   tests/sd-trial.sh <output directory>
+#   tests/sd-trial.sh <output directory> [stock dtbo.img]
 #
 # Takes out/boot.img, out/init_boot.img and out/vendor_boot.img of ./build.sh
 # and writes:
@@ -20,6 +20,12 @@
 #                    known, and the halium script takes the last one
 #   init_boot.img    the Halium initrd plus two hooks, in an lz4 archive after
 #                    the image's own (the kernel unpacks one after the other)
+#   vbmeta.img       with the stock dtbo.img given: vbmeta_b with these
+#                    images' descriptors and the stock dtbo's (dtbo_b stays
+#                    stock: the UEFI that also boots from slot B checks the
+#                    device tree against stock), as host/build-vbmeta.sh. The
+#                    bootloader loads init_boot by vbmeta's size for it, and
+#                    the one slot B has now may be smaller than these images.
 #
 # The hooks:
 #   local-premount  stops the boot unless the last systempart= and datapart=
@@ -40,6 +46,7 @@
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 out="$(realpath -m "${1:?output directory}")"
+stock_dtbo="${2:-}"
 tools="$here/workdir/downloads"
 mkbootimg="$tools/android_system_tools_mkbootimg/mkbootimg.py"
 unpack="$tools/android_system_tools_mkbootimg/unpack_bootimg.py"
@@ -118,7 +125,10 @@ chmod 755 "$hooks"/scripts/*/t70-*
 # The initrd's ORDER files, with the hooks first.
 zero="$work/initrd"
 mkdir -p "$zero"
-lz4 -dc "$work/init_boot/ramdisk" | (cd "$zero" && cpio -id --quiet scripts/local-premount/ORDER scripts/init-bottom/ORDER)
+# Through a file: cpio stops at the first archive's trailer, and lz4 would
+# then fail writing the archives after it (the ramdisk-overlay's) to a pipe.
+lz4 -dc "$work/init_boot/ramdisk" > "$work/initrd.cpio"
+(cd "$zero" && cpio -id --quiet scripts/local-premount/ORDER scripts/init-bottom/ORDER < "$work/initrd.cpio")
 { printf '/scripts/local-premount/t70-sd-trial "$@"\n[ -e /conf/param.conf ] && . /conf/param.conf\n'
   cat "$zero/scripts/local-premount/ORDER"; } > "$hooks/scripts/local-premount/ORDER"
 { printf '/scripts/init-bottom/t70-sd-slot-b "$@"\n[ -e /conf/param.conf ] && . /conf/param.conf\n'
@@ -150,4 +160,17 @@ done
 python3 "$mkbootimg" "${args[@]}" --vendor_boot "$out/vendor_boot.img"
 "$avbtool" add_hash_footer --image "$out/vendor_boot.img" --partition_name vendor_boot \
     --partition_size "$deviceinfo_vendor_boot_partition_size"
-(cd "$out" && sha256sum boot.img init_boot.img vendor_boot.img)
+if [ -n "$stock_dtbo" ]; then
+    openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/key.pem" 2> /dev/null
+    "$avbtool" extract_public_key --key "$work/key.pem" --output "$work/key.avbpubkey"
+    cp "$stock_dtbo" "$work/dtbo.img"
+    "$avbtool" add_hash_footer --image "$work/dtbo.img" --partition_name dtbo \
+        --partition_size 8388608 --do_not_append_vbmeta_image --output_vbmeta_image "$work/dtbo.vbmeta"
+    "$avbtool" make_vbmeta_image --output "$out/vbmeta.img" \
+        --algorithm SHA256_RSA2048 --key "$work/key.pem" --rollback_index 0 \
+        --chain_partition "boot:3:$work/key.avbpubkey" \
+        --include_descriptors_from_image "$out/init_boot.img" \
+        --include_descriptors_from_image "$out/vendor_boot.img" \
+        --include_descriptors_from_image "$work/dtbo.vbmeta" --padding_size 4096
+fi
+(cd "$out" && sha256sum *.img)

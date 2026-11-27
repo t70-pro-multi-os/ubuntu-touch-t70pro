@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Installs a build into the T70 Pro's internal storage, slot A:
+#   host/flash-internal.sh [out directory] --wipe-userdata
+#
+# Start with the tablet in the bootloader's fastboot (adb reboot bootloader,
+# or the LK menu's Fastboot item). The script
+#   1. checks that it talks to an unlocked T70 Pro in the bootloader,
+#   2. writes boot_a, init_boot_a, vendor_boot_a, dtbo_a and vbmeta_a
+#      (host/build-vbmeta.sh: the stock vbmeta_a would cut the Halium
+#      initrd to its 3 MB init_boot), the empty userdata (host/build-userdata.sh:
+#      ext4 with the encrypt feature, grown to the partition on first boot)
+#      and makes A the active slot,
+#   3. reboots into the UBports recovery's fastbootd (fastboot reboot
+#      fastboot; the LK menu's fastbootd item does the same), which writes
+#      the system into the logical system_a, resizing it within super,
+#   4. reboots.
+# --wipe-userdata is required: the Android data on userdata is lost. Slot B,
+# the other logical partitions and the firmware partitions (preloader, lk,
+# tee, modem, nvram and the rest) are not touched.
+#
+# out/ needs boot.img, init_boot.img, vendor_boot.img, dtbo.img (./build.sh,
+# from out/device_t70pro.tar.xz), vbmeta.img, userdata.img and system.img
+# (host/build-system-image.sh).
+set -euo pipefail
+out="out"
+wipe=
+for a in "$@"; do
+    case "$a" in
+        --wipe-userdata) wipe=1 ;;
+        -*) echo "unknown option $a" >&2; exit 2 ;;
+        *) out="$a" ;;
+    esac
+done
+[ -n "$wipe" ] || { echo "This erases the Android data on userdata; run with --wipe-userdata." >&2; exit 2; }
+for f in boot init_boot vendor_boot dtbo vbmeta userdata system; do
+    [ -f "$out/$f.img" ] || { echo "no $out/$f.img" >&2; exit 1; }
+done
+
+var() { fastboot getvar "$1" 2>&1 | sed -n "s/^$1: *//p" | head -1; }
+wait_fastboot() {
+    local want="$1" i
+    for i in $(seq 90); do
+        if fastboot devices 2>/dev/null | grep -q .; then
+            [ "$(var is-userspace)" = "$want" ] && return 0
+        fi
+        sleep 2
+    done
+    echo "no fastboot device (is-userspace: $want) after 3 minutes" >&2
+    exit 1
+}
+
+wait_fastboot no
+[ "$(fastboot devices | wc -l | tr -d ' ')" = 1 ] || { echo "more than one fastboot device" >&2; exit 1; }
+product="$(var product)"
+case "$product" in
+    *T70*|*t70*|mt6789|MT6789) ;;
+    *) echo "unexpected product '$product'; not a T70 Pro?" >&2; exit 1 ;;
+esac
+[ "$(var unlocked)" = yes ] || { echo "the bootloader is not unlocked" >&2; exit 1; }
+echo "T70 Pro ($product), unlocked, current slot $(var current-slot)"
+
+for p in boot init_boot vendor_boot dtbo vbmeta; do
+    fastboot flash "${p}_a" "$out/$p.img"
+done
+fastboot flash userdata "$out/userdata.img"
+fastboot set_active a
+
+fastboot reboot fastboot
+wait_fastboot yes
+fastboot flash system_a "$out/system.img"
+fastboot reboot
+echo "Installed. The first boot grows userdata and starts Ubuntu Touch."

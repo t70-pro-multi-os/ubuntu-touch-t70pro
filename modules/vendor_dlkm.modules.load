@@ -139,6 +139,7 @@ load_track.ko
 cpuqos_v3.ko
 widevine_driver.ko
 mtk_perf_common.ko
+perf_common_v.ko
 arm_dsu_pmu.ko
 scheduler.ko
 cpufreq_sugov_ext.ko
