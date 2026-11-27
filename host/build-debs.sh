@@ -23,6 +23,12 @@
 #                  upstream skips such a sink, the MediaTek HAL then never
 #                  opens the call path and VoLTE calls end after 10 s
 #                  ("RTP timeout"), leaving all audio output suspended
+#   pulseaudio-modules-droid
+#                  lexia/t70pro-pulseaudio-modules-droid: UBports' packaging
+#                  with a patch for MediaTek's HAL (its volume index, held at
+#                  the top so PulseAudio's volume is what is heard, and the
+#                  voice volume set again once the call path is routed), on
+#                  the upstream tag the packaging names (mer-hybris 14.2.111)
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
 #                  whose default 'data' filter refuses its absolute symlinks
@@ -43,7 +49,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service libertine openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid libertine openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -61,6 +67,10 @@ vulkan_url=https://git.hanast.dev/lexia/t70pro-vulkan.git
 vulkan_rev=f3468f4b143cb89360ae120e4ef2ffaba7e5da23
 telephony_url=https://git.hanast.dev/lexia/t70pro-lomiri-telephony-service.git
 telephony_rev=47c6b284829cb75422ad891753c9a023e75dce2e
+padroid_packaging_url=https://git.hanast.dev/lexia/t70pro-pulseaudio-modules-droid.git
+padroid_packaging_rev=e5accd0dfde649d4027ee234a9438e11b06784a9
+padroid_url=https://github.com/mer-hybris/pulseaudio-modules-droid.git
+padroid_rev=2bffd33f7927809e0444cccd50a455a0a34b3195
 libertine_url=https://git.hanast.dev/lexia/t70pro-libertine.git
 libertine_rev=ea13679104ab27a5f4de129bb9214f1e4ba119bb
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
@@ -195,6 +205,12 @@ for p in "${packages[@]}"; do
         lomiri-telephony-service)
             fetch t70pro-lomiri-telephony-service "$telephony_url" "$telephony_rev" "$work/lomiri-telephony-service"
             build lomiri-telephony-service ;;
+        pulseaudio-modules-droid)
+            fetch pulseaudio-modules-droid "$padroid_url" "$padroid_rev" "$work/pulseaudio-modules-droid"
+            fetch t70pro-pulseaudio-modules-droid "$padroid_packaging_url" "$padroid_packaging_rev" "$work/padroid-packaging"
+            cp -a "$work/padroid-packaging/debian" "$work/pulseaudio-modules-droid/"
+            (cd "$work/pulseaudio-modules-droid" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build pulseaudio-modules-droid ;;
         libertine)
             fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
             # Upstream's test_libertine_container_manager fails on 26.04

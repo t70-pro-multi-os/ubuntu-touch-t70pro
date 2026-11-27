@@ -19,7 +19,7 @@ at run time.
 | `deviceinfo` | Build and boot parameters for the build tools |
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
-| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan, lomiri-telephony-service, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
+| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan, lomiri-telephony-service, pulseaudio-modules-droid, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
@@ -93,6 +93,12 @@ partitions at run time.
     port. Upstream skips such a sink; the MediaTek HAL then never opens the
     call path, VoLTE calls end after 10 s ("RTP timeout") and the HAL leaves
     every output stream suspended (no sound until PulseAudio restarts).
+  - pulseaudio-modules-droid: [t70pro-pulseaudio-modules-droid](https://git.hanast.dev/lexia/t70pro-pulseaudio-modules-droid),
+    UBports' packaging with a patch for MediaTek's HAL: the HAL applies the
+    gain of the Android volume index its AudioPolicyManager sends, which
+    nothing sent, so the loudness did not follow PulseAudio's volume; it is
+    now held at the top index on each routing. In a call the HAL drops a
+    voice volume set before the call path is routed; it is set again after.
   - Libertine: [t70pro-libertine](https://git.hanast.dev/lexia/t70pro-libertine),
     upstream with chroot containers extracting the Ubuntu base tarball as
     before Python 3.14, whose default `data` filter refuses its absolute
@@ -194,6 +200,11 @@ identities) there; removing the directory turns it off.
   (bluebinder's `/dev/vhci`) is carried in the `system_dlkm` set
   (`modules/system_dlkm.modules`) and bluebinder's drop-in loads it from
   there.
+- `etc/pulse/touch-stream-restore.table` is ubuntu-touch-session's with a
+  default for the keyboard's feedback sounds (`feedbacksound`, -20 dB): the
+  table has none, so they played at 0 dB, far above media and alerts (-8 dB),
+  once the MediaTek HAL no longer attenuates (pulseaudio-modules-droid's
+  volume index patch).
 - Ubuntu Touch owns audio (PulseAudio loads the vendor audio HAL) and the USB
   gadget (usb-moded). The matching Android 16 AIDL services stay disabled
   (`overlay/system/usr/share/halium-overlay/system/etc/init/init.disabled.rc`).
