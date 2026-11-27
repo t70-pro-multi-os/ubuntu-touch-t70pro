@@ -19,7 +19,7 @@ at run time.
 | `deviceinfo` | Build and boot parameters for the build tools |
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
-| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan) from source, as an apt repository for the rootfs |
+| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan) and the OpenStore click from source, as an apt repository for the rootfs |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
@@ -88,6 +88,11 @@ partitions at run time.
     the Khronos Vulkan loader diverted in place of libvulkan1-hybris's and the
     Termux Vulkan wrapper ported to libhybris as an ICD for the stock Mali
     driver, so that X11 programs get Vulkan too.
+  - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
+    v4.2.0 as a click for ubuntu-touch-26.04-1.x, in the repository's
+    `clicks/`, which the recipe installs in place of the OpenStore's download.
+    The OpenStore serves only a 20.04 build, which bundles libsoup 2.4 and
+    needs libxml2.so.2, gone in 26.04.
 
   The rootfs recipe adds this repository above the UBports one
   (`local_apt_repo`) and takes it out of the image afterwards.

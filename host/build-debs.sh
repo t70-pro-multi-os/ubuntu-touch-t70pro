@@ -17,6 +17,12 @@
 #                  with which QtWebEngine falls back to llvmpipe
 #   t70pro-vulkan  lexia/t70pro-vulkan: the Khronos Vulkan loader and the
 #                  Mali wrapper ICD, for X11 programs as well as Wayland ones
+#   openstore      the OpenStore app v4.2.0 as a click for
+#                  ubuntu-touch-26.04-1.x, into <repository>/clicks (the
+#                  rootfs recipe installs those in place of the OpenStore's
+#                  download): the OpenStore only serves a 20.04 build, which
+#                  bundles libsoup 2.4 and needs libxml2.so.2, gone in 26.04;
+#                  built here it links the system's snapd-qt-2
 #
 # Every source is pinned to a commit. The chroot (debootstrap, ports mirror)
 # is kept under ~/.cache/t70pro and brought up to date on each run; build
@@ -25,7 +31,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -41,6 +47,12 @@ libhybris_url=https://github.com/libhybris/libhybris.git
 libhybris_rev=7079712a42ea2754adf747e70c6cc75764c8596e
 vulkan_url=https://git.hanast.dev/lexia/t70pro-vulkan.git
 vulkan_rev=f3468f4b143cb89360ae120e4ef2ffaba7e5da23
+openstore_url=https://gitlab.com/theopenstore/openstore-app.git
+openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
+openstore_tag=v4.2.0
+openstore_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qtbase5-dev, qtdeclarative5-dev,
+ qttools5-dev-tools, qtquickcontrols2-5-dev, libclick-0.4-dev, libpam0g-dev, libglib2.0-dev,
+ libsnapd-qt-dev, libsnapd-glib-dev"
 # The builder cannot reach git.hanast.dev; T70_GIT_MIRROR=<dir> takes
 # <dir>/<name>.git clones instead (the Gitea repositories, fetched elsewhere).
 mirror_dir="${T70_GIT_MIRROR:-}"
@@ -105,6 +117,28 @@ build() {
         apt-get autoremove -y -q --purge"
 }
 
+# build_click <source tree in the chroot under /build> <build dependencies>
+# A CMake click project: dependencies through an equivs package (removed
+# afterwards, as mk-build-deps does for the Debian packages), installed into
+# a staging directory, packed by click build.
+build_click() {
+    local src="$1" deps="$2"
+    mkdir -p "$work/$src-deps"
+    printf 'Source: %s-click\nMaintainer: t70 build <build@localhost>\nBuild-Depends: %s\n\nPackage: %s-click\nArchitecture: all\nDescription: %s click build\n' \
+        "$src" "$deps" "$src" "$src" > "$work/$src-deps/control"
+    in_chroot sh -ec "git config --global --add safe.directory /build/$src
+        cd /build/$src-deps
+        mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' control
+        cd /build/$src; mkdir build; cd build
+        CLICK_FRAMEWORK_BASE=26.04 cmake .. -DCMAKE_BUILD_TYPE=Release -DCLICK_MODE=ON \
+            -DCLICK_FRAMEWORK=ubuntu-touch-26.04-1.x -DCMAKE_INSTALL_PREFIX=/
+        make -j\$(nproc)
+        make DESTDIR=/build/$src/stage install
+        cd /build; click build /build/$src/stage
+        apt-get purge -y -q $src-click-build-deps
+        apt-get autoremove -y -q --purge"
+}
+
 setup_chroot
 work="$chroot/build"
 sudo rm -rf "$work"
@@ -129,12 +163,19 @@ for p in "${packages[@]}"; do
             # The loader, its headers and the wrapper's Mesa, pinned as submodules.
             git -C "$work/t70pro-vulkan" submodule update -q --init --depth 1
             build t70pro-vulkan ;;
+        openstore)
+            fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
+            # The version comes from the release tag on HEAD (git describe).
+            git -C "$work/openstore" tag "$openstore_tag"
+            git -C "$work/openstore" submodule update -q --init --depth 1
+            build_click openstore "$openstore_build_deps" ;;
         *) echo "unknown package $p" >&2; exit 1 ;;
     esac
 done
 
 mkdir -p "$repo"
-cp "$work"/*.deb "$repo"/
+if compgen -G "$work/*.deb" > /dev/null; then cp "$work"/*.deb "$repo"/; fi
+if compgen -G "$work/*.click" > /dev/null; then mkdir -p "$repo/clicks"; cp "$work"/*.click "$repo/clicks/"; fi
 # A flat repository that apt can pin by its Release file (o=t70pro).
 (cd "$repo" && dpkg-scanpackages --multiversion . > Packages 2>/dev/null && gzip -9kf Packages &&
     { printf 'Origin: t70pro\nLabel: t70pro\nSuite: t70pro\nCodename: t70pro\nDate: %s\nSHA256:\n' \
