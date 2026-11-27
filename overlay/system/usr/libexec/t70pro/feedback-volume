@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Keeps the keyboard's feedback sounds with the volume control.
+
+The keyboard (maliit-server) plays its key clicks with
+media.role=feedbacksound, a role the sound indicator and the volume keys do
+not touch: they set the alert (ringer and notifications), multimedia, alarm
+and phone roles. So the clicks stayed at one level, even with the volume all
+the way down or in silent mode. As Android's key clicks follow the system
+(ringer) volume, this keeps the feedbacksound role at the alert role's volume
+less OFFSET_DB, and at zero while that is muted or at zero and in silent
+mode (module-stream-restore runs with restore_muted=false, so a volume, not
+a mute), through PulseAudio's stream-restore D-Bus API, which also updates
+the keyboard's open stream.
+"""
+import math
+import os
+
+import dbus
+import dbus.mainloop.glib
+from gi.repository import GLib
+
+OFFSET_DB = -12.0
+ALERT = "sink-input-by-media-role:alert"
+FEEDBACK = "sink-input-by-media-role:feedbacksound"
+RESTORE = "org.PulseAudio.Ext.StreamRestore1"
+ENTRY = RESTORE + ".RestoreEntry"
+SOUND = "com.ubuntu.touch.AccountsService.Sound"
+PROPS = "org.freedesktop.DBus.Properties"
+NORM = 0x10000
+
+
+class FeedbackVolume:
+    def __init__(self):
+        self.system = dbus.SystemBus()
+        self.user_path = "/org/freedesktop/Accounts/User%d" % os.getuid()
+        self.pa = None
+        self.system.add_signal_receiver(self.on_accounts, "PropertiesChanged", PROPS,
+                                        path=self.user_path)
+        GLib.idle_add(self.connect)
+
+    def connect(self):
+        try:
+            lookup = dbus.SessionBus().get_object("org.PulseAudio1", "/org/pulseaudio/server_lookup1")
+            address = lookup.Get("org.PulseAudio.ServerLookup1", "Address", dbus_interface=PROPS)
+            self.pa = dbus.connection.Connection(address)
+            self.pa.call_on_disconnection(self.on_disconnect)
+            core = self.pa.get_object(object_path="/org/pulseaudio/core1")
+            for signal in ("VolumeUpdated", "MuteUpdated"):
+                core.ListenForSignal(ENTRY + "." + signal, dbus.Array([], signature="o"))
+            core.ListenForSignal(RESTORE + ".NewEntry", dbus.Array([], signature="o"))
+            for signal in ("VolumeUpdated", "MuteUpdated"):
+                self.pa.add_signal_receiver(self.on_entry, signal, ENTRY, path_keyword="path")
+            self.pa.add_signal_receiver(lambda *a: self.sync(), "NewEntry", RESTORE)
+            self.sync()
+        except dbus.DBusException as e:
+            print("PulseAudio not reachable yet: %s" % e, flush=True)
+            GLib.timeout_add_seconds(5, self.connect)
+        return False
+
+    def on_disconnect(self, *args):
+        self.pa = None
+        GLib.timeout_add_seconds(5, self.connect)
+
+    def entry(self, name):
+        restore = self.pa.get_object(object_path="/org/pulseaudio/stream_restore1")
+        try:
+            return self.pa.get_object(object_path=restore.GetEntryByName(name, dbus_interface=RESTORE))
+        except dbus.DBusException:
+            return None
+
+    def on_entry(self, *args, path=None):
+        self.sync()
+
+    def on_accounts(self, interface, changed, invalidated):
+        if interface == SOUND and "SilentMode" in changed:
+            self.sync()
+
+    def silent(self):
+        try:
+            user = self.system.get_object("org.freedesktop.Accounts", self.user_path)
+            return bool(user.Get(SOUND, "SilentMode", dbus_interface=PROPS))
+        except dbus.DBusException:
+            return False
+
+    def sync(self):
+        if self.pa is None:
+            return
+        alert = self.entry(ALERT)
+        if alert is None:
+            return
+        volumes = alert.Get(ENTRY, "Volume", dbus_interface=PROPS)
+        level = max((int(v) for _, v in volumes), default=0)
+        muted = bool(alert.Get(ENTRY, "Mute", dbus_interface=PROPS)) or level == 0 or self.silent()
+        # PulseAudio's volume is cubic: dB = 60 log10(v / NORM).
+        target = 0 if muted else int(level * math.pow(10, OFFSET_DB / 60))
+        feedback = self.entry(FEEDBACK)
+        if feedback is None:
+            restore = self.pa.get_object(object_path="/org/pulseaudio/stream_restore1")
+            channels = dbus.Array([dbus.Struct((dbus.UInt32(0), dbus.UInt32(target)), signature="uu")],
+                                  signature="(uu)")
+            restore.AddEntry(FEEDBACK, "", channels, False, True, dbus_interface=RESTORE)
+            return
+        current = feedback.Get(ENTRY, "Volume", dbus_interface=PROPS)
+        if current and all(int(v) == target for _, v in current):
+            return
+        positions = [int(c) for c, _ in current] or [0]
+        feedback.Set(ENTRY, "Volume", dbus.Array(
+            [dbus.Struct((dbus.UInt32(c), dbus.UInt32(target)), signature="uu") for c in positions],
+            signature="(uu)"), dbus_interface=PROPS)
+
+
+if __name__ == "__main__":
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    FeedbackVolume()
+    GLib.MainLoop().run()

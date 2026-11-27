@@ -1,0 +1,12 @@
+[Unit]
+Description=T70 Pro: keyboard feedback sounds follow the ringer volume and silent mode
+After=pulseaudio.service
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/t70pro/feedback-volume
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
