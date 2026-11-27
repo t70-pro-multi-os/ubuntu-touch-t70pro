@@ -22,4 +22,8 @@ cp "$halium" ota/halium_halium_arm64.tar.xz
 ./build/prepare-fake-ota.sh out/device_t70pro.tar.xz ota
 ./build/system-image-from-ota.sh ota/ubuntu_command out
 rm -rf ota
+# The build tools drop the rootfs's xattrs (file capabilities: snapd's
+# snap-confine, ping); put them back and make the sparse image again.
+python3 -I tools/restore-xattrs.py "$rootfs" out/rootfs.img
+img2simg out/rootfs.img out/system.img
 ls -l out/system.img out/rootfs.img
