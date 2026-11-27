@@ -1,0 +1,7 @@
+# Modules the system_dlkm set carries besides those of its modules.load
+# (Android does not load them).
+# hci_vhci gives bluebinder its /dev/vhci. lxc-android-config binds
+# /android/system/lib/modules (the system_dlkm set) over /lib/modules at
+# boot, which hides the rootfs's own /lib/modules/<release> tree from
+# modprobe, so bluebinder.service.d/80-t70-vhci.conf loads it from here.
+hci_vhci.ko

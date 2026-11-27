@@ -173,9 +173,14 @@ identities) there; removing the directory turns it off.
   vendor init's `init.insmod.sh` loads them as it would the stock ones, and
   the connectivity rc files find their modules there. `ueventd` serves
   firmware from `/vendor/firmware`, as on stock Android.
-- Ubuntu side: `/usr/lib/modules` holds the first stage, `system_dlkm` and
-  `hci_vhci` modules (bluebinder's `/dev/vhci`), not the other vendor ones,
-  so udev does not load second stage drivers ahead of the vendor init.
+- Ubuntu side: the rootfs's `/usr/lib/modules` holds the first stage and
+  `system_dlkm` modules, not the other vendor ones, so udev does not load
+  second stage drivers ahead of the vendor init. At boot lxc-android-config
+  binds `/android/system/lib/modules` (the `system_dlkm` set) over
+  `/lib/modules`, which hides that tree from modprobe: `hci_vhci`
+  (bluebinder's `/dev/vhci`) is carried in the `system_dlkm` set
+  (`modules/system_dlkm.modules`) and bluebinder's drop-in loads it from
+  there.
 - Ubuntu Touch owns audio (PulseAudio loads the vendor audio HAL) and the USB
   gadget (usb-moded). The matching Android 16 AIDL services stay disabled
   (`overlay/system/usr/share/halium-overlay/system/etc/init/init.disabled.rc`).
