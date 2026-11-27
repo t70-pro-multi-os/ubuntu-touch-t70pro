@@ -16,7 +16,13 @@ T70Pro:
   VibrateDurationExtraMs: 30
   # config: a copy of the stock audio policy in the 1.0 format; the
   # Android 16 audio HAL keeps reading the stock 7.0 file in /vendor/etc.
-  PulseaudioModulesDroid_ExtraCardArgs: "hw_volume=false rate=48000 config=/usr/share/t70-audio/audio_policy_configuration.xml"
+  # output_fast=false: the droid card makes a second sink for the "fast"
+  # mix port (AUDIO_OUTPUT_FLAG_FAST, 2 x 256-frame periods), which
+  # PulseAudio took as the default sink, so music, ringtones and everything
+  # else played through the HAL's low-latency handler. Sailfish has a policy
+  # that sends only short sounds there; Ubuntu Touch has none. Stock plays
+  # media through the primary/deep-buffer path, so only the primary sink.
+  PulseaudioModulesDroid_ExtraCardArgs: "hw_volume=false rate=48000 output_fast=false config=/usr/share/t70-audio/audio_policy_configuration.xml"
   FilesystemEncryption: true
   # The rear LED is on flashlights_cp2155 (stock A: only that driver is bound;
   # the lm3643 in the device tree has none). Its flashlight_torch sysfs node
