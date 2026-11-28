@@ -7,7 +7,10 @@
 Description=T70 Pro GKI modules for snapd and Waydroid
 DefaultDependencies=no
 # Before the snaps' mount units (local-fs.target, after local-fs-pre.target and
-# snapd.mounts-pre.target): mounting a snap needs squashfs.
+# snapd.mounts-pre.target): mounting a snap needs squashfs. Nothing to wait
+# for: the modules are on the root file system. Not After=
+# systemd-modules-load.service: that follows lxc-android-config's mounts,
+# which follow local-fs-pre.target, and the cycle makes systemd drop this unit.
 Before=local-fs-pre.target snapd.mounts-pre.target sysinit.target snapd.service waydroid-container.service
 Wants=local-fs-pre.target
 
