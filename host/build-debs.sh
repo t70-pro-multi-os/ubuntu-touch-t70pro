@@ -30,6 +30,11 @@
 #                  path is routed; the volume of each stream from the stock
 #                  gain table, as stock Android's audio policy does), on
 #                  the upstream tag the packaging names (mer-hybris 14.2.111)
+#   ayatana-indicator-sound
+#                  lexia/t70pro-ayatana-indicator-sound: UBports' packaging
+#                  with the output choice in the sound menu (speaker, wired
+#                  or USB headphones, Bluetooth devices), as Android's volume
+#                  panel has, on the upstream tag it packages (24.5.3)
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
 #                  whose default 'data' filter refuses its absolute symlinks
@@ -50,7 +55,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid libertine openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -72,6 +77,10 @@ padroid_packaging_url=https://git.hanast.dev/lexia/t70pro-pulseaudio-modules-dro
 padroid_packaging_rev=0e5b998a967300fdc938b859e9e0b04e7ed4a649
 padroid_url=https://github.com/mer-hybris/pulseaudio-modules-droid.git
 padroid_rev=2bffd33f7927809e0444cccd50a455a0a34b3195
+sound_indicator_packaging_url=https://git.hanast.dev/lexia/t70pro-ayatana-indicator-sound.git
+sound_indicator_packaging_rev=4e7d4d4b5ccdcaf8c1ea944115c60aac1047a502
+sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound.git
+sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
 libertine_url=https://git.hanast.dev/lexia/t70pro-libertine.git
 libertine_rev=ea13679104ab27a5f4de129bb9214f1e4ba119bb
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
@@ -212,6 +221,15 @@ for p in "${packages[@]}"; do
             cp -a "$work/padroid-packaging/debian" "$work/pulseaudio-modules-droid/"
             (cd "$work/pulseaudio-modules-droid" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build pulseaudio-modules-droid ;;
+        ayatana-indicator-sound)
+            fetch ayatana-indicator-sound "$sound_indicator_url" "$sound_indicator_rev" "$work/ayatana-indicator-sound"
+            fetch t70pro-ayatana-indicator-sound "$sound_indicator_packaging_url" "$sound_indicator_packaging_rev" "$work/sound-indicator-packaging"
+            # The upstream tree has a debian/ of its own (not in the release
+            # tarball UBports packages): the packaging's replaces it.
+            rm -rf "$work/ayatana-indicator-sound/debian"
+            cp -a "$work/sound-indicator-packaging/debian" "$work/ayatana-indicator-sound/"
+            (cd "$work/ayatana-indicator-sound" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build ayatana-indicator-sound ;;
         libertine)
             fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
             # Upstream's test_libertine_container_manager fails on 26.04
