@@ -38,6 +38,15 @@
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
 #                  whose default 'data' filter refuses its absolute symlinks
+#   lomiri-keyboard
+#                  lexia/t70pro-lomiri-keyboard: upstream at the archive's
+#                  commit, reading a language's prediction database from a
+#                  dictionary module in /usr/share/lomiri-keyboard/dictionaries
+#   lomiri-keyboard-dict-ko
+#                  lexia/lomiri-keyboard-dict-ko: Korean word prediction from
+#                  the OpenSubtitles2018 subtitles (fetched and checked by its
+#                  tools/fetch-corpus.sh), in place of the Korean plugin's
+#                  database of one short story
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -55,7 +64,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -83,6 +92,10 @@ sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
 libertine_url=https://git.hanast.dev/lexia/t70pro-libertine.git
 libertine_rev=ea13679104ab27a5f4de129bb9214f1e4ba119bb
+keyboard_url=https://git.hanast.dev/lexia/t70pro-lomiri-keyboard.git
+keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
+keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
+keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
@@ -235,6 +248,13 @@ for p in "${packages[@]}"; do
             # Upstream's test_libertine_container_manager fails on 26.04
             # (Python 3.14) with or without the patch.
             build libertine nocheck ;;
+        lomiri-keyboard)
+            fetch t70pro-lomiri-keyboard "$keyboard_url" "$keyboard_rev" "$work/lomiri-keyboard"
+            build lomiri-keyboard ;;
+        lomiri-keyboard-dict-ko)
+            fetch lomiri-keyboard-dict-ko "$keyboard_dict_ko_url" "$keyboard_dict_ko_rev" "$work/lomiri-keyboard-dict-ko"
+            (cd "$work/lomiri-keyboard-dict-ko" && tools/fetch-corpus.sh)
+            build lomiri-keyboard-dict-ko ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
             # The version comes from the release tag on HEAD (git describe).
