@@ -1,0 +1,10 @@
+[Unit]
+Description=Directories for the writable polkit actions overlay
+DefaultDependencies=no
+RequiresMountsFor=/var/lib
+Before=usr-share-polkit\x2d1-actions.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/mkdir -p /var/lib/t70pro/polkit-actions/upper /var/lib/t70pro/polkit-actions/work
