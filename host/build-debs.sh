@@ -25,9 +25,10 @@
 #                  ("RTP timeout"), leaving all audio output suspended
 #   pulseaudio-modules-droid
 #                  lexia/t70pro-pulseaudio-modules-droid: UBports' packaging
-#                  with a patch for MediaTek's HAL (its volume index, held at
-#                  the top so PulseAudio's volume is what is heard, and the
-#                  voice volume set again once the call path is routed), on
+#                  with patches for MediaTek's HAL (its volume index, held at
+#                  the top, and the voice volume set again once the call
+#                  path is routed; the volume of each stream from the stock
+#                  gain table, as stock Android's audio policy does), on
 #                  the upstream tag the packaging names (mer-hybris 14.2.111)
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
@@ -68,7 +69,7 @@ vulkan_rev=f3468f4b143cb89360ae120e4ef2ffaba7e5da23
 telephony_url=https://git.hanast.dev/lexia/t70pro-lomiri-telephony-service.git
 telephony_rev=47c6b284829cb75422ad891753c9a023e75dce2e
 padroid_packaging_url=https://git.hanast.dev/lexia/t70pro-pulseaudio-modules-droid.git
-padroid_packaging_rev=e5accd0dfde649d4027ee234a9438e11b06784a9
+padroid_packaging_rev=0e5b998a967300fdc938b859e9e0b04e7ed4a649
 padroid_url=https://github.com/mer-hybris/pulseaudio-modules-droid.git
 padroid_rev=2bffd33f7927809e0444cccd50a455a0a34b3195
 libertine_url=https://git.hanast.dev/lexia/t70pro-libertine.git

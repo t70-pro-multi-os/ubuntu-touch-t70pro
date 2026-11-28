@@ -200,11 +200,18 @@ identities) there; removing the directory turns it off.
   (bluebinder's `/dev/vhci`) is carried in the `system_dlkm` set
   (`modules/system_dlkm.modules`) and bluebinder's drop-in loads it from
   there.
-- `etc/pulse/touch-stream-restore.table` is ubuntu-touch-session's with a
-  default for the keyboard's feedback sounds (`feedbacksound`, -20 dB): the
-  table has none, so they played at 0 dB, far above media and alerts (-8 dB),
-  once the MediaTek HAL no longer attenuates (pulseaudio-modules-droid's
-  volume index patch).
+- `etc/pulse/touch-stream-restore.table` holds stock Android's default
+  volume steps (of 15) as the roles' starting volumes: media 8
+  (`ro.config.media_vol_default`), ringer and alarm 11
+  (`ro.config.system_vol_default`, `ro.config.alarm_vol_default`), calls 10
+  (`ro.config.vc_call_vol_default`), written in PulseAudio's dB
+  (60 log10(step / 15)), and the keyboard's feedback sounds
+  (`feedbacksound`, which ubuntu-touch-session's table leaves at 0 dB) at the
+  ringer's. pulseaudio-modules-droid (patch 3002) reads a role's volume as
+  the position of Android's slider and plays it with the stock gain table
+  (`PlaybackVolDigi`) for its stream type and output device, as stock
+  Android's MediaTek audio policy does; `t70-feedback-volume` keeps the
+  feedback sounds at the ringer volume, as Android's System stream.
 - Ubuntu Touch owns audio (PulseAudio loads the vendor audio HAL) and the USB
   gadget (usb-moded). The matching Android 16 AIDL services stay disabled
   (`overlay/system/usr/share/halium-overlay/system/etc/init/init.disabled.rc`).

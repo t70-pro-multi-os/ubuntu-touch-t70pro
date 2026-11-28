@@ -6,28 +6,27 @@ The keyboard (maliit-server) plays its key clicks with
 media.role=feedbacksound, a role the sound indicator and the volume keys do
 not touch: they set the alert (ringer and notifications), multimedia, alarm
 and phone roles. So the clicks stayed at one level, even with the volume all
-the way down or in silent mode. As Android's key clicks follow the system
-(ringer) volume, this keeps the feedbacksound role at the alert role's volume
-less OFFSET_DB, and at zero while that is muted or at zero and in silent
-mode (module-stream-restore runs with restore_muted=false, so a volume, not
-a mute), through PulseAudio's stream-restore D-Bus API, which also updates
-the keyboard's open stream.
+the way down or in silent mode. Android's key clicks are the System stream,
+whose volume is the ringer's (STREAM_SYSTEM is aliased to STREAM_RING), so
+this keeps the feedbacksound role at the alert role's volume, and at zero
+while that is muted or at zero and in silent mode (module-stream-restore runs
+with restore_muted=false, so a volume, not a mute), through PulseAudio's
+stream-restore D-Bus API, which also updates the keyboard's open stream.
+The droid sink then plays it with the stock System gain less Android's
+sound effect offset (pulseaudio-modules-droid, patch 3002).
 """
-import math
 import os
 
 import dbus
 import dbus.mainloop.glib
 from gi.repository import GLib
 
-OFFSET_DB = -12.0
 ALERT = "sink-input-by-media-role:alert"
 FEEDBACK = "sink-input-by-media-role:feedbacksound"
 RESTORE = "org.PulseAudio.Ext.StreamRestore1"
 ENTRY = RESTORE + ".RestoreEntry"
 SOUND = "com.ubuntu.touch.AccountsService.Sound"
 PROPS = "org.freedesktop.DBus.Properties"
-NORM = 0x10000
 
 
 class FeedbackVolume:
@@ -92,8 +91,7 @@ class FeedbackVolume:
         volumes = alert.Get(ENTRY, "Volume", dbus_interface=PROPS)
         level = max((int(v) for _, v in volumes), default=0)
         muted = bool(alert.Get(ENTRY, "Mute", dbus_interface=PROPS)) or level == 0 or self.silent()
-        # PulseAudio's volume is cubic: dB = 60 log10(v / NORM).
-        target = 0 if muted else int(level * math.pow(10, OFFSET_DB / 60))
+        target = 0 if muted else level
         feedback = self.entry(FEEDBACK)
         if feedback is None:
             restore = self.pa.get_object(object_path="/org/pulseaudio/stream_restore1")
