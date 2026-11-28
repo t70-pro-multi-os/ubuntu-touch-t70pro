@@ -1,0 +1,51 @@
+#!/bin/sh
+# Connect the snap content plugs snapd left unconnected.
+#
+# On the boots before t70-gki-modules.service loaded squashfs in time, snapd
+# started without the snap mounts. It could not read the installed snaps'
+# meta/snap.yaml ("missing file /snap/mesa-2404/1836/meta/snap.yaml"), so it
+# knew none of their slots, and the snaps installed during those boots got
+# no gpu-2404, gnome-46-2404 or theme connections: telegram-desktop stops at
+# "Content snap GPU wrapper ... not found: ensure slot is connected". snapd
+# auto-connects only when a snap is installed.
+#
+# Each content plug without a connection is connected to the snap its
+# default-provider names, when that snap is installed and has a slot of the
+# plug's name. It runs once (the stamp), so a plug disconnected on purpose
+# later stays disconnected.
+set -eu
+stamp=/var/lib/t70pro/snap-content-heal.done
+
+# default_provider <snap> <plug>: the default-provider of a content plug in
+# the snap's snap.yaml ("mesa-2404", or the older "provider:slot").
+default_provider() {
+    awk -v plug="$2" '
+        /^plugs:/ { inplugs = 1; next }
+        inplugs && /^[^ #]/ { inplugs = 0 }
+        inplugs && $0 ~ "^  " plug ":" { inplug = 1; next }
+        inplug && /^  [^ ]/ { inplug = 0 }
+        inplug && /default-provider:/ {
+            sub(/.*default-provider:[ \t]*/, ""); sub(/:.*/, ""); gsub(/["\047]/, "")
+            print; exit
+        }' "/snap/$1/current/meta/snap.yaml" 2>/dev/null
+}
+
+list=$(snap connections --all)
+slots=$(printf '%s\n' "$list" | awk '$1 ~ /^content/ && $3 != "-" { print $3 }' | sort -u)
+printf '%s\n' "$list" | awk '$1 == "content" && $2 != "-" && $3 == "-" { print $2 }' |
+while read -r plug; do
+    snap=${plug%%:*}
+    name=${plug#*:}
+    provider=$(default_provider "$snap" "$name")
+    if [ -z "$provider" ]; then
+        echo "$plug: no default provider"
+    elif ! printf '%s\n' "$slots" | grep -qx "$provider:$name"; then
+        echo "$plug: $provider has no slot $name"
+    elif snap connect "$plug" "$provider:$name"; then
+        echo "$plug: connected to $provider:$name"
+    else
+        echo "$plug: connecting to $provider:$name failed"
+    fi
+done
+mkdir -p "${stamp%/*}"
+touch "$stamp"
