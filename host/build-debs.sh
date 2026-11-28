@@ -47,6 +47,9 @@
 #                  the OpenSubtitles2018 subtitles (fetched and checked by its
 #                  tools/fetch-corpus.sh), in place of the Korean plugin's
 #                  database of one short story
+#   lomiri-system-settings-extras
+#                  lexia/lomiri-system-settings-extras: System Settings pages
+#                  Ubuntu Touch lacks (Keyboard: PC keys row, height, split)
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -64,7 +67,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings-extras openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -96,6 +99,8 @@ keyboard_url=https://git.hanast.dev/lexia/t70pro-lomiri-keyboard.git
 keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
 keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
+settings_extras_url=https://git.hanast.dev/lexia/lomiri-system-settings-extras.git
+settings_extras_rev=4c68dc1681f15537e36b9e25b9a304039abdb0c7
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
@@ -255,6 +260,9 @@ for p in "${packages[@]}"; do
             fetch lomiri-keyboard-dict-ko "$keyboard_dict_ko_url" "$keyboard_dict_ko_rev" "$work/lomiri-keyboard-dict-ko"
             (cd "$work/lomiri-keyboard-dict-ko" && tools/fetch-corpus.sh)
             build lomiri-keyboard-dict-ko ;;
+        lomiri-system-settings-extras)
+            fetch lomiri-system-settings-extras "$settings_extras_url" "$settings_extras_rev" "$work/lomiri-system-settings-extras"
+            build lomiri-system-settings-extras ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
             # The version comes from the release tag on HEAD (git describe).
