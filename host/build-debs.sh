@@ -38,6 +38,7 @@
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
 #                  whose default 'data' filter refuses its absolute symlinks
+#                  and with container apps drawn at Mir's x11-scale
 #   lomiri-keyboard
 #                  lexia/t70pro-lomiri-keyboard: upstream at the archive's
 #                  commit, reading a language's prediction database from a
@@ -97,7 +98,7 @@ sound_indicator_packaging_rev=4e7d4d4b5ccdcaf8c1ea944115c60aac1047a502
 sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound.git
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
 libertine_url=https://git.hanast.dev/lexia/t70pro-libertine.git
-libertine_rev=2a83c20243cc03f90a50713a1726c60bdc5e25e9
+libertine_rev=b7b969c097ffc19a185fa704b8ce54b5747b7c56
 keyboard_url=https://git.hanast.dev/lexia/t70pro-lomiri-keyboard.git
 keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
 keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
