@@ -22,7 +22,11 @@ T70Pro:
   # else played through the HAL's low-latency handler. Sailfish has a policy
   # that sends only short sounds there; Ubuntu Touch has none. Stock plays
   # media through the primary/deep-buffer path, so only the primary sink.
-  PulseaudioModulesDroid_ExtraCardArgs: "hw_volume=false rate=48000 output_fast=false config=/usr/share/t70-audio/audio_policy_configuration.xml"
+  # mtk_gain_table: each stream plays at the stock digital gain of its
+  # Android stream type and output device for its volume step, as stock
+  # Android's MediaTek audio policy does, instead of PulseAudio's cubic
+  # curve (pulseaudio-modules-droid patch 3002; off without this argument).
+  PulseaudioModulesDroid_ExtraCardArgs: "hw_volume=false rate=48000 output_fast=false config=/usr/share/t70-audio/audio_policy_configuration.xml mtk_gain_table=/vendor/etc/audio_param/PlaybackVolDigi_AudioParam.xml"
   FilesystemEncryption: true
   # The rear LED is on flashlights_cp2155 (stock A: only that driver is bound;
   # the lm3643 in the device tree has none). Its flashlight_torch sysfs node

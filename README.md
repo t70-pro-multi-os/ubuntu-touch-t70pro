@@ -207,8 +207,10 @@ identities) there; removing the directory turns it off.
   (`ro.config.vc_call_vol_default`), written in PulseAudio's dB
   (60 log10(step / 15)), and the keyboard's feedback sounds
   (`feedbacksound`, which ubuntu-touch-session's table leaves at 0 dB) at the
-  ringer's. pulseaudio-modules-droid (patch 3002) reads a role's volume as
-  the position of Android's slider and plays it with the stock gain table
+  ringer's. With `mtk_gain_table=` in the deviceinfo
+  `PulseaudioModulesDroid_ExtraCardArgs` (`etc/deviceinfo/devices/T70Pro.yaml`),
+  pulseaudio-modules-droid (patch 3002) reads a role's volume as the
+  position of Android's slider and plays it with the stock gain table
   (`PlaybackVolDigi`) for its stream type and output device, as stock
   Android's MediaTek audio policy does; `t70-feedback-volume` keeps the
   feedback sounds at the ringer volume, as Android's System stream.
