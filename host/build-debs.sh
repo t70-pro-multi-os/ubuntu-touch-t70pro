@@ -50,7 +50,8 @@
 #   lomiri-system-settings-extras
 #                  lexia/lomiri-system-settings-extras: System Settings pages
 #                  Ubuntu Touch lacks (Keyboard: PC keys row, height, split;
-#                  Sound details: where media plays, volume of each kind)
+#                  Sound details: where media plays, volume of each kind;
+#                  App permissions: click, snap and Flatpak apps, Android-style)
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -101,7 +102,7 @@ keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
 keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://git.hanast.dev/lexia/lomiri-system-settings-extras.git
-settings_extras_rev=5db32153b32a2e56939ff870868b58c397a5e859
+settings_extras_rev=64ac0e539f8cc2ddd29b96088c8ce45407aff9fc
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
