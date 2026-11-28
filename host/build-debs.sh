@@ -54,6 +54,12 @@
 #                  Sound details: where media plays, volume of each kind;
 #                  App permissions: click, snap and Flatpak apps, Android-style;
 #                  DNS; Location services; Power options: stay awake charging)
+#   lxc-android-config
+#                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
+#                  cache wipe (apparmor.service's ExecStartPre) succeeding when
+#                  there is nothing to do; it failed on images with no
+#                  system-image build number, as the fake OTA ones are, and
+#                  then no profile in /etc/apparmor.d loaded at boot
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -71,7 +77,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings-extras openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings-extras lxc-android-config openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -105,6 +111,8 @@ keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://git.hanast.dev/lexia/lomiri-system-settings-extras.git
 settings_extras_rev=6e269f3122529ddde1f83a9447a306e533c32989
+lxc_android_config_url=https://git.hanast.dev/lexia/t70pro-lxc-android-config.git
+lxc_android_config_rev=4e8fcb1d1931ff80b4584ec2178b88dfc84d207f
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
@@ -267,6 +275,9 @@ for p in "${packages[@]}"; do
         lomiri-system-settings-extras)
             fetch lomiri-system-settings-extras "$settings_extras_url" "$settings_extras_rev" "$work/lomiri-system-settings-extras"
             build lomiri-system-settings-extras ;;
+        lxc-android-config)
+            fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
+            build lxc-android-config ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
             # The version comes from the release tag on HEAD (git describe).
