@@ -36,7 +36,7 @@
 # /dev/kvm (e.g. in a VM) debos needs --disable-fakemachine and root.
 set -euo pipefail
 repo="${T70_ROOTFS_REPO:-https://git.hanast.dev/lexia/rootfs-builder-debos.git}"
-rev=dafb890993c36ade23185bf13e58127e7511537d
+rev=e1a084686befef3cecc4003dad797580dd7566d1
 out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
