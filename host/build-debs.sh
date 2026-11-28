@@ -55,6 +55,12 @@
 #                  App permissions: click, snap and Flatpak apps, Android-style;
 #                  Saved networks: each network's IP, DNS, metered, MAC, as on
 #                  Android; Location services; Power options: stay awake charging)
+#   lomiri-system-settings
+#                  lexia/t70pro-lomiri-system-settings: upstream at the
+#                  archive's commit with Android's "Stay awake" as a switch on
+#                  the Battery page and network location (BeaconDB) as an
+#                  option of the Location page, both through
+#                  lomiri-system-settings-extras; built without the tests
 #   lxc-android-config
 #                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
 #                  cache wipe (apparmor.service's ExecStartPre) succeeding when
@@ -63,6 +69,10 @@
 #                  then no profile in /etc/apparmor.d loaded at boot
 #                  and /var/lib/t70pro in writable-paths for the state of
 #                  the T70 services (the rest of /var/lib is read-only)
+#   t70pro-appimage
+#                  lexia/t70pro-appimage: app list entries for AppImages in
+#                  ~/Applications and ~/Downloads (read without running them)
+#                  and t70-appimage-run, which makes them executable
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -80,7 +90,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings-extras lxc-android-config openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-extras lxc-android-config t70pro-appimage openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -113,9 +123,13 @@ keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
 keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://git.hanast.dev/lexia/lomiri-system-settings-extras.git
-settings_extras_rev=589a6782a81134a0d3680300f58699f8dee8597e
+settings_extras_rev=493597cf7b3ff36b1db3dcbb7f5871c7216d51e0
+lss_url=https://git.hanast.dev/lexia/t70pro-lomiri-system-settings.git
+lss_rev=7233b21ad138b53b20ebf8db427872c12dadcb73
 lxc_android_config_url=https://git.hanast.dev/lexia/t70pro-lxc-android-config.git
-lxc_android_config_rev=7413c416a2ca1432cd5e9373178b9cdd696afb85
+lxc_android_config_rev=2512d57d5e73bbc6cbb35681ef6a0f72e570b7c0
+appimage_url=https://git.hanast.dev/lexia/t70pro-appimage.git
+appimage_rev=a7ab8654edeb3daa35a1ec36bbc075b7cc542375
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
@@ -278,9 +292,15 @@ for p in "${packages[@]}"; do
         lomiri-system-settings-extras)
             fetch lomiri-system-settings-extras "$settings_extras_url" "$settings_extras_rev" "$work/lomiri-system-settings-extras"
             build lomiri-system-settings-extras ;;
+        lomiri-system-settings)
+            fetch t70pro-lomiri-system-settings "$lss_url" "$lss_rev" "$work/lomiri-system-settings"
+            build lomiri-system-settings nocheck ;;
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
+        t70pro-appimage)
+            fetch t70pro-appimage "$appimage_url" "$appimage_rev" "$work/t70pro-appimage"
+            build t70pro-appimage ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
             # The version comes from the release tag on HEAD (git describe).

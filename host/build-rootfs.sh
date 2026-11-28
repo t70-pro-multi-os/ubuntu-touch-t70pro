@@ -27,6 +27,7 @@
 #                                    read-only; apt cannot install there) nor
 #                                    fwupd (no firmware updates from the OS)
 #   libfuse2t64                      the FUSE 2 library AppImages mount with
+#   t70pro-appimage                  AppImages in the app list
 #
 # The recipe adds the locales whose Lomiri translation is at least 70% done;
 # T70_EXTRA_LOCALES (comma separated, default ko_KR) adds more whatever
@@ -49,7 +50,7 @@ cd "$work"
 extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-extras
     flatpak xdg-desktop-portal xdg-desktop-portal-gtk
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
-    libfuse2t64)
+    libfuse2t64 t70pro-appimage)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
     ubuntu-touch/ubuntu-touch-android9plus-rootfs.yaml)
