@@ -53,7 +53,8 @@
 #                  Ubuntu Touch lacks (Keyboard: PC keys row, height, split;
 #                  Sound details: where media plays, volume of each kind;
 #                  App permissions: click, snap and Flatpak apps, Android-style;
-#                  DNS; Location services; Power options: stay awake charging)
+#                  Saved networks: each network's IP, DNS, metered, MAC, as on
+#                  Android; Location services; Power options: stay awake charging)
 #   lxc-android-config
 #                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
 #                  cache wipe (apparmor.service's ExecStartPre) succeeding when
@@ -112,7 +113,7 @@ keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
 keyboard_dict_ko_url=https://git.hanast.dev/lexia/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://git.hanast.dev/lexia/lomiri-system-settings-extras.git
-settings_extras_rev=6e269f3122529ddde1f83a9447a306e533c32989
+settings_extras_rev=589a6782a81134a0d3680300f58699f8dee8597e
 lxc_android_config_url=https://git.hanast.dev/lexia/t70pro-lxc-android-config.git
 lxc_android_config_rev=7413c416a2ca1432cd5e9373178b9cdd696afb85
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
