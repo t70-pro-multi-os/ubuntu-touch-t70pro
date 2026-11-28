@@ -105,6 +105,13 @@ partitions at run time.
     symlinks ("'etc/alternatives/awk' is a link to an absolute path"); built
     without upstream's tests, whose CLI test fails on 26.04 with or without
     the patch.
+  - lxc-android-config: [t70pro-lxc-android-config](https://git.hanast.dev/lexia/t70pro-lxc-android-config),
+    upstream with the AppArmor cache wipe (`apparmor.service`'s
+    ExecStartPre) returning success when the system is not system-image
+    based. It returned 1, and images installed without system-image have a
+    channel but no build number in `/etc/system-image`, so
+    `apparmor.service` failed on every boot and no profile in
+    `/etc/apparmor.d` was loaded (snapd and click load their own).
   - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
     v4.2.0 as a click for ubuntu-touch-26.04-1.x, built as upstream's 26.04
     CI does (Qt 6) with `patches/openstore-app` (the Qt 6 snapd library,
