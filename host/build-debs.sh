@@ -60,6 +60,8 @@
 #                  there is nothing to do; it failed on images with no
 #                  system-image build number, as the fake OTA ones are, and
 #                  then no profile in /etc/apparmor.d loaded at boot
+#                  and /var/lib/t70pro in writable-paths for the state of
+#                  the T70 services (the rest of /var/lib is read-only)
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -112,7 +114,7 @@ keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://git.hanast.dev/lexia/lomiri-system-settings-extras.git
 settings_extras_rev=6e269f3122529ddde1f83a9447a306e533c32989
 lxc_android_config_url=https://git.hanast.dev/lexia/t70pro-lxc-android-config.git
-lxc_android_config_rev=4e8fcb1d1931ff80b4584ec2178b88dfc84d207f
+lxc_android_config_rev=7413c416a2ca1432cd5e9373178b9cdd696afb85
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0

@@ -9,6 +9,8 @@ ConditionPathExists=!/var/lib/t70pro/snap-connections-heal.done
 
 [Service]
 Type=oneshot
+# Each decision in the journal as it is made.
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/libexec/t70pro/snap-connections-heal
 
 [Install]
