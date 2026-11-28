@@ -113,8 +113,8 @@ partitions at run time.
     channel but no build number in `/etc/system-image`, so
     `apparmor.service` failed on every boot and no profile in
     `/etc/apparmor.d` was loaded (snapd and click load their own).
-    Its `writable-paths` also lists `/var/lib/t70pro`, where the T70
-    services keep their state; the rest of `/var/lib` is read-only.
+    Its `writable-paths` also syncs `/usr/share/polkit-1/actions`, where
+    snapd adds the polkit actions of snaps.
   - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
     v4.2.0 as a click for ubuntu-touch-26.04-1.x, built as upstream's 26.04
     CI does (Qt 6) with `patches/openstore-app` (the Qt 6 snapd library,

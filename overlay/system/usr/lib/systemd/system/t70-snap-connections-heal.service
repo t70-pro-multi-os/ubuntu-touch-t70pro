@@ -5,7 +5,7 @@ Description=T70 Pro: make the snap auto-connections snapd missed
 Wants=snapd.seeded.service
 After=snapd.seeded.service snapd.service
 Requires=snapd.service
-ConditionPathExists=!/var/lib/t70pro/snap-connections-heal.done
+ConditionPathExists=!/var/lib/misc/t70-snap-connections-heal.done
 
 [Service]
 Type=oneshot

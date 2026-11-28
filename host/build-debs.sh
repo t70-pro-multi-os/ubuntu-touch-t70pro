@@ -67,8 +67,8 @@
 #                  there is nothing to do; it failed on images with no
 #                  system-image build number, as the fake OTA ones are, and
 #                  then no profile in /etc/apparmor.d loaded at boot
-#                  and /var/lib/t70pro in writable-paths for the state of
-#                  the T70 services (the rest of /var/lib is read-only)
+#                  and the polkit actions directory synced in writable-paths
+#                  (snapd adds the polkit actions of snaps there)
 #   t70pro-appimage
 #                  lexia/t70pro-appimage: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
@@ -127,7 +127,7 @@ settings_extras_rev=493597cf7b3ff36b1db3dcbb7f5871c7216d51e0
 lss_url=https://git.hanast.dev/lexia/t70pro-lomiri-system-settings.git
 lss_rev=7233b21ad138b53b20ebf8db427872c12dadcb73
 lxc_android_config_url=https://git.hanast.dev/lexia/t70pro-lxc-android-config.git
-lxc_android_config_rev=2512d57d5e73bbc6cbb35681ef6a0f72e570b7c0
+lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://git.hanast.dev/lexia/t70pro-appimage.git
 appimage_rev=a7ab8654edeb3daa35a1ec36bbc075b7cc542375
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git

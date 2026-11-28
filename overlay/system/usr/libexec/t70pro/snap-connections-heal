@@ -38,7 +38,7 @@ import subprocess
 import sys
 import urllib.parse
 
-STAMP = "/var/lib/t70pro/snap-connections-heal.done"
+STAMP = "/var/lib/misc/t70-snap-connections-heal.done"
 SKIP_INTERFACES = {"cups-control", "netlink-driver"}
 HEADER_NAME = re.compile(r"^[a-z](?:-?[a-z0-9])*$")
 
