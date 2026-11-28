@@ -73,6 +73,11 @@
 #                  lexia/t70pro-appimage: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
 #                  and t70-appimage-run, which makes them executable
+#   filemanager    the File Manager click from t70-pro-multi-os/lomiri-filemanager-app
+#                  (upstream main, Qt 5), in place of the OpenStore's 1.1.4: it
+#                  finds removable media where Ubuntu 26.04's udisks2 mounts
+#                  them, /run/media/<user> (upstream 778ce428); 1.1.4 looks in
+#                  /media/<user> only, so SD cards and USB drives did not show
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -90,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-extras lxc-android-config t70pro-appimage openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -130,6 +135,10 @@ lxc_android_config_url=https://git.hanast.dev/lexia/t70pro-lxc-android-config.gi
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://git.hanast.dev/lexia/t70pro-appimage.git
 appimage_rev=a7ab8654edeb3daa35a1ec36bbc075b7cc542375
+filemanager_url=https://github.com/t70-pro-multi-os/lomiri-filemanager-app.git
+filemanager_rev=f228b70182241bc667911c0c68f59b2e13443cb3
+filemanager_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qtbase5-dev,
+ qtdeclarative5-dev, libtag1-dev, libsmbclient-dev"
 openstore_url=https://gitlab.com/theopenstore/openstore-app.git
 openstore_rev=820d9bab82b93561a1f07eae68534e98392d838a
 openstore_tag=v4.2.0
@@ -301,6 +310,9 @@ for p in "${packages[@]}"; do
         t70pro-appimage)
             fetch t70pro-appimage "$appimage_url" "$appimage_rev" "$work/t70pro-appimage"
             build t70pro-appimage ;;
+        filemanager)
+            fetch lomiri-filemanager-app "$filemanager_url" "$filemanager_rev" "$work/filemanager"
+            build_click filemanager "$filemanager_build_deps" -DQT_MAJOR_VERSION=5 ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
             # The version comes from the release tag on HEAD (git describe).
