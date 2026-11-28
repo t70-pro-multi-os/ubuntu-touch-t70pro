@@ -11,6 +11,23 @@
 # Ubuntu Touch package pulls in). Extra apt repositories go in as debos
 # -t additional_apt_repos:...
 #
+# Packages nothing in Ubuntu Touch pulls in (extra_packages, installed
+# with --no-install-recommends):
+#   t70pro-vulkan                    the Vulkan loader and Mali wrapper ICD
+#   lomiri-keyboard-dict-ko          Korean word prediction
+#   lomiri-system-settings-extras    System Settings pages (Keyboard, ...)
+#   flatpak, xdg-desktop-portal, xdg-desktop-portal-gtk
+#                                    Flatpak programs, with Flathub added by
+#                                    the device overlay (etc/flatpak/remotes.d)
+#                                    and the GTK portals for Lomiri
+#                                    (etc/xdg-desktop-portal)
+#   gnome-software, gnome-software-plugin-flatpak, gnome-software-plugin-snap
+#                                    one store for Flathub and the Snap Store.
+#                                    Not its deb plugin (the system image is
+#                                    read-only; apt cannot install there) nor
+#                                    fwupd (no firmware updates from the OS)
+#   libfuse2t64                      the FUSE 2 library AppImages mount with
+#
 # The recipe adds the locales whose Lomiri translation is at least 70% done;
 # T70_EXTRA_LOCALES (comma separated, default ko_KR) adds more whatever
 # their coverage (Korean was at 58.8% in November 2026).
@@ -29,8 +46,12 @@ git -C "$work" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$work" fetch -
 git -C "$work" checkout -q --detach "$rev"
 mkdir -p "$out"
 cd "$work"
+extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-extras
+    flatpak xdg-desktop-portal xdg-desktop-portal-gtk
+    gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
+    libfuse2t64)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
-    -t "local_apt_repo:$debs" -t extra_packages:t70pro-vulkan "$@"
+    -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
     ubuntu-touch/ubuntu-touch-android9plus-rootfs.yaml)
 if [ -e /dev/kvm ]; then
     exec debos "${args[@]}"
