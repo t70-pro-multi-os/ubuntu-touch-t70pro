@@ -1,0 +1,492 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Make the snap auto-connections snapd missed.
+
+On the boots before t70-gki-modules.service loaded squashfs in time, snapd
+started without the snap mounts. It could not read the installed snaps'
+meta/snap.yaml ("missing file /snap/mesa-2404/1836/meta/snap.yaml"), so it
+knew none of their plugs and slots, and the snaps installed during those
+boots got no auto-connections: telegram-desktop lacked gpu-2404,
+gnome-46-2404 and the themes ("Content snap GPU wrapper ... not found:
+ensure slot is connected"), tailscale even network and network-bind (its
+daemon restarted every few seconds). snapd auto-connects a plug only when
+its snap, or the snap of a matching slot, is installed or refreshed.
+
+This makes snapd's own auto-connection decision (snapd 2.78:
+overlord/ifacestate autoConnectChecker.check and addAutoConnections,
+interfaces/policy ConnectCandidate.CheckAutoConnect, asserts attribute
+constraints) for each plug with no connection, leaving alone the ones
+disconnected on purpose (snapd's "undesired"): the rule of the plug snap's
+snap-declaration, else the slot snap's, else the base declaration's plug
+rule, else its slot rule; deny before allow; connected when exactly one slot
+passes, or every passing rule allows any number. A constraint this cannot
+evaluate counts as met for deny and as not met for allow, so it connects
+nothing snapd would not. cups-control and netlink-driver, whose AutoConnect()
+looks beyond the declarations, are left alone.
+
+It runs once (t70-snap-connections-heal.service and its stamp), so a plug
+disconnected later stays disconnected.
+  snap-connections-heal [--dry-run]
+"""
+
+import http.client
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import urllib.parse
+
+STAMP = "/var/lib/t70pro/snap-connections-heal.done"
+SKIP_INTERFACES = {"cups-control", "netlink-driver"}
+HEADER_NAME = re.compile(r"^[a-z](?:-?[a-z0-9])*$")
+
+
+class Unknown(Exception):
+    """A constraint this script does not evaluate."""
+
+
+# snapd's REST API
+
+class _SnapdConnection(http.client.HTTPConnection):
+    def __init__(self):
+        super().__init__("localhost", timeout=60)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(60)
+        self.sock.connect("/run/snapd.socket")
+
+
+def snapd_get(path):
+    conn = _SnapdConnection()
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        body = resp.read()
+    finally:
+        conn.close()
+    if resp.status != 200:
+        raise RuntimeError(f"GET {path}: HTTP {resp.status}: {body[:300]!r}")
+    return body
+
+
+def snapd_json(path):
+    return json.loads(snapd_get(path))["result"]
+
+
+# Assertion headers (snapd asserts/headers.go parseHeaders)
+
+def parse_headers(text):
+    lines = text.split("\n")
+    headers = {}
+    i = 0
+    while i < len(lines):
+        entry = lines[i]
+        split = entry.find(":")
+        if split < 0 or not HEADER_NAME.match(entry[:split]):
+            raise ValueError(f"bad header line {entry!r}")
+        value, i = _parse_entry(split + 1, i, lines, 0)
+        headers[entry[:split]] = value
+    return headers
+
+
+def _parse_entry(consumed, first, lines, base):
+    entry = lines[first]
+    i = first + 1
+    if consumed == len(entry):
+        prefix = " " * base + "  "
+        if i < len(lines) and lines[i].startswith(prefix):
+            rest = lines[i][len(prefix):]
+            if rest.startswith("-"):
+                return _parse_list(i, lines, base)
+            if rest and rest[0] != " ":
+                return _parse_map(i, lines, base)
+        return _parse_multiline(i, lines, base)
+    if entry[consumed] != " ":
+        raise ValueError(f"bad header entry {entry!r}")
+    return entry[consumed + 1:], i
+
+
+def _parse_multiline(first, lines, base):
+    prefix = " " * base + "    "
+    j = first
+    out = []
+    while j < len(lines) and lines[j].startswith(prefix):
+        out.append(lines[j][len(prefix):])
+        j += 1
+    if not out:
+        raise ValueError(f"empty multiline value before line {first}")
+    return "\n".join(out), j
+
+
+def _parse_list(first, lines, base):
+    prefix = " " * base + "  -"
+    values = []
+    j = first
+    while j < len(lines) and lines[j].startswith(prefix):
+        value, j = _parse_entry(len(prefix), j, lines, base + 2)
+        values.append(value)
+    return values, j
+
+
+def _parse_map(first, lines, base):
+    prefix = " " * base + "  "
+    values = {}
+    j = first
+    while j < len(lines) and lines[j].startswith(prefix):
+        entry = lines[j][len(prefix):]
+        split = entry.find(":")
+        if split < 0 or not HEADER_NAME.match(entry[:split]):
+            raise ValueError(f"bad map entry {entry!r}")
+        value, j = _parse_entry(len(prefix) + split + 1, j, lines, len(prefix))
+        values[entry[:split]] = value
+    return values, j
+
+
+def assertion_headers(stream):
+    """Headers of each assertion in an application/x.ubuntu.assertion body."""
+    result = []
+    text = stream.decode()
+    while text.strip():
+        head, _, rest = text.partition("\n\n")
+        headers = parse_headers(head)
+        length = int(headers.get("body-length", "0"))
+        rest = rest[length:].lstrip("\n") if length else rest
+        # The signature follows (after the body), then a blank line.
+        _, _, text = rest.partition("\n\n")
+        result.append(headers)
+    return result
+
+
+# Policy (snapd interfaces/policy)
+
+def as_list(value):
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def scalar_string(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def lookup(attrs, path):
+    value = attrs
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+
+class Candidate:
+    def __init__(self, ctx, plug, slot):
+        self.ctx = ctx
+        self.plug = plug
+        self.slot = slot
+        self.interface = plug["interface"]
+        self.plug_attrs = plug.get("attrs") or {}
+        self.slot_attrs = slot.get("attrs") or {}
+        self.plug_snap = ctx.snaps.get(plug["snap"], {})
+        self.slot_snap = ctx.snaps.get(slot["snap"], {})
+        self.plug_decl = ctx.declaration(self.plug_snap)
+        self.slot_decl = ctx.declaration(self.slot_snap)
+
+    def publisher(self, decl):
+        return decl.get("publisher-id", "") if decl else ""
+
+
+def snap_type(snap):
+    kind = snap.get("type", "")
+    return "core" if kind in ("os", "snapd") else kind
+
+
+def attr_match(cons, value, cand):
+    if isinstance(cons, dict):
+        if isinstance(value, list):
+            return all(attr_match(cons, v, cand) for v in value)
+        if not isinstance(value, dict):
+            return False
+        return all(entry_match(sub, value.get(key), cand) for key, sub in cons.items())
+    if isinstance(cons, list):
+        if isinstance(value, list):
+            return all(attr_match(cons, v, cand) for v in value)
+        unknown = None
+        for alt in cons:
+            try:
+                if attr_match(alt, value, cand):
+                    return True
+            except Unknown as e:
+                unknown = e
+        if unknown:
+            raise unknown
+        return False
+    if isinstance(cons, str):
+        if cons == "$MISSING":
+            return value is None
+        if cons.startswith("$"):
+            m = re.fullmatch(r"\$(PLUG|SLOT)\(([^,]+)\)", cons)
+            if m:
+                other = cand.plug_attrs if m.group(1) == "PLUG" else cand.slot_attrs
+                ref = lookup(other, m.group(2))
+                return ref is not None and ref == value
+            if cons == "$PLUG_PUBLISHER_ID":
+                return value == cand.publisher(cand.plug_decl) != ""
+            if cons == "$SLOT_PUBLISHER_ID":
+                return value == cand.publisher(cand.slot_decl) != ""
+            raise Unknown(f"attribute constraint {cons}")
+        if isinstance(value, list):
+            return all(attr_match(cons, v, cand) for v in value)
+        s = scalar_string(value)
+        return s is not None and re.fullmatch("(" + cons + ")", s) is not None
+    raise Unknown(f"attribute constraint {cons!r}")
+
+
+def entry_match(cons, value, cand):
+    if cons == "$MISSING":
+        return value is None
+    if value is None:
+        return False
+    return attr_match(cons, value, cand)
+
+
+def attrs_match(cons, attrs, cand):
+    if cons in ("true", None):
+        return True
+    if cons == "false":
+        return False
+    if isinstance(cons, dict):
+        return all(entry_match(sub, lookup(attrs, key), cand) for key, sub in cons.items())
+    if isinstance(cons, list):
+        return attr_match(cons, attrs, cand)
+    raise Unknown(f"attribute constraints {cons!r}")
+
+
+def names_match(cons, name, interface):
+    for pattern in as_list(cons):
+        if pattern == "$INTERFACE":
+            if name == interface:
+                return True
+        elif pattern.startswith("$"):
+            raise Unknown(f"name constraint {pattern}")
+        elif re.fullmatch("(" + pattern + ")", name):
+            return True
+    return False
+
+
+def id_match(cons, ident, special):
+    ids = as_list(cons)
+    if not ids:
+        return True
+    if not ident:
+        return False
+    for cand in ids:
+        if cand.startswith("$"):
+            cand = special.get(cand, "")
+            if not cand:
+                continue
+        if ident == cand:
+            return True
+    return False
+
+
+def on_classic_match(cons, ctx):
+    # Ubuntu Touch runs snapd in classic mode.
+    if cons == "true":
+        return True
+    if cons == "false":
+        return False
+    for system in as_list(cons):
+        distro, _, variant = system.partition("/")
+        if distro == ctx.os_id and (variant == "*" or variant == ctx.os_variant):
+            return True
+    return False
+
+
+def alt_match(alt, side, cand):
+    """Whether one alternative of connection constraints holds."""
+    if alt == "true":
+        return True
+    if alt == "false":
+        return False
+    if not isinstance(alt, dict):
+        raise Unknown(f"constraints {alt!r}")
+    ctx = cand.ctx
+    for key, cons in alt.items():
+        if key == "plug-names":
+            ok = names_match(cons, cand.plug["plug"], cand.interface)
+        elif key == "slot-names":
+            ok = names_match(cons, cand.slot["slot"], cand.interface)
+        elif key == "plug-attributes":
+            ok = attrs_match(cons, cand.plug_attrs, cand)
+        elif key == "slot-attributes":
+            ok = attrs_match(cons, cand.slot_attrs, cand)
+        elif key == "slot-snap-type":
+            ok = not as_list(cons) or snap_type(cand.slot_snap) in as_list(cons)
+        elif key == "plug-snap-type" and side == "slot":
+            ok = not as_list(cons) or snap_type(cand.plug_snap) in as_list(cons)
+        elif key == "slot-snap-id" and side == "plug":
+            ok = id_match(cons, (cand.slot_decl or {}).get("snap-id", ""), {})
+        elif key == "plug-snap-id" and side == "slot":
+            ok = id_match(cons, (cand.plug_decl or {}).get("snap-id", ""), {})
+        elif key == "slot-publisher-id" and side == "plug":
+            ok = id_match(cons, cand.publisher(cand.slot_decl),
+                          {"$PLUG_PUBLISHER_ID": cand.publisher(cand.plug_decl)})
+        elif key == "plug-publisher-id" and side == "slot":
+            ok = id_match(cons, cand.publisher(cand.plug_decl),
+                          {"$SLOT_PUBLISHER_ID": cand.publisher(cand.slot_decl)})
+        elif key == "on-classic":
+            ok = on_classic_match(cons, ctx)
+        elif key == "on-core-desktop":
+            ok = cons == "false"
+        elif key == "on-store":
+            ok = bool(ctx.store) and ctx.store in as_list(cons)
+        elif key == "on-brand":
+            ok = bool(ctx.brand) and ctx.brand in as_list(cons)
+        elif key == "on-model":
+            ok = f"{ctx.brand}/{ctx.model}" in as_list(cons)
+        elif key in ("slots-per-plug", "plugs-per-slot"):
+            ok = True
+        else:
+            raise Unknown(f"constraint {key}")
+        if not ok:
+            return False
+    return True
+
+
+def subrule(rule, name):
+    # A rule is a map or the shortcut "true" / "false"; a missing subrule
+    # is allow "true", deny "false" (asserts baseCompileRule).
+    defaults = {"allow-auto-connection": "true", "deny-auto-connection": "false"}
+    if rule == "false":
+        defaults = {"allow-auto-connection": "false", "deny-auto-connection": "true"}
+    value = rule.get(name) if isinstance(rule, dict) else None
+    return as_list(defaults[name] if value is None else value)
+
+
+def check_rule(rule, side, cand):
+    """(allowed, any number of slots) for an auto-connection under one rule."""
+    for alt in subrule(rule, "deny-auto-connection"):
+        try:
+            if alt_match(alt, side, cand):
+                return False, False, "denied"
+        except Unknown as e:
+            return False, False, f"deny rule not evaluated ({e})"
+    unknown = None
+    for alt in subrule(rule, "allow-auto-connection"):
+        try:
+            if alt_match(alt, side, cand):
+                spp = alt.get("slots-per-plug") if isinstance(alt, dict) else None
+                return True, spp == "*", "allowed"
+        except Unknown as e:
+            unknown = e
+    return False, False, f"allow rule not evaluated ({unknown})" if unknown else "not allowed"
+
+
+def check_auto_connect(cand):
+    base = cand.ctx.base
+    iface = cand.interface
+    if cand.plug_snap.get("id") and cand.plug_decl is None:
+        return False, False, "no snap-declaration for the plug snap"
+    if cand.slot_snap.get("id") and cand.slot_decl is None:
+        return False, False, "no snap-declaration for the slot snap"
+    if cand.plug_decl and iface in (cand.plug_decl.get("plugs") or {}):
+        return check_rule(cand.plug_decl["plugs"][iface], "plug", cand)
+    if cand.slot_decl and iface in (cand.slot_decl.get("slots") or {}):
+        return check_rule(cand.slot_decl["slots"][iface], "slot", cand)
+    if iface in (base.get("plugs") or {}):
+        return check_rule(base["plugs"][iface], "plug", cand)
+    if iface in (base.get("slots") or {}):
+        return check_rule(base["slots"][iface], "slot", cand)
+    return False, False, "no rule"
+
+
+class Context:
+    def __init__(self):
+        self.snaps = {s["name"]: s for s in snapd_json("/v2/snaps")}
+        base = snapd_json("/v2/debug?aspect=base-declaration")["base-declaration"]
+        self.base = assertion_headers(base.encode())[0]
+        try:
+            model = assertion_headers(snapd_get("/v2/model"))[0]
+        except (RuntimeError, IndexError, ValueError):
+            model = {}
+        self.brand = model.get("brand-id", "")
+        self.model = model.get("model", "")
+        self.store = model.get("store", "")
+        self.os_id, self.os_variant = "", ""
+        with open("/etc/os-release") as f:
+            for line in f:
+                key, _, value = line.strip().partition("=")
+                if key == "ID":
+                    self.os_id = value.strip('"')
+                elif key == "VARIANT_ID":
+                    self.os_variant = value.strip('"')
+        self._decls = {}
+
+    def declaration(self, snap):
+        snap_id = snap.get("id")
+        if not snap_id:
+            return None
+        if snap_id not in self._decls:
+            query = urllib.parse.urlencode({"snap-id": snap_id, "series": "16"})
+            found = [h for h in assertion_headers(snapd_get(f"/v2/assertions/snap-declaration?{query}"))
+                     if h.get("snap-id") == snap_id]
+            self._decls[snap_id] = found[0] if found else None
+        return self._decls[snap_id]
+
+
+def main():
+    dry_run = "--dry-run" in sys.argv[1:]
+    ctx = Context()
+    conns = snapd_json("/v2/connections?select=all")
+    undesired = {(u["plug"]["snap"], u["plug"]["plug"], u["slot"]["snap"], u["slot"]["slot"])
+                 for u in conns.get("undesired") or []}
+    slots = conns.get("slots") or []
+    made = 0
+    for plug in conns.get("plugs") or []:
+        if plug.get("connections") or plug["interface"] in SKIP_INTERFACES:
+            continue
+        name = f"{plug['snap']}:{plug['plug']}"
+        passing = []
+        for slot in slots:
+            if slot["interface"] != plug["interface"] or "_" in slot["snap"]:
+                continue
+            ok, any_number, why = check_auto_connect(Candidate(ctx, plug, slot))
+            if ok:
+                passing.append((slot, any_number))
+            elif len([s for s in slots if s["interface"] == plug["interface"]]) == 1:
+                print(f"{name}: {slot['snap']}:{slot['slot']} {why}")
+        if not passing:
+            continue
+        if len(passing) != 1 and not all(any_number for _, any_number in passing):
+            print(f"{name}: {len(passing)} candidate slots, snapd would not choose")
+            continue
+        for slot, _ in passing:
+            key = (plug["snap"], plug["plug"], slot["snap"], slot["slot"])
+            system = ctx.snaps.get(slot["snap"], {}).get("type") in ("os", "snapd")
+            target = f":{slot['slot']}" if system else f"{slot['snap']}:{slot['slot']}"
+            if key in undesired:
+                print(f"{name}: {target} disconnected on purpose, left alone")
+                continue
+            if dry_run:
+                print(f"{name}: would connect to {target}")
+                continue
+            result = subprocess.run(["snap", "connect", name, target])
+            print(f"{name}: {'connected to' if result.returncode == 0 else 'connecting failed:'} {target}")
+            made += result.returncode == 0
+    print(f"{made} connections made" if not dry_run else "dry run")
+    if not dry_run:
+        os.makedirs(STAMP.rsplit("/", 1)[0], exist_ok=True)
+        open(STAMP, "w").close()
+
+
+if __name__ == "__main__":
+    main()

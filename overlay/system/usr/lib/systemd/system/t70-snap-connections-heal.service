@@ -1,0 +1,15 @@
+[Unit]
+Description=T70 Pro: make the snap auto-connections snapd missed
+# See /usr/libexec/t70pro/snap-connections-heal. Once per device: the stamp
+# keeps a plug disconnected on purpose later from being connected again.
+Wants=snapd.seeded.service
+After=snapd.seeded.service snapd.service
+Requires=snapd.service
+ConditionPathExists=!/var/lib/t70pro/snap-connections-heal.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/snap-connections-heal
+
+[Install]
+WantedBy=multi-user.target
