@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: SupeChicken666 <me@supechicken666.dev>
+Date: Sun, 1 Mar 2026 17:05:13 +0800
+Subject: [PATCH] ashmem: Fallback to old method for checking memfd when EPERM
+
+Waydroid's 0020 rebased onto AOSP's seal check in is_memfd_fd()
+(b/498720726): a readlink() denied with EPERM no longer ends the check
+when the system uses memfd, and the seals tell a memfd from ashmem.
+
+Signed-off-by: SupeChicken666 <me@supechicken666.dev>
+---
+diff --git a/libcutils/ashmem-dev.cpp b/libcutils/ashmem-dev.cpp
+index 03d3fc4..9f8145d 100644
+--- a/libcutils/ashmem-dev.cpp
++++ b/libcutils/ashmem-dev.cpp
+@@ -202,11 +202,16 @@ static bool is_memfd_fd(int fd) {
+     std::string fd_path = android::base::StringPrintf("/proc/self/fd/%d", fd);
+     std::string result;
+     if (!android::base::Readlink(fd_path, &result)) {
+-        ALOGE("readlink(%s) failed: %m", fd_path.c_str());
+-        return false;
+-    }
+-
+-    if (!result.starts_with("/memfd:")) {
++        int saved_errno = errno;
++        // Seccomp-sandboxed processes may be denied readlink(): when the
++        // system uses memfd, tell one by its seals below (F_GET_SEALS fails
++        // on an ashmem fd).
++        if (saved_errno != EPERM || !has_memfd_support()) {
++            errno = saved_errno;
++            ALOGE("readlink(%s) failed: %m", fd_path.c_str());
++            return false;
++        }
++    } else if (!result.starts_with("/memfd:")) {
+         return false;
+     }
+ 

@@ -27,6 +27,7 @@ at run time.
 | `tools/dlkm-modules.py` | Lays out the second stage modules as on the stock partitions, in the Halium overlay store, and checks the module set against the kernel (dependencies, symbols, KMI list) |
 | `overlay/system/` | Device files for the rootfs (Ubuntu side and `usr/share/halium-overlay` for the Android container) |
 | `ramdisk-recovery-overlay/` | UBports recovery: T70 fstab (operating system partitions only) and USB setup |
+| `waydroid/` | Waydroid system and vendor images for the Halium 16 host, from the Halium tree |
 | `tests/qemu-recovery.sh` | The recovery flashing the system under QEMU |
 | `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
 
@@ -164,6 +165,16 @@ host/build-system-image.sh ~/rootfs-out/ubuntu-touch-android9plus-rootfs-arm64.t
 
 `out/system.img` (sparse) goes into the logical `system_a` partition; the
 recovery's fastbootd resizes it within the free space of `super`.
+
+Waydroid images for this Android 16 (Halium 16) host, from the same Halium
+tree with Waydroid's lineage-23.2 manifests and patches
+(`waydroid/patches` adds what the arm64 host's clang 22 and the Halium tree
+need); `restore` puts the tree back for the Halium build:
+
+```
+waydroid/build-images.sh sync && waydroid/build-images.sh build
+waydroid/build-images.sh restore
+```
 
 ## Testing
 

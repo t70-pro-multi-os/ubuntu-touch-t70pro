@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: t70 port <limlexia@gmail.com>
+Date: Sat, 28 Nov 2026 12:30:00 +0900
+Subject: [PATCH] libc++: musl for Android's musl host builds
+
+The generated __config_site says glibc for every target, so the host tools
+cronet builds (the perfetto IPC protoc plugin) fail on a musl host, as an
+arm64 build host is (strtoll_l, the rune table). Follow ANDROID_HOST_MUSL,
+which Soong defines for those builds.
+---
+diff --git a/stable/buildtools/third_party/libc++/__config_site b/stable/buildtools/third_party/libc++/__config_site
+index 67075bd8..7bfef55f 100644
+--- a/stable/buildtools/third_party/libc++/__config_site
++++ b/stable/buildtools/third_party/libc++/__config_site
+@@ -25,7 +25,12 @@
+ #define _LIBCPP_HAS_THREADS 1
+ #define _LIBCPP_HAS_MONOTONIC_CLOCK 1
+ #define _LIBCPP_HAS_TERMINAL 1
++// Android's musl host builds (an arm64 build host) define ANDROID_HOST_MUSL.
++#if defined(ANDROID_HOST_MUSL)
++#define _LIBCPP_HAS_MUSL_LIBC 1
++#else
+ #define _LIBCPP_HAS_MUSL_LIBC 0
++#endif
+ 
+ #ifdef _WIN32
+ #define _LIBCPP_HAS_THREAD_API_PTHREAD 0
