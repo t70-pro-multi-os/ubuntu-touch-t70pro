@@ -77,7 +77,7 @@ partitions at run time.
 - uMTP-Responder 1.6.8 for MTP, built from source by `build.sh`.
 - The T70's packages, built by `host/build-debs.sh` in a clean Ubuntu 26.04
   chroot with the UBports 26.04-1.x repository, each from a pinned commit:
-  - repowerd: [t70pro-repowerd](https://git.hanast.dev/lexia/t70pro-repowerd),
+  - repowerd: [repowerd](https://github.com/t70-pro-multi-os/repowerd), branch `t70pro`,
     upstream with the binder booster driving the AIDL power HAL (the T70's
     `android.hardware.power.IPower`), which upstream's build never reaches
     without deviceinfo configuration.
@@ -85,28 +85,29 @@ partitions at run time.
     display shared between surfaceless and default displays; without it
     QtWebEngine falls back to llvmpipe), which the 26.04-1.x archive does not
     ship yet.
-  - t70pro-vulkan: [t70pro-vulkan](https://git.hanast.dev/lexia/t70pro-vulkan),
+  - t70pro-vulkan: [t70pro-vulkan](https://github.com/t70-pro-multi-os/t70pro-vulkan),
     the Khronos Vulkan loader diverted in place of libvulkan1-hybris's and the
     Termux Vulkan wrapper ported to libhybris as an ICD for the stock Mali
     driver, so that X11 programs get Vulkan too.
-  - lomiri-telephony-service: [t70pro-lomiri-telephony-service](https://git.hanast.dev/lexia/t70pro-lomiri-telephony-service),
+  - lomiri-telephony-service: [lomiri-telephony-service](https://github.com/t70-pro-multi-os/lomiri-telephony-service), branch `t70pro`,
     upstream with calls routed to the speaker when the sink has no earpiece
     port. Upstream skips such a sink; the MediaTek HAL then never opens the
     call path, VoLTE calls end after 10 s ("RTP timeout") and the HAL leaves
     every output stream suspended (no sound until PulseAudio restarts).
-  - pulseaudio-modules-droid: [t70pro-pulseaudio-modules-droid](https://git.hanast.dev/lexia/t70pro-pulseaudio-modules-droid),
+  - pulseaudio-modules-droid: [pulseaudio-modules-droid-packaging](https://github.com/t70-pro-multi-os/pulseaudio-modules-droid-packaging), branch `t70pro`,
     UBports' packaging with a patch for MediaTek's HAL: the HAL applies the
     gain of the Android volume index its AudioPolicyManager sends, which
     nothing sent, so the loudness did not follow PulseAudio's volume; it is
     now held at the top index on each routing. In a call the HAL drops a
     voice volume set before the call path is routed; it is set again after.
-  - Libertine: [t70pro-libertine](https://git.hanast.dev/lexia/t70pro-libertine),
+  - Libertine: [libertine](https://github.com/t70-pro-multi-os/libertine), branch `t70pro`,
     upstream with chroot containers extracting the Ubuntu base tarball as
     before Python 3.14, whose default `data` filter refuses its absolute
     symlinks ("'etc/alternatives/awk' is a link to an absolute path"); built
     without upstream's tests, whose CLI test fails on 26.04 with or without
-    the patch.
-  - lxc-android-config: [t70pro-lxc-android-config](https://git.hanast.dev/lexia/t70pro-lxc-android-config),
+    the patch. Bind mounts work from System Settings and take SD cards and
+    USB drives under `/run/media/<user>`, where udisks2 mounts them.
+  - lxc-android-config: [lxc-android-config](https://github.com/t70-pro-multi-os/lxc-android-config), branch `t70pro`,
     upstream with the AppArmor cache wipe (`apparmor.service`'s
     ExecStartPre) returning success when the system is not system-image
     based. It returned 1, and images installed without system-image have a
@@ -115,6 +116,22 @@ partitions at run time.
     `/etc/apparmor.d` was loaded (snapd and click load their own).
     Its `writable-paths` also syncs `/usr/share/polkit-1/actions`, where
     snapd adds the polkit actions of snaps.
+  - ayatana-indicator-sound: [ayatana-indicator-sound-packaging](https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging),
+    branch `t70pro`: UBports' packaging with the choice of output (speaker,
+    headset, Bluetooth) in the sound menu and 15 volume steps for the keys.
+  - lomiri-keyboard: [lomiri-keyboard-dict-ko](https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko),
+    the Korean prediction database built from OpenSubtitles2018 at package
+    build time (the corpus is downloaded, not kept in the repository).
+  - lomiri-system-settings: [lomiri-system-settings](https://github.com/t70-pro-multi-os/lomiri-system-settings),
+    branch `t70pro`, and [lomiri-system-settings-extras](https://github.com/t70-pro-multi-os/lomiri-system-settings-extras):
+    the Settings app with the T70's pages and backends (app permissions,
+    sound details, keyboard, battery and location options).
+  - [t70pro-appimage](https://github.com/t70-pro-multi-os/t70pro-appimage): AppImages in
+    `~/Applications` and `~/Downloads` show in the app list, read without
+    running them.
+  - File Manager: [lomiri-filemanager-app](https://github.com/t70-pro-multi-os/lomiri-filemanager-app)
+    at an upstream `main` commit that shows SD cards and USB drives under
+    `/run/media/<user>`, as a click in the repository's `clicks/`.
   - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
     v4.2.0 as a click for ubuntu-touch-26.04-1.x, built as upstream's 26.04
     CI does (Qt 6) with `patches/openstore-app` (the Qt 6 snapd library,
