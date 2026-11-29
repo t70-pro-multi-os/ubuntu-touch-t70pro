@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -128,11 +128,13 @@ keyboard_rev=d04fca6139ec0f1b95557e25662f0aa800f5dd58
 keyboard_dict_ko_url=https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
-settings_extras_rev=493597cf7b3ff36b1db3dcbb7f5871c7216d51e0
+settings_extras_rev=ce4e6de1466ca663493aa2dfdec4e9833b15772d
 lss_phone_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-phone.git
 lss_phone_rev=506703aedb5500633da8e8645fe883c55ad974c0
+lss_cell_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-cellular.git
+lss_cell_rev=5b2531ccbf5750d27bb07ee802c2b68f816b992b
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=7233b21ad138b53b20ebf8db427872c12dadcb73
+lss_rev=c12c9c29544435938e86fef9ac7892c32abac248
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
@@ -333,6 +335,9 @@ for p in "${packages[@]}"; do
         lomiri-system-settings-phone)
             fetch lomiri-system-settings-phone "$lss_phone_url" "$lss_phone_rev" "$work/lomiri-system-settings-phone"
             build lomiri-system-settings-phone ;;
+        lomiri-system-settings-cellular)
+            fetch lomiri-system-settings-cellular "$lss_cell_url" "$lss_cell_rev" "$work/lomiri-system-settings-cellular"
+            build lomiri-system-settings-cellular ;;
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
