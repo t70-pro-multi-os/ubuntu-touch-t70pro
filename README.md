@@ -164,6 +164,10 @@ partitions at run time.
 
 ## Building
 
+To rebuild everything from nothing (a new build machine, every local copy
+gone), see [RECOVERY.md](RECOVERY.md): the remotes, the order and the
+toolchains.
+
 On Ubuntu 26.04 arm64, with these packages:
 
 ```
