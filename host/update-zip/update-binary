@@ -1,0 +1,153 @@
+#!/system/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# update-binary of the T70 Pro's Ubuntu Touch update.zip
+# (host/build-update-zip.sh). The UBports recovery runs it for adb sideload
+# in its sideload mode (adb reboot sideload), the way bootable/recovery's
+# install/install.cpp runs a non-A/B package's
+# META-INF/com/google/android/update-binary:
+#   update-binary <recovery API version> <status fd> <package>
+#
+# It writes the slot A operating system partitions that
+# host/flash-internal.sh --update writes, and only those: boot_a,
+# init_boot_a, vendor_boot_a, dtbo_a and vbmeta_a by name, and the logical
+# system_a in super. The recovery maps system_a before it runs this
+# (map_logical_partitions); when the new system has another size, the
+# recovery's lpresize resizes it first, as fastbootd's flash and UBports'
+# system-image-upgrader do. The package's t70pro/manifest names each
+# partition with its image, size and SHA-256. A manifest naming any other
+# partition (the firmware: preloader, lk, tee, modem, nvram and the rest;
+# slot B; super's other partitions; userdata) stops it before anything is
+# written. Every image is checked before it is written and read back from
+# its partition afterwards. The active slot, GPT, AVB rollback values and
+# userdata stay as they are; the recovery must run from slot A, the slot
+# that boots.
+#
+# The recovery's sh is mksh, whose arithmetic is 32 bits wide, so sizes are
+# compared as strings or with awk. The system image, raw ext4 of over 4 GiB,
+# streams from the package with bsdtar: a pipe cannot feed simg2img (it
+# seeks in its input), and ziptool's unzip -p reads an entry whole into
+# memory.
+set -o pipefail
+
+OUTFD="$2"
+ZIP="$3"
+TMP=/tmp/t70pro-update
+OS_PARTITIONS="boot_a init_boot_a vendor_boot_a dtbo_a vbmeta_a system_a"
+SUPER=/dev/block/by-name/super
+SYSTEM=/dev/block/mapper/system_a
+
+status() { echo "$*" >> "/proc/self/fd/$OUTFD"; }
+ui() {
+    status "ui_print $*"
+    status "ui_print"
+    echo "t70pro-update: $*"
+}
+# Before the first write.
+refuse() {
+    ui "Error: $*"
+    ui "Nothing was written."
+    exit 1
+}
+# After it.
+fail() {
+    ui "Error: $*"
+    ui "The update did not finish. Install the package again before rebooting."
+    exit 1
+}
+ge() { busybox_recovery awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 >= b + 0) }'; }
+sha256() { set -- $(sha256sum "$1"); echo "$1"; }
+read_back() { set -- $(head -c "$2" "$1" | sha256sum); echo "$1"; }
+os_partition() {
+    case " $OS_PARTITIONS " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+[ -n "$OUTFD" ] && [ -n "$ZIP" ] || { echo "usage: update-binary <version> <status fd> <package>" >&2; exit 2; }
+rm -rf "$TMP"
+mkdir -p "$TMP" || refuse "cannot create $TMP"
+trap 'rm -rf "$TMP"' EXIT
+
+ui "Ubuntu Touch for the Teclast T70 Pro: slot A update"
+device="$(getprop ro.product.device)"
+[ "$device" = t70pro ] || refuse "this is not the T70 Pro's recovery (ro.product.device is '$device')"
+slot="$(getprop ro.boot.slot_suffix)"
+[ "$slot" = _a ] || refuse "the recovery runs from slot '$slot'. The package installs slot A and changes no slot: start the recovery from slot A."
+bsdtar -xOf "$ZIP" t70pro/manifest > "$TMP/manifest" 2>/dev/null || refuse "the package has no t70pro/manifest"
+
+# The whole manifest, before anything else.
+seen=" "
+count=0
+while read -r part file bytes sha extra; do
+    case "$part" in ""|"#"*) continue ;; esac
+    [ -z "$extra" ] && [ -n "$sha" ] || refuse "bad manifest line: $part $file $bytes $sha $extra"
+    os_partition "$part" ||
+        refuse "the package would write $part, which is not one of slot A's operating system partitions ($OS_PARTITIONS)"
+    case "$seen" in *" $part "*) refuse "the manifest names $part twice" ;; esac
+    seen="$seen$part "
+    case "$file" in ""|.*|*/*|*[!A-Za-z0-9_.-]*) refuse "bad image name '$file'" ;; esac
+    case "$bytes" in ""|*[!0-9]*) refuse "bad size '$bytes' for $file" ;; esac
+    case "$sha" in *[!0-9a-f]*) refuse "bad SHA-256 for $file" ;; esac
+    [ "${#sha}" = 64 ] || refuse "bad SHA-256 for $file"
+    count=$((count + 1))
+done < "$TMP/manifest"
+[ "$count" -gt 0 ] || refuse "the manifest names no partition"
+
+# The targets, and every image but the system's, checked in memory.
+: > "$TMP/raw"
+system_file=
+while read -r part file bytes sha extra; do
+    case "$part" in ""|"#"*) continue ;; esac
+    if [ "$part" = system_a ]; then
+        [ -b "$SUPER" ] || refuse "no $SUPER"
+        [ -b "$SYSTEM" ] || refuse "the recovery has not mapped system_a ($SYSTEM)"
+        system_size="$(blockdev --getsize64 "$SYSTEM")" || refuse "cannot read the size of system_a"
+        system_file="$file" system_bytes="$bytes" system_sha="$sha"
+        continue
+    fi
+    dev="/dev/block/by-name/$part"
+    [ -b "$dev" ] || refuse "no $dev"
+    size="$(blockdev --getsize64 "$dev")" || refuse "cannot read the size of $part"
+    ge "$size" "$bytes" || refuse "$file ($bytes bytes) does not fit $part ($size bytes)"
+    bsdtar -xOf "$ZIP" "$file" > "$TMP/$file" 2>/dev/null || refuse "cannot read $file from the package"
+    [ "$(stat -c %s "$TMP/$file")" = "$bytes" ] || refuse "$file in the package is not $bytes bytes"
+    [ "$(sha256 "$TMP/$file")" = "$sha" ] || refuse "$file in the package does not match its SHA-256"
+    echo "$part $file $bytes $sha" >> "$TMP/raw"
+done < "$TMP/manifest"
+
+if [ -n "$system_file" ] && [ "$system_size" != "$system_bytes" ]; then
+    ui "Resizing system_a from $system_size to $system_bytes bytes"
+    lpresize --slot=_a "$SUPER" system_a "$system_bytes" ||
+        refuse "lpresize could not resize system_a (is there room in super?)"
+    i=0
+    while [ ! -b "$SYSTEM" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    [ "$(blockdev --getsize64 "$SYSTEM" 2>/dev/null)" = "$system_bytes" ] ||
+        refuse "system_a is not $system_bytes bytes after lpresize"
+fi
+
+status "progress 0.1 0"
+while read -r part file bytes sha; do
+    ui "Writing $part"
+    dd if="$TMP/$file" of="/dev/block/by-name/$part" bs=1048576 || fail "writing $part failed"
+done < "$TMP/raw"
+if [ -n "$system_file" ]; then
+    ui "Writing system_a ($system_bytes bytes, a few minutes)"
+    status "progress 0.7 240"
+    bsdtar -xOf "$ZIP" "$system_file" | dd of="$SYSTEM" bs=1048576 || fail "writing system_a failed"
+fi
+
+ui "Checking what was written"
+status "progress 0.2 60"
+sync
+while read -r part file bytes sha; do blockdev --flushbufs "/dev/block/by-name/$part"; done < "$TMP/raw"
+[ -z "$system_file" ] || blockdev --flushbufs "$SYSTEM"
+{ echo 3 > /proc/sys/vm/drop_caches; } 2>/dev/null
+while read -r part file bytes sha; do
+    [ "$(read_back "/dev/block/by-name/$part" "$bytes")" = "$sha" ] || fail "$part does not read back as $file"
+done < "$TMP/raw"
+if [ -n "$system_file" ]; then
+    [ "$(read_back "$SYSTEM" "$system_bytes")" = "$system_sha" ] || fail "system_a does not read back as $system_file"
+fi
+status "set_progress 1.0"
+ui "Slot A is updated; userdata was not touched. Reboot system now."
+exit 0

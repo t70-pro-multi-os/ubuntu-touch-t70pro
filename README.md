@@ -195,6 +195,42 @@ waydroid/build-images.sh sync && waydroid/build-images.sh build
 waydroid/build-images.sh restore
 ```
 
+## Installing
+
+Slot A of the internal storage; the firmware partitions, slot B and the
+device's own data are never written.
+
+The first install, from the bootloader's fastboot, also writes an empty
+userdata and makes A the active slot:
+
+```
+host/flash-internal.sh out --wipe-userdata
+```
+
+A newer build over an installed one goes in as an update.zip from the
+UBports recovery, with adb sideload:
+
+```
+host/build-update-zip.sh out        # out/t70pro-ut-update-<YYYYMMDD>.zip
+adb reboot sideload                 # from the recovery
+adb sideload out/t70pro-ut-update-<YYYYMMDD>.zip
+```
+
+Start the recovery on slot A first (the boot menu's Recovery item, or
+`sudo reboot recovery` on Ubuntu Touch). The UBports recovery has no Apply
+update menu item; `adb reboot sideload` to its adbd (root on this userdebug
+recovery; Advanced > Enable ADB if adb does not see it) restarts it in
+sideload mode. The package's update-binary (`host/update-zip/update-binary`)
+writes `boot_a`, `init_boot_a`, `vendor_boot_a`, `dtbo_a`, `vbmeta_a` and
+the logical `system_a` (resized within `super` with the recovery's
+`lpresize` when the size changes), the partitions
+`host/flash-internal.sh --update` writes. It refuses a package naming any
+other partition, checks each image's SHA-256 before it writes and reads every
+partition back afterwards, and leaves the active slot, userdata and the AVB
+rollback values alone. The recovery carries no OTA keys, so it reports that
+the signature could not be verified and asks "Install anyway?": choose Yes,
+then Reboot system now.
+
 ## Testing
 
 `tests/qemu-recovery.sh` boots the boot images under QEMU in recovery mode
