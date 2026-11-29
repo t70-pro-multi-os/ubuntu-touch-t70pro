@@ -1,4 +1,4 @@
-# Widevine in Waydroid on the T70 (design, not implemented)
+# Widevine in Waydroid on the T70
 
 ## What the stock vendor has (V1.08 vendor_a)
 
@@ -30,6 +30,28 @@
 - Secure video: `c2.mtk.{avc,hevc,vp9}.decoder.secure`
   (`etc/media_codecs_c2.xml`, service `android.hardware.media.c2-mediatek-64b`),
   secure buffers from `/dev/dma_heap/mtk_svp_*`.
+
+## What is implemented (not yet tried on the device)
+
+- Image: `vendor-extra-hostaidls-widevine.patch` adds
+  `android.hardware.drm.IDrmFactory/widevine` to `/system/etc/hostaidls.conf`,
+  so libbinder sends that name to the host servicemanager. Only that instance:
+  the container keeps its own lazy ClearKey.
+- Waydroid (waydroid-packaging `0016`): the generated VINTF fragment declares
+  every host AIDL `IDrmFactory` instance except ClearKey, from the host VINTF
+  and from the host servicemanager's list (the Widevine declaration sits in
+  the vendor APEX, which the host VINTF scan does not read).
+- Image: `frameworks-av-waydroid-widevine-l3.patch` sets the Widevine
+  plugin's `securityLevel` property to `L3` when `DrmHalAidl` creates it
+  (before any session opens), as apps that force L3 do. See the limits for
+  why. `persist.waydroid.widevine_l1=true` keeps the HAL default.
+- Video in general (waydroid-packaging `0015`, from UBports'
+  `personal/notkit/host-codec2`): the host AIDL Codec2 stores are declared
+  and `media.c2.hal.selection=aidl` is set. The container's codec XML search
+  path (`/vendor_extra/etc` first) finds the host `media_codecs.xml`, which
+  lists only the host stores' codecs (`c2.mtk.*`), and Waydroid enables the
+  `c2.android` video decoders only with minigbm, so without this the
+  container had no video decoder at all (YouTube failed too).
 
 ## Design: the host's Widevine HAL through the host binder
 
@@ -65,11 +87,22 @@ linker namespace in the guest.
 
 - L1 needs the secure path end to end: decryption into `mtk_svp` buffers,
   a secure decoder (host Codec2 has them) and a display that never reads them.
-  Waydroid hands frames to Lomiri, which composites with the GPU, and the GPU
-  cannot sample protected buffers. So L1 content would decode but show black.
-  L3 (software decrypt) content can play.
+  The container's SurfaceFlinger composites every layer with the GPU (Waydroid
+  requests client composition) and draws protected layers black on a display
+  that is not secure; Lomiri composites with the GPU again. So L1 content
+  would decode but show black, which is why the image selects L3 (software
+  decryption): SD in Netflix, as on other devices that report L3. Real L1
+  would need the protected buffer passed to the host and put on a hardware
+  overlay plane by the host compositor.
 - Whether the TEE still gives L1 with the bootloader unlocked, and whether
   the keybox is intact, can only be seen on the device
   (`waydroid/check-widevine.sh`).
 - Apps also check Play Integrity and device certification, which is a
-  separate matter from Widevine.
+  separate matter from Widevine. Waydroid reports the host's own build
+  fingerprint (`ro.build.fingerprint` from `ro.vendor.build.fingerprint`,
+  Waydroid's make_base_props), not the image's. The device verdict needs
+  hardware key attestation of a locked bootloader; the container's KeyMint is
+  software and the T70's bootloader is unlocked, so only the basic verdict
+  can pass. Google sign-in on the uncertified device needs the GSF ID
+  registered (google.com/android/uncertified). Play may then still hide
+  apps that require a certified device, such as Netflix.

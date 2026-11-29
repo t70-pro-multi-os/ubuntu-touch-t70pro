@@ -1,0 +1,34 @@
+From 2027c8a8dd6f1ab74de0f77cb807d51b50ae6527 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 00:13:05 +0900
+Subject: [PATCH] hostaidls: pass the host Widevine HAL through
+
+Route android.hardware.drm.IDrmFactory/widevine to the host servicemanager.
+The Halium host runs the vendor Widevine HAL with its TEE; the container
+has no TEE, OEMCrypto or keybox of its own. Only the widevine instance goes
+to the host, so the container keeps its own lazy ClearKey service.
+Waydroid declares the instance in its generated VINTF fragment, so MediaDrm
+lists it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hostaidls.conf | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/hostaidls.conf b/hostaidls.conf
+index 163447a..ebcff8d 100644
+--- a/hostaidls.conf
++++ b/hostaidls.conf
+@@ -9,5 +9,9 @@
+ android.hardware.camera.provider.ICameraProvider
+ android.hardware.graphics.allocator.IAllocator
+ 
++# The host Widevine HAL (its keys stay in the host TEE); the container keeps
++# its own ClearKey, so only this instance goes to the host
++android.hardware.drm.IDrmFactory/widevine
++
+ # Vendor Codec2 stores, but not the container's own "software" store
+ android.hardware.media.c2.IComponentStore/default*
+-- 
+2.53.0
+

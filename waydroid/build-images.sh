@@ -32,6 +32,14 @@
 #                  camera sensor orientation and motion sensor axes against
 #                  the Waydroid window, from persist.waydroid.display_rotation
 #                  and sensor_rotation (set by the host session)
+#   vendor-extra-hostaidls-widevine.patch
+#                  routes android.hardware.drm.IDrmFactory/widevine to the
+#                  host (the T70's Widevine HAL and TEE); Waydroid declares it
+#                  in its generated VINTF fragment (waydroid-packaging 0016)
+#   frameworks-av-waydroid-widevine-l3.patch
+#                  MediaDrm asks Widevine for level 3: level 1 decrypts into
+#                  protected buffers that the container's GPU composition can
+#                  only show as black (persist.waydroid.widevine_l1 keeps L1)
 set -euo pipefail
 patches="$(cd -- "$(dirname -- "$0")" && pwd)/patches"
 tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
@@ -214,6 +222,12 @@ build)
     # sensor axes against the window. Without those properties nothing changes.
     git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-sensor-orientation.patch
     git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-sensor-axes.patch
+    # Widevine: the host's HAL (TrustKernel TEE, the device's keybox) through
+    # the host binder, at level 3 so that apps decrypt into buffers the
+    # container can show. vendor/extra is not reset by the sync above.
+    git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-widevine-l3.patch
+    grep -q "IDrmFactory/widevine" vendor/extra/hostaidls.conf \
+        || git -C vendor/extra am -q "$patches"/vendor-extra-hostaidls-widevine.patch
     # repo sync -d also took the arm64 host port's commits off the projects
     # Waydroid patches too (prebuilts/build-tools: bison, flex, m4 on arm64).
     # Put back each one that is missing.
