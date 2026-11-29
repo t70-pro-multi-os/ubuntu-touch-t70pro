@@ -1,0 +1,193 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tailscale's firewall rules, set with this system's legacy iptables.
+
+The Tailscale snap runs the iptables of its core24 base, the nf_tables
+variant. This kernel has no nf_tables (CONFIG_NF_TABLES would change
+struct net, which the stock vendor modules are built against), so every
+rule tailscaled tries fails ("Could not fetch rule set generation id",
+health warning "router"), and an exit node or subnet router this device
+offers gets no NAT.
+
+So for a snap install on a kernel without nf_tables this service sets
+tailscaled's netfilter mode to off (tailscale set --netfilter-mode=off,
+which Tailscale documents for hosts whose firewall it cannot manage) and
+puts the same rules in place with the system's iptables, which is
+iptables-legacy (rootfs-builder-debos hooks/50-iptables-legacy):
+  filter/INPUT       -> t70-ts-input:   -i lo -s <own Tailscale address> ACCEPT,
+                                        -i tailscale0 ACCEPT
+  filter/FORWARD     -> t70-ts-forward: -i tailscale0 MARK 0x40000/0xff0000,
+                                        that mark ACCEPT, -o tailscale0 from
+                                        100.64.0.0/10 DROP (IPv4), stateful
+                                        filtering if set, -o tailscale0 ACCEPT
+  nat/POSTROUTING    -> t70-ts-postrouting: that mark MASQUERADE, unless
+                                        --snat-subnet-routes=false
+as tailscale 1.102 does (util/linuxfw/iptables_runner.go), and turns IP
+forwarding on while the device advertises routes or an exit node (never
+off: Waydroid and the hotspot use it too). IPv6 NAT needs ip6table_nat
+(CONFIG_IP6_NF_NAT=m); without it the IPv6 filter rules still apply.
+
+It syncs at start, when links change, and every 30 seconds (preferences
+change through tailscale set). --once syncs and exits.
+"""
+import gzip
+import json
+import os
+import select
+import subprocess
+import sys
+
+CLIS = tuple(os.environ.get("T70_TAILSCALE_CLI", "/snap/bin/tailscale:/usr/bin/tailscale:/usr/sbin/tailscale").split(":"))
+# Overridable for tests/tailscale-netfilter-test.sh only.
+IPT = {"-4": os.environ.get("T70_IPTABLES", "iptables"), "-6": os.environ.get("T70_IP6TABLES", "ip6tables")}
+TUN = "tailscale0"
+MARK = "0x40000/0xff0000"
+CGNAT = "100.64.0.0/10"
+applied = {}
+warned = set()
+
+
+def run(args, stdin=None):
+    return subprocess.run(args, input=stdin, capture_output=True, text=True)
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def kernel_has_nftables():
+    if "T70_NFTABLES" in os.environ:
+        return os.environ["T70_NFTABLES"] == "1"
+    try:
+        with gzip.open("/proc/config.gz", "rt") as f:
+            return any(l.startswith(("CONFIG_NF_TABLES=y", "CONFIG_NF_TABLES=m")) for l in f)
+    except OSError:
+        return os.path.exists("/proc/net/netfilter/nf_tables")
+
+
+def prefs(cli):
+    r = run([cli, "debug", "prefs"])
+    try:
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def addresses(family):
+    r = run(["ip", "-j", family, "addr", "show", "dev", TUN])
+    try:
+        links = json.loads(r.stdout or "[]")
+    except ValueError:
+        return []
+    return [a["local"] for l in links for a in l.get("addr_info", []) if a.get("scope") == "global"]
+
+
+def current(tool, text):
+    """Our chains' rules as <tool>-save prints them now."""
+    table = text.split("\n", 1)[0].lstrip("*")
+    chains = tuple(l[1:].split()[0] for l in text.splitlines() if l.startswith(":"))
+    r = run([tool + "-save", "-t", table])
+    lines = r.stdout.splitlines()
+    if not all(any(l.startswith(":%s " % c) for l in lines) for c in chains):
+        return None  # a chain is missing: not in place yet
+    return [l for l in lines if l.startswith(tuple("-A %s " % c for c in chains))]
+
+
+def restore(tool, text, key):
+    if applied.get(key) == text:
+        return True
+    want = [l for l in text.splitlines() if l.startswith("-A ")]
+    # iptables-save lists chains by name; compare each chain's rules in order.
+    by_chain = lambda rules: {c: [r for r in rules if r.split()[1] == c] for c in {r.split()[1] for r in rules}}
+    have = current(tool, text)
+    if key not in applied and have is not None and by_chain(have) == by_chain(want):
+        applied[key] = text
+        return True
+    r = run([tool + "-restore", "--noflush", "--wait"], stdin=text)
+    if r.returncode != 0:
+        if key not in warned:
+            log("%s: %s" % (key, r.stderr.strip()))
+            warned.add(key)
+        return False
+    applied[key] = text
+    warned.discard(key)
+    log("%s: rules set" % key)
+    return True
+
+
+def jump(tool, table, chain, target):
+    if run([tool, "-w", "-t", table, "-C", chain, "-j", target]).returncode != 0:
+        run([tool, "-w", "-t", table, "-I", chain, "1", "-j", target])
+
+
+def sync():
+    cli = next((c for c in CLIS if os.access(c, os.X_OK)), None)
+    if cli is None:
+        return
+    p = prefs(cli)
+    if p is None:
+        return
+    if "/snap/" in cli and not kernel_has_nftables():
+        if p.get("NetfilterMode", 0) != 0:
+            r = run([cli, "set", "--netfilter-mode=off"])
+            log("tailscale set --netfilter-mode=off: %s" % ("done" if r.returncode == 0 else r.stderr.strip()))
+    elif p.get("NetfilterMode", 0) != 0:
+        return  # tailscaled manages its own rules
+    advertising = bool(p.get("AdvertiseRoutes"))
+    snat = advertising and not p.get("NoSNAT", False)
+    stateful = p.get("NoStatefulFiltering") in (False, "false")
+    for family in ("-4", "-6"):
+        tool = IPT[family]
+        lines = ["*filter", ":t70-ts-input - [0:0]", ":t70-ts-forward - [0:0]"]
+        # In iptables-save's own order and form, so that the rules in place
+        # can be compared with these.
+        host = "/32" if family == "-4" else "/128"
+        lines += ["-A t70-ts-input -s %s%s -i lo -j ACCEPT" % (a, host) for a in addresses(family)]
+        lines += ["-A t70-ts-input -i %s -j ACCEPT" % TUN,
+                  "-A t70-ts-forward -i %s -j MARK --set-xmark %s" % (TUN, MARK),
+                  "-A t70-ts-forward -m mark --mark %s -j ACCEPT" % MARK]
+        if family == "-4":
+            lines.append("-A t70-ts-forward -s %s -o %s -j DROP" % (CGNAT, TUN))
+        if stateful:
+            lines.append("-A t70-ts-forward -o %s -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP" % TUN)
+        lines += ["-A t70-ts-forward -o %s -j ACCEPT" % TUN, "COMMIT", ""]
+        if restore(tool, "\n".join(lines), tool + " filter"):
+            jump(tool, "filter", "INPUT", "t70-ts-input")
+            jump(tool, "filter", "FORWARD", "t70-ts-forward")
+        nat = ["*nat", ":t70-ts-postrouting - [0:0]"]
+        if snat:
+            nat.append("-A t70-ts-postrouting -m mark --mark %s -j MASQUERADE" % MARK)
+        nat += ["COMMIT", ""]
+        if restore(tool, "\n".join(nat), tool + " nat"):
+            jump(tool, "nat", "POSTROUTING", "t70-ts-postrouting")
+    if advertising:
+        for path in ("/proc/sys/net/ipv4/ip_forward", "/proc/sys/net/ipv6/conf/all/forwarding"):
+            try:
+                with open(path) as f:
+                    if f.read().strip() == "1":
+                        continue
+                with open(path, "w") as f:
+                    f.write("1")
+                log("%s = 1 (this device advertises routes)" % path)
+            except OSError as e:
+                log("%s: %s" % (path, e))
+
+
+def main():
+    sync()
+    if "--once" in sys.argv:
+        return
+    mon = subprocess.Popen(["ip", "monitor", "link"], stdout=subprocess.PIPE, text=True, bufsize=1)
+    while True:
+        ready = select.select([mon.stdout], [], [], 30)[0]
+        if ready:
+            if mon.stdout.readline() == "":
+                sys.exit("ip monitor ended")
+            while select.select([mon.stdout], [], [], 0.5)[0]:
+                if mon.stdout.readline() == "":
+                    sys.exit("ip monitor ended")
+        sync()
+
+
+if __name__ == "__main__":
+    main()

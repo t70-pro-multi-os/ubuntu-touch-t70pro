@@ -1,0 +1,14 @@
+[Unit]
+Description=T70 Pro: Tailscale's firewall rules with the system's legacy iptables
+# See /usr/libexec/t70pro/tailscale-netfilter: the Tailscale snap's iptables
+# needs nf_tables, which this kernel cannot have. It waits for Tailscale
+# when it is not installed (yet), so a snap installed later is covered.
+After=network.target snap.tailscale.tailscaled.service
+
+[Service]
+ExecStart=/usr/libexec/t70pro/tailscale-netfilter
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
