@@ -6,7 +6,7 @@
 # drawn: the probes use a role-less Wayland surface and an unmapped X window.
 # Needs a running Lomiri session (unlocked or locked) and adb.
 #
-#   tests/gpu-probe.sh <bundle dir>          (about 1 MB over USB)
+#   tests/gpu-probe.sh <bundle dir>          (about 3 MB over USB)
 set -euo pipefail
 [ $# -eq 1 ] && [ -f "$1/device.sh" ] || { sed -n '2,9p' "$0"; exit 1; }
 bundle=$1
@@ -15,5 +15,5 @@ dir=$(adb shell 'mktemp -d /tmp/t70-gpu-probe.XXXXXX' | tr -d '\r')
 case "$dir" in /tmp/t70-gpu-probe.*) ;; *) echo "mktemp on the tablet failed: $dir" >&2; exit 1 ;; esac
 trap 'adb shell "rm -rf $dir" || echo "remove $dir on the tablet by hand" >&2' EXIT
 echo "bundle: $(du -sh "$bundle" | cut -f1) to $dir"
-adb push -q "$bundle/." "$dir/" > /dev/null
+adb push "$bundle"/* "$dir/" > /dev/null
 adb shell "chmod -R u+x $dir/bin && sh $dir/device.sh" | tr -d '\r'
