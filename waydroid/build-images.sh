@@ -3,10 +3,11 @@
 # (LineageOS 23.2): Waydroid's own lineage-23.2 manifests and patches at
 # android_vendor_waydroid 3258696f1c06ad9d304220ad977f6f4331d65cfa, the Halium patches taken off for the build.
 #   waydroid/build-images.sh sync|build|restore
-# T70_WAYDROID_GAPPS=1 (for sync and build) adds Google apps: MindTheGapps'
-# vendor/gapps (Android 16 branch baklava, pinned below; the APKs are in Git
-# LFS), included by the device tree's ANDROID_USE_GAPPS=true, as LineageOS
-# GApps builds do. Its OTA channel type is then GAPPS instead of VANILLA.
+# T70_WAYDROID_GAPPS=1 (for build) adds Google apps: ANDROID_USE_GAPPS=true,
+# which the device tree turns into vendor/gapps/arm64/arm64-vendor.mk. Waydroid's
+# own manifest already brings vendor/gapps (WayDroid-ATV/android_vendor_gapps,
+# branch baklava, MindTheGapps' layout), as for Waydroid's GAPPS images. Its OTA
+# channel type is then GAPPS instead of VANILLA.
 # The tree is T70_HALIUM_TREE (default ~/halium-16) with the arm64 host port
 # (native builds on an arm64 host, Rosetta-free); the build log of Waydroid's
 # patch step and the tree's pinned manifest from before the first sync are
@@ -38,13 +39,11 @@ wd_rev=3258696f1c06ad9d304220ad977f6f4331d65cfa
 # preload; Android then never finishes booting.
 product=waydroid_arm64_only
 gapps="${T70_WAYDROID_GAPPS:-0}"
-gapps_rev=f8cdcffc2fb9181b8cc5a9b02d4b5908b64e5cdd
 raw=https://raw.githubusercontent.com/waydroid/android_vendor_waydroid/$wd_rev/manifest_scripts/manifests-36
 halium_patched="bionic build/blueprint build/make build/soong frameworks/av frameworks/native packages/modules/adb prebuilts/misc system/apex system/core system/hwservicemanager system/libhwbinder system/linkerconfig system/vold vendor/lineage"
 lm=$tree/.repo/local_manifests/t70-waydroid.xml
 extra=$tree/.repo/local_manifests/t70-waydroid-apps.xml
 lineage_extra=$tree/.repo/local_manifests/t70-waydroid-lineage.xml
-gapps_lm=$tree/.repo/local_manifests/t70-waydroid-gapps.xml
 # LineageOS/android at the lineage-23.2 commit the Halium tree follows.
 lineage_manifest_rev=84e40f4b7f32360505019b1fc468392766e5003c
 # Paths where Waydroid's manifest puts a different project than Halium's: repo
@@ -162,24 +161,9 @@ open(out, "w").write('<?xml version="1.0" encoding="UTF-8"?>\n<manifest>\n  ' + 
 print(len(lines), "LineageOS projects the Halium manifest drops")
 PY3
     rm -rf "$tmp"
-    rm -f "$gapps_lm"
-    if [ "$gapps" = 1 ]; then
-        cat > "$gapps_lm" <<XML
-<?xml version="1.0" encoding="UTF-8"?>
-<manifest>
-  <remote name="t70-gitlab" fetch="https://gitlab.com/" />
-  <project path="vendor/gapps" name="MindTheGapps/vendor_gapps" remote="t70-gitlab" revision="$gapps_rev" />
-</manifest>
-XML
-    fi
-    paths="$(grep -ho 'path="[^"]*"' "$lm" "$extra" "$lineage_extra" $([ "$gapps" = 1 ] && echo "$gapps_lm") | cut -d'"' -f2 | tr '\n' ' ')"
+    paths="$(grep -ho 'path="[^"]*"' "$lm" "$extra" "$lineage_extra" | cut -d'"' -f2 | tr '\n' ' ')"
     switch_paths
     repo sync -c -j8 --force-sync --no-tags --no-clone-bundle $paths
-    # The GApps APKs are Git LFS objects; repo checks out their pointers.
-    if [ "$gapps" = 1 ]; then
-        git -C vendor/gapps lfs install --local
-        git -C vendor/gapps lfs pull
-    fi
     ;;
 build)
     # Back to the manifest's revisions: the Halium patches off, and the
@@ -246,7 +230,7 @@ build)
     # Halium vendor: the host's EGL and gralloc, no Mesa.
     export TARGET_USE_MESA=false
     if [ "$gapps" = 1 ]; then
-        [ -f vendor/gapps/arm64/arm64-vendor.mk ] || { echo "vendor/gapps missing: sync with T70_WAYDROID_GAPPS=1"; exit 1; }
+        [ -f vendor/gapps/arm64/arm64-vendor.mk ] || { echo "vendor/gapps missing: run sync first"; exit 1; }
         export ANDROID_USE_GAPPS=true
     else
         unset ANDROID_USE_GAPPS
@@ -261,7 +245,7 @@ build)
 restore)
     # Back to the tree as pinned before the first sync: repo manifest -r
     # recorded each project's commit, the Halium patches included.
-    rm -f "$lm" "$extra" "$lineage_extra" "$gapps_lm"
+    rm -f "$lm" "$extra" "$lineage_extra"
     stash_host
     # Put the arm64 host port back even if a sync fails.
     trap 'rm -f .repo/manifests/t70-halium16-pinned.xml; unstash_host' EXIT
