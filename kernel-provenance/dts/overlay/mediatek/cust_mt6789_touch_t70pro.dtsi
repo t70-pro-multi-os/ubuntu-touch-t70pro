@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Copyright (C) 2020 MediaTek Inc.
+ *
+ * Teclast T70 Pro touch: after cust_mt6789_touch_1080x2400.dtsi.  A Himax
+ * controller (himax,hxcommon) on i2c0 instead of the reference gt9886, and a
+ * focaltech entry on spi0 instead of gt9896s; the &spi0 pin states and the
+ * &pio block are the reference ones unchanged (same GPIOs).
+ */
+/* TOUCH start */
+
+&i2c0 {
+	clock-frequency = <400000>;
+
+	himax_ts@48 {
+		/*
+		 * Pen support.  Not in the original stock dtbo; it was added to
+		 * the stock blob with libfdt (hence first in the node) and is
+		 * kept on purpose.
+		 */
+		himax,stylus-func = <1>;
+		compatible = "himax,hxcommon";
+		reg = <0x48>;
+		status = "okay";
+		interrupt-parent = <&pio>;
+		interrupts = <9 IRQ_TYPE_EDGE_FALLING 9 0>;
+		himax,rst-gpio = <&pio 152 0x0>;
+		himax,irq-gpio = <&pio 9 0x0>;
+		himax,panel-coords = <0 1400 0 2240>;
+		himax,display-coords = <0 1400 0 2240>;
+		report_type = <1>;
+	};
+};
+
+&spi0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	pinctrl-names = "default", "gt9896s_int_active",
+		"gt9896s_reset_active", "gt9896s_int_suspend",
+		"gt9896s_reset_suspend", "gt9896s_spi_mode";
+	pinctrl-0 = <&ctp_gt9896s_pins_default>;
+	pinctrl-1 = <&ctp_gt9896s_int_active>;
+	pinctrl-2 = <&ctp_gt9896s_reset_active>;
+	pinctrl-3 = <&ctp_gt9896s_int_suspend>;
+	pinctrl-4 = <&ctp_gt9896s_reset_suspend>;
+	pinctrl-5 = <&ctp_gt9896s_spi_mode>;
+	spi0_ts@0 {
+		status = "okay";
+		reg = <0>; //Same as CS ID
+		compatible = "sk-spi,common_touch", "focaltech,fts-spi",
+			"focaltech_new,focaltech_ts_spi_v42";
+		focaltech,reset-gpio = <&pio 152 0x0>;
+		focaltech,irq-gpio = <&pio 9 0x0>;
+		focaltech,max-touch-number = <10>;
+		focaltech,display-coords = <0 0 1080 2400>;
+		spi-max-frequency = <6000000>;
+	};
+};
+&pio {
+	ctp_pins_default: eintdefault {
+	};
+	ctp_gt9896s_pins_default: pins_default {
+	};
+	ctp_ts_int_active: int_active {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO9__FUNC_GPIO9>;
+			input-enable;
+		};
+	};
+	ctp_ts_reset_active: reset_active {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO152__FUNC_GPIO152>;
+			output-high;
+		};
+	};
+	ctp_ts_int_suspend: int_suspend {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO9__FUNC_GPIO9>;
+			output-low;
+		};
+	};
+	ctp_ts_reset_suspend: reset_suspend {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO152__FUNC_GPIO152>;
+			output-low;
+		};
+	};
+	ctp_ts_i2c_mode: i2cmode_default {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO130__FUNC_SCL0>,
+				<PINMUX_GPIO131__FUNC_SDA0>;
+		};
+	};
+	ctp_gt9896s_int_active: int1_active {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO9__FUNC_GPIO9>;
+			input-enable;
+		};
+	};
+	ctp_gt9896s_reset_active: reset1_active {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO152__FUNC_GPIO152>;
+			output-high;
+		};
+	};
+	ctp_gt9896s_int_suspend: int1_suspend {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO9__FUNC_GPIO9>;
+			output-low;
+		};
+	};
+	ctp_gt9896s_reset_suspend: reset1_suspend {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO152__FUNC_GPIO152>;
+			output-low;
+		};
+	};
+	ctp_gt9896s_spi_mode: spimode_default {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO30__FUNC_SPI0_CLK>,
+				<PINMUX_GPIO31__FUNC_SPI0_CSB>,
+				<PINMUX_GPIO32__FUNC_SPI0_MO>,
+				<PINMUX_GPIO33__FUNC_SPI0_MI>;
+			drive-strength = <2>;
+		};
+	};
+};
+/* TOUCH end */

@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Copyright (C) 2021 MediaTek Inc.
+ *
+ * Teclast T70 Pro (MT8781, board tb8781p1_64).  Board overlay applied on top
+ * of mt6789.dts; written after MediaTek's tb8781p1_64.dts.  The DrvGen part
+ * (GPIO init table, EINTs, keypad) is in t70pro/cust.dtsi.
+ */
+/dts-v1/;
+/plugin/;
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/pinctrl/mt6789-pinfunc.h>
+
+&chosen {
+
+};
+
+/* TrustKernel TEE shared memory */
+&reserved_memory {
+	tkcore {
+		compatible = "trustkernel,shared_mem";
+		no-map;
+		size = <0 0x1000000>;
+		alignment = <0 0x1000>;
+		alloc-ranges = <0 0x40000000 0 0x80000000>;
+	};
+};
+
+&mtkheap_region_svp {
+	status = "okay";
+};
+
+&mtkheap_region_wfd {
+	status = "okay";
+};
+
+&mtee_svp {
+	mtee: MTEE {
+		compatible = "mediatek,mtk_svp_on_mtee_support";
+	};
+
+	svp: SecureVideoPath {
+		compatible = "mediatek,mtk_sec_video_path_support";
+	};
+};
+
+&android {
+	hardware = "mt8781";
+};
+
+&mtk_leds {
+	compatible = "mediatek,pwm-leds";
+
+	backlight {
+		led-mode = <5>;
+		gate-enable = <0>;
+		force-dts = <1>;
+		pwms = <&disp_pwm 0 39385>;
+		pwm-names = "lcd-backlight";
+		pwm-config = <0 1 0 0 0>;
+	};
+};
+
+&odm {
+	along_hwinfo: along_hwinfo {
+		compatible = "mediatek,along_hwinfo";
+		bootmode = <&chosen>;
+	};
+
+	led0: led@0 {
+		compatible = "mediatek,lcd-backlight";
+		led_mode = <5>;
+		data = <1>;
+		pwm_config = <0 1 0 0 0>;
+	};
+
+	/* MH248 hall sensor, interrupt on GPIO0 */
+	hall_para {
+		hall_name = "MH248";
+		status = "okay";
+		hall_int_port = <&pio 0 1>;
+		hall_far_gpvalue = <0>;
+		wakeup-source;
+	};
+};
+
+&pio {
+	mtkfb_pins_lcm_led_en1: lcm_led_en1_gpio {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO12__FUNC_GPIO12>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	mtkfb_pins_lcm_led_en0: lcm_led_en0_gpio {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO12__FUNC_GPIO12>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+
+	mtkfb_pins_lcm_rst_out1_gpio: lcm_rst_out1_gpio {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO85__FUNC_GPIO85>;
+			slew-rate = <1>;
+			output-high;
+		};
+	};
+
+	mtkfb_pins_lcm_rst_out0_gpio: lcm_rst_out0_gpio {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO85__FUNC_GPIO85>;
+			slew-rate = <1>;
+			output-low;
+		};
+	};
+	mtkfb_pins_lcm_dsi_te: lcm_dsi_te {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO83__FUNC_DSI_TE>;
+		};
+	};
+};
+
+&charger {
+	max-charger-voltage = <10500000>;
+	vbus-sw-ovp-voltage = <10500000>;
+	min-charger-voltage = <4600000>;
+	charger-configuration = <0>;
+	charger_unlimited;
+	battery-cv = <4400000>;
+};
+
+&extcon_usb {
+	status = "okay";
+	vbus-supply = <&usb_otg_vbus>;
+	vbus-voltage;
+	vbus-current;
+	id-gpios = <&pio 10 0>;
+	usb_5v_en-gpios = <&pio 4 0>;
+	hub_reset-gpios = <&pio 104 0>;
+	usb_msel-gpios = <&pio 99 0>;
+};
+
+&mtk_gauge {
+	status = "okay";
+};
+
+&mtk_ctd {
+	bc12_sel = <0>;
+};
+
+&mtkfb {
+	pinctrl-names = "lcm_led_en1_gpio", "lcm_led_en0_gpio",
+		"lcm_rst_out1_gpio", "lcm_rst_out0_gpio",
+		"mode_te_te";
+	pinctrl-0 = <&mtkfb_pins_lcm_led_en1>;
+	pinctrl-1 = <&mtkfb_pins_lcm_led_en0>;
+	pinctrl-2 = <&mtkfb_pins_lcm_rst_out1_gpio>;
+	pinctrl-3 = <&mtkfb_pins_lcm_rst_out0_gpio>;
+	pinctrl-4 = <&mtkfb_pins_lcm_dsi_te>;
+	status = "okay";
+};
+
+&dispsys_config {
+	pinctrl-names =
+		"lcm_rst_out1_gpio", "lcm_rst_out0_gpio",
+		"mode_te_te";
+	pinctrl-0 = <&mtkfb_pins_lcm_rst_out1_gpio>;
+	pinctrl-1 = <&mtkfb_pins_lcm_rst_out0_gpio>;
+	pinctrl-2 = <&mtkfb_pins_lcm_dsi_te>;
+	status = "okay";
+};
+
+&dsi0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	/* edp_rst/edp_en drive the IT6151 MIPI-DSI to eDP bridge on i2c5 */
+	panel1@0 {
+		compatible = "cyx,cv101wu_lh1038b";
+		reg = <0>;
+		vdd33-gpios = <&pio 49 0>;
+		vdd18-gpios = <&pio 155 0>;
+		vdd12-gpios = <&pio 36 0>;
+		avdd-gpios = <&pio 3 0>;
+		avee-gpios = <&pio 153 0>;
+		reset-gpios = <&pio 85 0>;
+		bl_power-gpios = <&pio 15 0>;
+		edp_rst-gpios = <&pio 43 0>;
+		edp_en-gpios = <&pio 37 0>;
+		pinctrl-names = "default";
+		port {
+			panel_in1: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+	panel2@0 {
+		compatible = "truly,td4330,cmd";
+		reg = <1>;
+		pm-enable-gpios = <&pio 12 0>;
+		reset-gpios = <&pio 85 0>;
+		pinctrl-names = "default";
+		port {
+			panel_in2: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+	ports {
+		port {
+			dsi_out: endpoint {
+				remote-endpoint = <&panel_in1>;
+			};
+		};
+	};
+};
+
+/* GPS GPIO standardization start */
+&pio {
+	gps_pins_default: gps_default {
+	};
+	gps_l1_lna_pins_ol: gps_l1_lna@0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO25__FUNC_GPIO25>;
+			output-low;
+		};
+	};
+	gps_l1_lna_pins_dsp_ctrl: gps_l1_lna@1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO25__FUNC_GPS_L1_ELNA_EN>;
+		};
+	};
+	gps_l1_lna_pins_oh: gps_l1_lna@2 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO25__FUNC_GPIO25>;
+			output-high;
+		};
+	};
+	gps_l5_lna_pins_ol: gps_l5_lna@0 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO26__FUNC_GPIO26>;
+			output-low;
+		};
+	};
+	gps_l5_lna_pins_dsp_ctrl: gps_l5_lna@1 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO26__FUNC_GPS_L5_ELNA_EN>;
+		};
+	};
+	gps_l5_lna_pins_oh: gps_l5_lna@2 {
+		pins_cmd_dat {
+			pinmux = <PINMUX_GPIO26__FUNC_GPIO26>;
+			output-high;
+		};
+	};
+};
+&gps {
+	pinctrl-names = "default",
+		"gps_l1_lna_disable",
+		"gps_l1_lna_dsp_ctrl",
+		"gps_l1_lna_enable",
+		"gps_l5_lna_disable",
+		"gps_l5_lna_dsp_ctrl",
+		"gps_l5_lna_enable";
+	pinctrl-0 = <&gps_pins_default>;
+	pinctrl-1 = <&gps_l1_lna_pins_ol>;
+	pinctrl-2 = <&gps_l1_lna_pins_dsp_ctrl>;
+	pinctrl-3 = <&gps_l1_lna_pins_oh>;
+	pinctrl-4 = <&gps_l5_lna_pins_ol>;
+	pinctrl-5 = <&gps_l5_lna_pins_dsp_ctrl>;
+	pinctrl-6 = <&gps_l5_lna_pins_oh>;
+	status = "okay";
+};
+/* GPS GPIO standardization end */
+
+&accdet {
+	tcpc = "type_c_port0";
+	headset-lr-en-gpio = <&pio 46 0>;
+	headset-mic-sw-gpio = <&pio 47 0>;
+};
+
+&pdc {
+	pd-vbus-upper-bound = <9000000>;
+	dcs_chg1_charger_current = <3000000>;
+	dcs_chg2_charger_current = <3000000>;
+	sc_input_current = <2100000>;
+	sc_charger_current = <3600000>;
+	pd_stop_battery_soc = <90>;
+	vbat_threshold = <4280>;
+};
+
+&pe2 {
+	dcs_input_current = <6000000>;
+	dcs_chg1_charger_current = <3000000>;
+	dcs_chg2_charger_current = <3000000>;
+	status = "disabled";
+};
+
+&disp_aal0 {
+	mtk_aal_support = <0>;
+};
+
+#include "mediatek/cust_mt6789_touch_t70pro.dtsi"
+
+&pe {
+	status = "disabled";
+};
+
+&pe2 {
+	status = "disabled";
+};
+
+&pe45 {
+	status = "disabled";
+};
+
+/* notification LED */
+&odm {
+	leds: gpio-leds {
+		compatible = "gpio-leds";
+		status = "okay";
+
+		led@1 {
+			gpios = <&pio 45 0>;
+			label = "red";
+			retain-state-suspended;
+			retain-state-shutdown;
+		};
+
+		led@2 {
+			gpios = <&pio 44 0>;
+			label = "green";
+			retain-state-suspended;
+			retain-state-shutdown;
+		};
+
+		led@3 {
+			gpios = <&pio 42 0>;
+			label = "blue";
+			default-state = "off";
+			retain-state-suspended;
+			retain-state-shutdown;
+		};
+	};
+};
+
+/* ITE IT6151 MIPI DSI to eDP bridge */
+&i2c5 {
+	it6151_edp@58 {
+		compatible = "mediatek,it6151_edp";
+		reg = <0x58>;
+	};
+};
+
+/* two Awinic AW882xx smart amplifiers */
+&i2c1 {
+	aw882xx_smartpa_0: aw882xx@34 {
+		compatible = "awinic,aw882xx_smartpa";
+		#sound-dai-cells = <0>;
+		reg = <0x34>;
+		sound-channel = <0>;
+		aw-re-min = <4000>;
+		aw-re-max = <30000>;
+		status = "okay";
+	};
+
+	aw882xx_smartpa_1: aw882xx@35 {
+		compatible = "awinic,aw882xx_smartpa";
+		#sound-dai-cells = <0>;
+		reg = <0x35>;
+		sound-channel = <1>;
+		aw-re-min = <4000>;
+		aw-re-max = <30000>;
+		status = "okay";
+	};
+};
+
+&sound {
+	mediatek,spk-i2s = <3 0>;
+	mtk_spk_i2s_out = <3>;
+	mtk_spk_i2s_in = <0>;
+	mediatek,speaker-codec {
+		sound-dai = <&aw882xx_smartpa_0>, <&aw882xx_smartpa_1>;
+	};
+};
+
+#include "mediatek/cust_mt6789_camera_t70pro.dtsi"
+
+#include <t70pro/cust.dtsi>
+/*End of this file, DO NOT ADD ANYTHING HERE*/

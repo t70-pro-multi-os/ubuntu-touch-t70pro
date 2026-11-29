@@ -1,0 +1,222 @@
+mt6789: MediaTek baseline of the Teclast T70 Pro SoC tree
+
+Applies to kernel_device_modules-6.12 of the onn 11" Core GPL release
+(patch -p1 in that tree).  It turns onn's mt6789.dts into the MediaTek
+baseline that Teclast's stock dtb.0 was built from.  Nothing here is
+T70-specific; see 0002 for the board changes.
+
+MediaTek snapshot drift (onn's BSP vs Teclast's):
+ - pe5: property names with '_' (polling_interval, vbat_cv, ...) instead of
+   '-'; same values.  The stock T70 ships no PE5 module, so it is inert.
+ - pd-adapter: "force-cv" (the name mtk_pd_adapter.c reads, also in the
+   stock module) instead of onn's "force_cv".
+ - clkbuf-ctrl: pmic-supply points at mt6366_clkbuf instead of pmic (as in
+   the Xiaomi mt6789 snapshot).
+
+onn's own edits of the SoC file that the T70 never had (the T70 value is
+the MediaTek default, also found in mt6366.dtsi and the Xiaomi snapshot):
+ - mtk-leds/backlight: max-brightness 255, no min-brightness.
+ - accdet: headset-eint-level-pol = <8> (level low).
+ - mtk-gauge: no battery-ID channel (<&auxadc 1>, "pmic_battery_id").
+ - extcon_usb: mediatek,bypss-typec-sink = <1>.
+ - mtk-ctd: bc12-sel-port0 = MTK_CTD_BY_SUBPMIC.
+ - i2c7: no i2c_lcd_bias@3e client and its bus properties.
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi b/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi
+@@ -39,7 +39,7 @@
+ 			/*1:ACC mode, 2:low cost without in bias, 6:low cost with in bias*/
+ 			accdet-mic-mode = <1>;
+ 			/* eint-level-trigger: 8,LEVEL-LOW(DEF) ;4,LV-HIGH;others,LV-LOW */
+-			headset-eint-level-pol = <0>;
++			headset-eint-level-pol = <8>;
+ 			/*0--MD-MAX--UP-MAX--DW-MAX*/
+ 			headset-three-key-threshold = <0 80 220 400>;
+ 			headset-three-key-threshold-CDD = <0 121 192 600>;
+@@ -582,14 +582,12 @@
+ 					<&pmic_auxadc AUXADC_BATADC>,
+ 					<&pmic_auxadc AUXADC_VBIF>,
+ 					<&pmic_auxadc AUXADC_IMP>,
+-					<&pmic_auxadc AUXADC_IMIX_R>,
+-					<&auxadc 1>;
++					<&pmic_auxadc AUXADC_IMIX_R>;
+ 			io-channel-names = "pmic_battery_temp",
+ 					"pmic_battery_voltage",
+ 					"pmic_bif_voltage",
+ 					"pmic_ptim_voltage",
+-					"pmic_ptim_r",
+-					"pmic_battery_id";
++					"pmic_ptim_r";
+ 			nvmem-cells = <&fg_init>, <&fg_soc>;
+ 			nvmem-cell-names = "initialization", "state-of-charge";
+ 		};
+diff --git a/arch/arm64/boot/dts/mediatek/mt6789.dts b/arch/arm64/boot/dts/mediatek/mt6789.dts
+--- a/arch/arm64/boot/dts/mediatek/mt6789.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6789.dts
+@@ -2216,8 +2216,7 @@
+ 		mtk_leds: mtk-leds {
+ 			backlight {
+ 				label = "lcd-backlight";
+-				min-brightness = <30>;
+-				max-brightness = <2047>;
++				max-brightness = <255>;
+ 				max-hw-brightness = <2047>;
+ 			};
+ 		};
+@@ -2492,7 +2491,7 @@
+ 
+ 		clkbuf_ctrl: clkbuf-ctrl {
+ 			compatible = "mediatek,mt6789-clkbuf";
+-			pmic-supply = <&pmic>;
++			pmic-supply = <&mt6366_clkbuf>;
+ 			pmic = <&mt6366_clkbuf>;
+ 			pmif = <&pwrap 0>;
+ 		};
+@@ -3218,16 +3217,6 @@
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
+                         mediatek,control-rs-stop;
+-			#address-cells = <1>;
+-			#size-cells = <0>;
+-			clock-frequency = <400000>;
+-			mediatek,use-open-drain;
+-			i2c_lcd_bias_mtk:i2c_lcd_bias@3e {
+-				compatible = "mediatek,i2c_lcd_bias";
+-				reg = <0x3e>;
+-				id  = <0x07>;
+-				status = "okay";
+-			};
+ 		};
+ 
+ 		i2c8: i2c@11eb2000 {
+@@ -6344,7 +6333,7 @@
+ 			//vbus-current = <1800000>;
+ 			//charger = <&mt6375_chg>;
+ 			tcpc = "type_c_port0";
+-			mediatek,bypss-typec-sink = <0>;
++			mediatek,bypss-typec-sink = <1>;
+ 			mediatek,u2;
+ 			port {
+ 				usb_role: endpoint@0 {
+@@ -6803,54 +6792,54 @@
+ 	pe5: pe5 {
+ 		compatible = "mediatek,charger,pe5";
+ 		gauge = <&mtk_gauge>;
+-		polling-interval = <10000>;
+-		ta-cv-ss-repeat-tmin = <25>;
+-		vbat-cv = <4350>;
+-		start-soc-min = <0>;
+-		start-soc-max = <80>;
+-		start-vbat-max = <4300>;
+-		idvchg-term = <500>;
+-		idvchg-step = <50>;
+-		ita-level = <3000 2500 2000 1500>;
+-		rcable-level = <250 300 375 500>;
+-		ita-level-dual = <5000 3700 3400 3000>;
+-		rcable-level-dual = <230 350 450 550>;
+-		idvchg-ss-init = <1000>;
+-		idvchg-ss-step = <250>;
+-		idvchg-ss-step1 = <100>;
+-		idvchg-ss-step2 = <50>;
+-		idvchg-ss-step1-vbat = <4000>;
+-		idvchg-ss-step2-vbat = <4200>;
+-		ta-blanking = <400>;
+-		swchg-aicr = <0>;
+-		swchg-ichg = <1200>;
+-		swchg-aicr-ss-init = <400>;
+-		swchg-aicr-ss-step = <200>;
+-		swchg-off-vbat = <4250>;
+-		force-ta-cv-vbat = <4250>;
+-		chg-time-max = <5400>;
+-		tta-level-def = <0 0 0 0 25 50 60 70 80>;
+-		tta-curlmt = <0 0 0 0 0 300 600 900 (-1)>;
+-		tta-recovery-area = <3>;
+-		tbat-level-def = <0 0 0 5 25 40 43 46 50>;
+-		tbat-curlmt = <(-1) (-1) (-1) 300 0 600 900 1050 (-1)>;
+-		tbat-recovery-area = <3>;
+-		tdvchg-level-def = <0 0 0 5 25 55 60 65 70>;
+-		tdvchg-curlmt = <(-1) (-1) (-1) 300 0 300 600 900 (-1)>;
+-		tdvchg-recovery-area = <3>;
+-		tswchg-level-def = <0 0 0 5 25 65 70 75 80>;
+-		tswchg-curlmt = <(-1) (-1) (-1) 200 0 200 300 400 (-1)>;
+-		tswchg-recovery-area = <3>;
+-		ifod-threshold = <200>;
+-		rsw-min = <20>;
+-		ircmp-rbat = <40>;
+-		ircmp-vclamp = <0>;
+-		vta-cap-min = <6800>;
+-		vta-cap-max = <11000>;
+-		ita-cap-min = <1000>;
+-		support-ta = "pca_ta_pps", "pd_adapter";
+-		allow-not-check-ta-status;
+-		vbat-threshold = <4150>;
++		polling_interval = <10000>;
++		ta_cv_ss_repeat_tmin = <25>;
++		vbat_cv = <4350>;
++		start_soc_min = <0>;
++		start_soc_max = <80>;
++		start_vbat_max = <4300>;
++		idvchg_term = <500>;
++		idvchg_step = <50>;
++		ita_level = <3000 2500 2000 1500>;
++		rcable_level = <250 300 375 500>;
++		ita_level_dual = <5000 3700 3400 3000>;
++		rcable_level_dual = <230 350 450 550>;
++		idvchg_ss_init = <1000>;
++		idvchg_ss_step = <250>;
++		idvchg_ss_step1 = <100>;
++		idvchg_ss_step2 = <50>;
++		idvchg_ss_step1_vbat = <4000>;
++		idvchg_ss_step2_vbat = <4200>;
++		ta_blanking = <400>;
++		swchg_aicr = <0>;
++		swchg_ichg = <1200>;
++		swchg_aicr_ss_init = <400>;
++		swchg_aicr_ss_step = <200>;
++		swchg_off_vbat = <4250>;
++		force_ta_cv_vbat = <4250>;
++		chg_time_max = <5400>;
++		tta_level_def = <0 0 0 0 25 50 60 70 80>;
++		tta_curlmt = <0 0 0 0 0 300 600 900 (-1)>;
++		tta_recovery_area = <3>;
++		tbat_level_def = <0 0 0 5 25 40 43 46 50>;
++		tbat_curlmt = <(-1) (-1) (-1) 300 0 600 900 1050 (-1)>;
++		tbat_recovery_area = <3>;
++		tdvchg_level_def = <0 0 0 5 25 55 60 65 70>;
++		tdvchg_curlmt = <(-1) (-1) (-1) 300 0 300 600 900 (-1)>;
++		tdvchg_recovery_area = <3>;
++		tswchg_level_def = <0 0 0 5 25 65 70 75 80>;
++		tswchg_curlmt = <(-1) (-1) (-1) 200 0 200 300 400 (-1)>;
++		tswchg_recovery_area = <3>;
++		ifod_threshold = <200>;
++		rsw_min = <20>;
++		ircmp_rbat = <40>;
++		ircmp_vclamp = <0>;
++		vta_cap_min = <6800>;
++		vta_cap_max = <11000>;
++		ita_cap_min = <1000>;
++		support_ta = "pca_ta_pps", "pd_adapter";
++		allow_not_check_ta_status;
++		vbat_threshold = <4150>;
+ 	};
+ 
+ 	charger: charger {
+@@ -6921,7 +6910,7 @@
+ 		nr-port = <1>;
+ 		boot_mode = <&chosen>;
+ 		adapter_name = "pd_adapter";
+-		force_cv;
++		force-cv;
+ 		phys = <&u2port0 PHY_TYPE_USB2>;
+ 		phy-names = "usb2-phy";
+ 	};
+@@ -6930,7 +6919,7 @@
+ 		compatible = "mediatek,mtk_ctd";
+ 		nr-port = <1>;
+ 		chg-name-port0 = "primary_chg";
+-		bc12-sel-port0 = <MTK_CTD_BY_EXTCHG>;
++		bc12-sel-port0 = <MTK_CTD_BY_SUBPMIC>;
+ 		//bc12-psy-port0 = <&mt6375_chg>;
+ 	};
+ 

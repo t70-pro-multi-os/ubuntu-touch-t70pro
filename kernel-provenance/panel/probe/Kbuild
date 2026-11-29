@@ -1,0 +1,6 @@
+ONN ?= $(HOME)/mtk-src/onn-kernel_device_modules-6.12
+LINUXINCLUDE := -I$(ONN)/include $(LINUXINCLUDE)
+ccflags-y += -I$(ONN)/include -I$(ONN)/include/uapi -I$(ONN)/drivers/gpu/drm/panel -I$(ONN)/drivers/misc/mediatek/include/mt-plat -g -gz=none
+# MediaTek vendor options from mgk_64_k612_defconfig that the headers test
+ccflags-y += -DCONFIG_MTK_CMDQ_MBOX_EXT_MODULE=1 -DCONFIG_MMPROFILE_MODULE=1
+obj-m += sizes.o

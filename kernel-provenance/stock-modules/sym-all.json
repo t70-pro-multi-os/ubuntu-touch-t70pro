@@ -1,0 +1,1362 @@
+{
+ "8250_mtk.ko": [
+  1.0,
+  79
+ ],
+ "adapter_class.ko": [
+  1.0,
+  20
+ ],
+ "adsp.ko": [
+  1.0,
+  188
+ ],
+ "aee_aed.ko": [
+  0.964,
+  112
+ ],
+ "aee_hangdet.ko": [
+  1.0,
+  35
+ ],
+ "aee_rs.ko": [
+  1.0,
+  6
+ ],
+ "archcounter_timesync.ko": [
+  1.0,
+  6
+ ],
+ "arm_dsu_pmu.ko": [
+  1.0,
+  19
+ ],
+ "atf_logger.ko": [
+  1.0,
+  27
+ ],
+ "audio_ipi.ko": [
+  1.0,
+  124
+ ],
+ "backlight_cooling.ko": [
+  1.0,
+  6
+ ],
+ "blocktag.ko": [
+  0.917,
+  108
+ ],
+ "board_temp.ko": [
+  1.0,
+  6
+ ],
+ "bootprof.ko": [
+  1.0,
+  12
+ ],
+ "bt_drv_connac1x.ko": [
+  0.925,
+  40
+ ],
+ "btif_drv.ko": [
+  1.0,
+  151
+ ],
+ "c2k_usb.ko": [
+  1.0,
+  40
+ ],
+ "c2k_usb_f_via_atc.ko": [
+  1.0,
+  2
+ ],
+ "c2k_usb_f_via_ets.ko": [
+  1.0,
+  2
+ ],
+ "c2k_usb_f_via_modem.ko": [
+  1.0,
+  2
+ ],
+ "cache-parity.ko": [
+  1.0,
+  9
+ ],
+ "cam_qos.ko": [
+  1.0,
+  9
+ ],
+ "camera_dip_isp6s.ko": [
+  1.0,
+  38
+ ],
+ "camera_eeprom.ko": [
+  1.0,
+  17
+ ],
+ "camera_fdvt_isp51.ko": [
+  1.0,
+  35
+ ],
+ "camera_isp.ko": [
+  1.0,
+  62
+ ],
+ "camera_mem.ko": [
+  1.0,
+  17
+ ],
+ "camera_rsc_isp6s.ko": [
+  1.0,
+  42
+ ],
+ "ccci_auxadc.ko": [
+  1.0,
+  4
+ ],
+ "ccci_ccif.ko": [
+  1.0,
+  45
+ ],
+ "ccci_dpmaif.ko": [
+  1.0,
+  229
+ ],
+ "ccci_fsm_scp.ko": [
+  1.0,
+  15
+ ],
+ "ccci_md_all.ko": [
+  1.0,
+  379
+ ],
+ "ccci_util_lib.ko": [
+  1.0,
+  126
+ ],
+ "ccidvfs.ko": [
+  1.0,
+  2
+ ],
+ "ccmni.ko": [
+  1.0,
+  29
+ ],
+ "cfg80211.ko": [
+  0.565,
+  1129
+ ],
+ "charger_class.ko": [
+  1.0,
+  98
+ ],
+ "charger_cooling.ko": [
+  1.0,
+  9
+ ],
+ "clk-bringup.ko": [
+  1.0,
+  4
+ ],
+ "clk-chk-mt6789.ko": [
+  1.0,
+  10
+ ],
+ "clk-common.ko": [
+  1.0,
+  165
+ ],
+ "clk-dbg-mt6789.ko": [
+  1.0,
+  4
+ ],
+ "clk-disable-unused.ko": [
+  1.0,
+  1
+ ],
+ "clk-fmeter-mt6789.ko": [
+  1.0,
+  6
+ ],
+ "clk-mt6789-audiosys.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-bus.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-cam.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-disp_dsc.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-i2c.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-img.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-impen.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-mfgcfg.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-mmsys.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789-vcodec.ko": [
+  1.0,
+  1
+ ],
+ "clk-mt6789.ko": [
+  1.0,
+  6
+ ],
+ "clkbuf.ko": [
+  1.0,
+  56
+ ],
+ "cmdq-platform-mt6789.ko": [
+  1.0,
+  7
+ ],
+ "cmdq-sec-drv.ko": [
+  1.0,
+  59
+ ],
+ "cmdq_helper_inf.ko": [
+  1.0,
+  8
+ ],
+ "connadp.ko": [
+  1.0,
+  75
+ ],
+ "connfem.ko": [
+  1.0,
+  91
+ ],
+ "cpudvfs.ko": [
+  0.615,
+  52
+ ],
+ "cpufreq_sugov_ext.ko": [
+  0.763,
+  379
+ ],
+ "cpuqos_v3.ko": [
+  0.62,
+  71
+ ],
+ "cqhci.ko": [
+  1.0,
+  23
+ ],
+ "dbgtop-drm.ko": [
+  1.0,
+  7
+ ],
+ "device-apc-common.ko": [
+  1.0,
+  25
+ ],
+ "device-apc-mt6789.ko": [
+  1.0,
+  8
+ ],
+ "devmpu.ko": [
+  1.0,
+  4
+ ],
+ "drm_display_helper.ko": [
+  1.0,
+  216
+ ],
+ "drm_dma_helper.ko": [
+  1.0,
+  19
+ ],
+ "emi-mpu.ko": [
+  1.0,
+  22
+ ],
+ "emi.ko": [
+  1.0,
+  20
+ ],
+ "extcon-mtk-usb.ko": [
+  0.952,
+  21
+ ],
+ "extdev_io_class.ko": [
+  1.0,
+  8
+ ],
+ "ffa_v11.ko": [
+  1.0,
+  49
+ ],
+ "fhctl.ko": [
+  1.0,
+  28
+ ],
+ "flashlight.ko": [
+  1.0,
+  52
+ ],
+ "flashlights-cp2155.ko": [
+  0.0,
+  9
+ ],
+ "fmradio_drv_mt6631_6635.ko": [
+  1.0,
+  397
+ ],
+ "fpsgo.ko": [
+  0.156,
+  32
+ ],
+ "ged.ko": [
+  0.703,
+  1049
+ ],
+ "gps_drv_stp.ko": [
+  1.0,
+  72
+ ],
+ "gps_pwr.ko": [
+  1.0,
+  10
+ ],
+ "gz_ipc_mod.ko": [
+  1.0,
+  41
+ ],
+ "gz_irq_mod.ko": [
+  1.0,
+  10
+ ],
+ "gz_log_mod.ko": [
+  1.0,
+  12
+ ],
+ "gz_main_mod.ko": [
+  1.0,
+  29
+ ],
+ "gz_trusty_mod.ko": [
+  1.0,
+  29
+ ],
+ "gz_tz_system.ko": [
+  1.0,
+  52
+ ],
+ "gz_virtio_mod.ko": [
+  1.0,
+  23
+ ],
+ "hall_sensor_p.ko": [
+  0.25,
+  4
+ ],
+ "hf_manager.ko": [
+  1.0,
+  48
+ ],
+ "hxchipset_i2c.ko": [
+  0.811,
+  238
+ ],
+ "i2c-mt65xx.ko": [
+  1.0,
+  31
+ ],
+ "imgsensor_isp6s.ko": [
+  0.976,
+  207
+ ],
+ "industrialio-triggered-buffer.ko": [
+  1.0,
+  4
+ ],
+ "iommu_debug.ko": [
+  0.926,
+  68
+ ],
+ "iommu_gz.ko": [
+  1.0,
+  16
+ ],
+ "iommu_secure.ko": [
+  1.0,
+  7
+ ],
+ "iommu_test.ko": [
+  null,
+  0
+ ],
+ "irq-dbg.ko": [
+  1.0,
+  2
+ ],
+ "isee.ko": [
+  1.0,
+  249
+ ],
+ "kfifo_buf.ko": [
+  1.0,
+  14
+ ],
+ "lcm_it6151_i2c.ko": [
+  0.0,
+  19
+ ],
+ "leds-gpio.ko": [
+  1.0,
+  6
+ ],
+ "leds-mtk-disp.ko": [
+  1.0,
+  8
+ ],
+ "leds-mtk-pwm.ko": [
+  1.0,
+  4
+ ],
+ "leds-mtk.ko": [
+  1.0,
+  23
+ ],
+ "libarc4.ko": [
+  1.0,
+  2
+ ],
+ "load_track.ko": [
+  1.0,
+  4
+ ],
+ "log_store.ko": [
+  1.0,
+  18
+ ],
+ "mac80211.ko": [
+  0.755,
+  1210
+ ],
+ "main2af.ko": [
+  1.0,
+  78
+ ],
+ "main3af.ko": [
+  1.0,
+  29
+ ],
+ "mainaf.ko": [
+  0.945,
+  164
+ ],
+ "mali_kbase_mt6789_a16w_jm.ko": [
+  0.938,
+  1402
+ ],
+ "mali_mgm_mt6789_a16w_jm.ko": [
+  0.737,
+  57
+ ],
+ "mali_prot_alloc_mt6789_a16w_jm.ko": [
+  1.0,
+  6
+ ],
+ "mcDrvModule.ko": [
+  1.0,
+  270
+ ],
+ "mcupm.ko": [
+  1.0,
+  38
+ ],
+ "md_cooling_all.ko": [
+  0.839,
+  31
+ ],
+ "mddp.ko": [
+  1.0,
+  138
+ ],
+ "mdp_drv_mt6789.ko": [
+  0.997,
+  654
+ ],
+ "mediatek-cpufreq-hw.ko": [
+  1.0,
+  23
+ ],
+ "mediatek_drm_v1.ko": [
+  0.996,
+  2884
+ ],
+ "met.ko": [
+  0.694,
+  985
+ ],
+ "met_backlight_api.ko": [
+  null,
+  0
+ ],
+ "met_emi_api.ko": [
+  null,
+  0
+ ],
+ "met_gpu_adv_api.ko": [
+  null,
+  0
+ ],
+ "met_gpu_api.ko": [
+  null,
+  0
+ ],
+ "met_ipi_api.ko": [
+  null,
+  0
+ ],
+ "met_mcupm_api.ko": [
+  null,
+  0
+ ],
+ "met_scmi_api.ko": [
+  null,
+  0
+ ],
+ "met_sspm_api.ko": [
+  null,
+  0
+ ],
+ "met_vcore_api.ko": [
+  null,
+  0
+ ],
+ "mkp.ko": [
+  0.966,
+  87
+ ],
+ "mm-monitor-platform-mt6789.ko": [
+  1.0,
+  8
+ ],
+ "mmprofile.ko": [
+  1.0,
+  40
+ ],
+ "mmqos-common.ko": [
+  0.569,
+  167
+ ],
+ "mmqos-mt6789.ko": [
+  null,
+  0
+ ],
+ "mmqos_wrapper.ko": [
+  1.0,
+  13
+ ],
+ "monitor_hang.ko": [
+  1.0,
+  32
+ ],
+ "mrdump.ko": [
+  1.0,
+  128
+ ],
+ "mt6358-accdet.ko": [
+  0.936,
+  47
+ ],
+ "mt6358-regulator.ko": [
+  1.0,
+  13
+ ],
+ "mt6358_battery.ko": [
+  1.0,
+  336
+ ],
+ "mt635x-auxadc.ko": [
+  1.0,
+  25
+ ],
+ "mt6397.ko": [
+  1.0,
+  18
+ ],
+ "mt63xx-debug.ko": [
+  1.0,
+  4
+ ],
+ "mt6789-mt6366.ko": [
+  1.0,
+  10
+ ],
+ "mt6789_dcm.ko": [
+  1.0,
+  50
+ ],
+ "mtk-afe-external.ko": [
+  1.0,
+  17
+ ],
+ "mtk-btcvsd.ko": [
+  1.0,
+  30
+ ],
+ "mtk-cmdq-drv-ext.ko": [
+  0.997,
+  333
+ ],
+ "mtk-composite.ko": [
+  1.0,
+  5
+ ],
+ "mtk-cqdma.ko": [
+  1.0,
+  15
+ ],
+ "mtk-dvfsrc-devfreq.ko": [
+  1.0,
+  5
+ ],
+ "mtk-dvfsrc-helper.ko": [
+  1.0,
+  117
+ ],
+ "mtk-dvfsrc-regulator.ko": [
+  1.0,
+  3
+ ],
+ "mtk-dvfsrc-start.ko": [
+  1.0,
+  2
+ ],
+ "mtk-dvfsrc.ko": [
+  0.965,
+  86
+ ],
+ "mtk-emi.ko": [
+  1.0,
+  5
+ ],
+ "mtk-icc-core.ko": [
+  0.71,
+  31
+ ],
+ "mtk-kpd.ko": [
+  1.0,
+  9
+ ],
+ "mtk-lpm-dbg-common-v1-legacy.ko": [
+  1.0,
+  124
+ ],
+ "mtk-lpm-dbg-mt6789-legacy.ko": [
+  1.0,
+  24
+ ],
+ "mtk-lpm-legacy.ko": [
+  0.929,
+  84
+ ],
+ "mtk-lpm-plat-v1-legacy.ko": [
+  1.0,
+  28
+ ],
+ "mtk-mbox-mailbox.ko": [
+  1.0,
+  9
+ ],
+ "mtk-mbox.ko": [
+  0.775,
+  40
+ ],
+ "mtk-mm-monitor-controller.ko": [
+  0.885,
+  78
+ ],
+ "mtk-mmc-dbg.ko": [
+  1.0,
+  23
+ ],
+ "mtk-mmc.ko": [
+  1.0,
+  67
+ ],
+ "mtk-mmdebug-vcp-stub.ko": [
+  1.0,
+  2
+ ],
+ "mtk-mmdvfs-debug.ko": [
+  1.0,
+  11
+ ],
+ "mtk-mmdvfs-ftrace.ko": [
+  0.25,
+  20
+ ],
+ "mtk-mmdvfs.ko": [
+  1.0,
+  28
+ ],
+ "mtk-mml.ko": [
+  1.0,
+  712
+ ],
+ "mtk-pm-domain-disable-unused.ko": [
+  1.0,
+  1
+ ],
+ "mtk-pmic-keys.ko": [
+  1.0,
+  10
+ ],
+ "mtk-pmic-wrap.ko": [
+  1.0,
+  41
+ ],
+ "mtk-pwm.ko": [
+  1.0,
+  85
+ ],
+ "mtk-scp-audiocommon.ko": [
+  1.0,
+  48
+ ],
+ "mtk-scp-ultra.ko": [
+  1.0,
+  5
+ ],
+ "mtk-scp-vow.ko": [
+  1.0,
+  3
+ ],
+ "mtk-scpsys-bringup.ko": [
+  1.0,
+  4
+ ],
+ "mtk-scpsys-mt6789.ko": [
+  1.0,
+  1
+ ],
+ "mtk-scpsys.ko": [
+  1.0,
+  34
+ ],
+ "mtk-smi-dbg.ko": [
+  0.984,
+  62
+ ],
+ "mtk-smi.ko": [
+  1.0,
+  66
+ ],
+ "mtk-socinfo.ko": [
+  null,
+  0
+ ],
+ "mtk-sp-spk-amp.ko": [
+  1.0,
+  16
+ ],
+ "mtk-ssc-dbg-v2.ko": [
+  1.0,
+  4
+ ],
+ "mtk-ssc.ko": [
+  1.0,
+  9
+ ],
+ "mtk-swpm-dbg-common-v1.ko": [
+  1.0,
+  8
+ ],
+ "mtk-swpm-perf-arm-pmu.ko": [
+  1.0,
+  13
+ ],
+ "mtk-swpm.ko": [
+  1.0,
+  52
+ ],
+ "mtk-uart-apdma.ko": [
+  1.0,
+  44
+ ],
+ "mtk-vcodec-common.ko": [
+  1.0,
+  69
+ ],
+ "mtk-vcodec-dec.ko": [
+  1.0,
+  198
+ ],
+ "mtk-vcodec-enc.ko": [
+  1.0,
+  176
+ ],
+ "mtk-vcodec-sys-api.ko": [
+  null,
+  0
+ ],
+ "mtk-vcu.ko": [
+  1.0,
+  57
+ ],
+ "mtk-vow.ko": [
+  1.0,
+  75
+ ],
+ "mtk_apu_power_throttling.ko": [
+  1.0,
+  11
+ ],
+ "mtk_battery_manager.ko": [
+  1.0,
+  52
+ ],
+ "mtk_battery_oc_throttling.ko": [
+  1.0,
+  20
+ ],
+ "mtk_bp_thl.ko": [
+  1.0,
+  22
+ ],
+ "mtk_charger_algorithm_class.ko": [
+  1.0,
+  19
+ ],
+ "mtk_charger_framework.ko": [
+  1.0,
+  132
+ ],
+ "mtk_chg_type_det.ko": [
+  1.0,
+  6
+ ],
+ "mtk_cm_ipi_legacy_v1.ko": [
+  1.0,
+  5
+ ],
+ "mtk_cm_mgr_legacy_v1.ko": [
+  1.0,
+  42
+ ],
+ "mtk_cm_mgr_mt6789.ko": [
+  1.0,
+  10
+ ],
+ "mtk_core_ctl.ko": [
+  0.824,
+  136
+ ],
+ "mtk_cpu_power_throttling.ko": [
+  0.636,
+  33
+ ],
+ "mtk_dcm.ko": [
+  1.0,
+  12
+ ],
+ "mtk_disp_notify.ko": [
+  1.0,
+  9
+ ],
+ "mtk_disp_sec.ko": [
+  1.0,
+  15
+ ],
+ "mtk_dramc.ko": [
+  1.0,
+  17
+ ],
+ "mtk_dynamic_loading_throttling.ko": [
+  1.0,
+  7
+ ],
+ "mtk_fpsgo_v3.ko": [
+  0.865,
+  791
+ ],
+ "mtk_gpu_hal.ko": [
+  1.0,
+  46
+ ],
+ "mtk_gpu_power_throttling.ko": [
+  0.556,
+  27
+ ],
+ "mtk_gpu_qos.ko": [
+  1.0,
+  11
+ ],
+ "mtk_gpufreq_mt6789.ko": [
+  1.0,
+  22
+ ],
+ "mtk_gpufreq_wrapper_legacy.ko": [
+  0.896,
+  77
+ ],
+ "mtk_heap_debug.ko": [
+  1.0,
+  47
+ ],
+ "mtk_ioctl_powerhal.ko": [
+  1.0,
+  6
+ ],
+ "mtk_ioctl_touch_boost.ko": [
+  1.0,
+  3
+ ],
+ "mtk_iommu.ko": [
+  1.0,
+  54
+ ],
+ "mtk_iommu_util.ko": [
+  1.0,
+  3
+ ],
+ "mtk_irtx_pwm.ko": [
+  1.0,
+  4
+ ],
+ "mtk_jpeg.ko": [
+  1.0,
+  67
+ ],
+ "mtk_low_battery_throttling.ko": [
+  0.782,
+  55
+ ],
+ "mtk_md_power_throttling.ko": [
+  1.0,
+  11
+ ],
+ "mtk_mdpm.ko": [
+  0.867,
+  15
+ ],
+ "mtk_panel_ext.ko": [
+  1.0,
+  12
+ ],
+ "mtk_pbm.ko": [
+  0.897,
+  29
+ ],
+ "mtk_pd_adapter.ko": [
+  1.0,
+  14
+ ],
+ "mtk_pd_charging.ko": [
+  1.0,
+  43
+ ],
+ "mtk_peak_power_budget.ko": [
+  0.826,
+  132
+ ],
+ "mtk_perf_common.ko": [
+  0.6,
+  70
+ ],
+ "mtk_perf_ioctl.ko": [
+  1.0,
+  22
+ ],
+ "mtk_printk_ctrl.ko": [
+  1.0,
+  12
+ ],
+ "mtk_qos.ko": [
+  1.0,
+  63
+ ],
+ "mtk_rpmsg_mbox.ko": [
+  1.0,
+  8
+ ],
+ "mtk_sec_heap.ko": [
+  1.0,
+  36
+ ],
+ "mtk_slbc.ko": [
+  1.0,
+  40
+ ],
+ "mtk_sync.ko": [
+  1.0,
+  14
+ ],
+ "mtk_tinysys_ipi.ko": [
+  1.0,
+  13
+ ],
+ "mtk_u_ether.ko": [
+  1.0,
+  33
+ ],
+ "mtk_usb_f_rndis.ko": [
+  0.708,
+  48
+ ],
+ "mtk_wdt.ko": [
+  1.0,
+  13
+ ],
+ "musb_boost.ko": [
+  0.838,
+  37
+ ],
+ "musb_hdrc.ko": [
+  0.909,
+  298
+ ],
+ "musb_main.ko": [
+  1.0,
+  3
+ ],
+ "nvmem-mt635x-efuse.ko": [
+  1.0,
+  4
+ ],
+ "nvmem_mtk-devinfo.ko": [
+  1.0,
+  3
+ ],
+ "panel-along_cyx_cv101wu_lh1038b.ko": [
+  0.846,
+  13
+ ],
+ "panel-aw37501-i2c.ko": [
+  1.0,
+  3
+ ],
+ "pd-chk-mt6789.ko": [
+  1.0,
+  9
+ ],
+ "pd_dbg_info.ko": [
+  1.0,
+  2
+ ],
+ "perf_common_v.ko": [
+  1.0,
+  2
+ ],
+ "phy-generic.ko": [
+  1.0,
+  12
+ ],
+ "phy-mtk-tphy.ko": [
+  1.0,
+  42
+ ],
+ "phy-mtk-ufs.ko": [
+  1.0,
+  9
+ ],
+ "pidmap.ko": [
+  1.0,
+  8
+ ],
+ "pinctrl-mt6789.ko": [
+  null,
+  0
+ ],
+ "pinctrl-mtk-common-v2_debug.ko": [
+  1.0,
+  8
+ ],
+ "pinctrl-mtk-v2.ko": [
+  1.0,
+  102
+ ],
+ "pmic_lbat_service.ko": [
+  1.0,
+  28
+ ],
+ "pmic_lvsys_notify.ko": [
+  1.0,
+  10
+ ],
+ "pmic_temp.ko": [
+  1.0,
+  10
+ ],
+ "pmsr.ko": [
+  1.0,
+  5
+ ],
+ "powerhal_cpu_ctrl.ko": [
+  0.838,
+  37
+ ],
+ "pwm-mtk-disp.ko": [
+  1.0,
+  10
+ ],
+ "reboot-mode.ko": [
+  1.0,
+  7
+ ],
+ "regulator-vibrator.ko": [
+  1.0,
+  7
+ ],
+ "reset-ti-syscon.ko": [
+  1.0,
+  5
+ ],
+ "rfkill.ko": [
+  1.0,
+  42
+ ],
+ "richtek_spm_cls.ko": [
+  1.0,
+  16
+ ],
+ "rpmb-mtk.ko": [
+  1.0,
+  22
+ ],
+ "rpmb.ko": [
+  1.0,
+  16
+ ],
+ "rps_perf.ko": [
+  1.0,
+  1
+ ],
+ "rt4831a_drv.ko": [
+  1.0,
+  9
+ ],
+ "rt_pd_manager.ko": [
+  1.0,
+  9
+ ],
+ "rtc-mt6397.ko": [
+  1.0,
+  26
+ ],
+ "sc8989x_charger.ko": [
+  0.0,
+  60
+ ],
+ "scheduler.ko": [
+  0.547,
+  576
+ ],
+ "scp.ko": [
+  0.961,
+  206
+ ],
+ "sec-rng.ko": [
+  1.0,
+  3
+ ],
+ "sec.ko": [
+  1.0,
+  45
+ ],
+ "sensorhub.ko": [
+  1.0,
+  112
+ ],
+ "snd-soc-audiodsp-common.ko": [
+  0.91,
+  166
+ ],
+ "snd-soc-aw882xx.ko": [
+  0.192,
+  260
+ ],
+ "snd-soc-mt6366.ko": [
+  1.0,
+  69
+ ],
+ "snd-soc-mt6789-afe.ko": [
+  1.0,
+  148
+ ],
+ "snd-soc-mtk-common.ko": [
+  1.0,
+  84
+ ],
+ "snd-soc-mtk-scp-ultra.ko": [
+  1.0,
+  56
+ ],
+ "snd-soc-rt5512.ko": [
+  1.0,
+  35
+ ],
+ "snd-soc-tfa98xx.ko": [
+  0.987,
+  315
+ ],
+ "soc_temp_lvts.ko": [
+  1.0,
+  93
+ ],
+ "spi-mt65xx.ko": [
+  1.0,
+  33
+ ],
+ "sspm_v3.ko": [
+  1.0,
+  36
+ ],
+ "sub2af.ko": [
+  1.0,
+  20
+ ],
+ "subaf.ko": [
+  1.0,
+  65
+ ],
+ "syscon-reboot-mode.ko": [
+  1.0,
+  2
+ ],
+ "system_heap.ko": [
+  0.969,
+  96
+ ],
+ "task_turbo.ko": [
+  0.494,
+  77
+ ],
+ "tcpc_class.ko": [
+  1.0,
+  701
+ ],
+ "tcpc_husb311.ko": [
+  0.0,
+  34
+ ],
+ "tcpci_late_sync.ko": [
+  null,
+  0
+ ],
+ "teeperf.ko": [
+  1.0,
+  9
+ ],
+ "thermal-generic-adc.ko": [
+  1.0,
+  2
+ ],
+ "thermal_interface.ko": [
+  1.0,
+  121
+ ],
+ "thermal_trace.ko": [
+  0.268,
+  41
+ ],
+ "timer-mediatek.ko": [
+  0.727,
+  11
+ ],
+ "tinysys-scmi.ko": [
+  1.0,
+  17
+ ],
+ "tkcore.ko": [
+  0.086,
+  116
+ ],
+ "tkcore_drv.ko": [
+  0.045,
+  44
+ ],
+ "touch_boost.ko": [
+  0.932,
+  44
+ ],
+ "trace_mmstat.ko": [
+  0.7,
+  10
+ ],
+ "trusted_mem.ko": [
+  1.0,
+  141
+ ],
+ "ts_scp_common.ko": [
+  1.0,
+  49
+ ],
+ "tui-common.ko": [
+  1.0,
+  3
+ ],
+ "ufs-mediatek-dbg.ko": [
+  1.0,
+  39
+ ],
+ "ufs-mediatek-mod.ko": [
+  0.946,
+  112
+ ],
+ "uload_ind.ko": [
+  0.879,
+  33
+ ],
+ "usb_meta.ko": [
+  0.64,
+  50
+ ],
+ "vdec-fmt.ko": [
+  1.0,
+  46
+ ],
+ "vip_engine.ko": [
+  0.686,
+  121
+ ],
+ "widevine_driver.ko": [
+  1.0,
+  6
+ ],
+ "wl28681-regulator_core.ko": [
+  0.0,
+  5
+ ],
+ "wlan_drv_gen4m_6789.ko": [
+  1.0,
+  4907
+ ],
+ "wmt_chrdev_wifi.ko": [
+  1.0,
+  23
+ ],
+ "wmt_drv.ko": [
+  1.0,
+  1305
+ ],
+ "zsmalloc.ko": [
+  1.0,
+  25
+ ]
+}

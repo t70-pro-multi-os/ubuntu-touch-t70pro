@@ -1,0 +1,456 @@
+mt6789: Teclast T70 Pro board changes in the SoC tree
+
+Applies on top of 0001.  Also needs the battery files in
+base/mediatek/bat_setting/t70pro/ (copy them to
+arch/arm64/boot/dts/mediatek/bat_setting/t70pro/).
+
+ - bootargs: log_buf_len=2M.
+ - all ten I2C buses at 400 kHz.
+ - i2c6: SouthChip SC89890H charger (sc8989x_chg, with the usb_otg_vbus
+   regulator used by the overlay) and Hynetek HUSB311 Type-C/PD controller
+   instead of MediaTek's gate_ic@11.  The charger is wired into mtk-gauge,
+   battery-manager, extcon_usb, charger and mtk-ctd (bc12-psy-port0).
+ - rt5133 camera PMIC disabled (not fitted; cameras use GPIO LDOs).
+ - nodes the board overlay fills in: flashlights_cp2155, otg_iddig,
+   gpio-leds (label leds), tkcore (TrustKernel TEE).
+ - mt6366keys home key code 744 (0x2e8).
+ - battery data: bat_setting/t70pro (3-column, 100-point profile).
+ - charger tuning: lk-charger, pe disabled, pdc, charger (jeita CVs,
+   currents, no min/max-charge-temp values).
+
+diff --git a/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi b/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6366_mt6789.dtsi
+@@ -129,7 +129,7 @@
+ 				wakeup-source;
+ 			};
+ 			home {
+-				linux,keycodes = <115>;
++				linux,keycodes = <744>; /* 0x2e8: Teclast code, unnamed in input-event-codes.h */
+ 			};
+ 		};
+ 
+@@ -597,7 +597,7 @@
+ 	battery_manager: battery-manager {
+ 		compatible = "mediatek,battery manager";
+ 		gauge1 = <&mtk_gauge>;
+-		//charger = <&mt6375_chg>;
++		charger = <&sc8989x_chg>;
+ 		bootmode = <&chosen>;
+ 	};
+ };
+diff --git a/arch/arm64/boot/dts/mediatek/mt6789.dts b/arch/arm64/boot/dts/mediatek/mt6789.dts
+--- a/arch/arm64/boot/dts/mediatek/mt6789.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6789.dts
+@@ -59,7 +59,7 @@
+ 	/* chosen */
+ 	chosen: chosen {
+ 		bootargs = "console=tty0 root=/dev/ram \
+-			    loglevel=8 \
++			    loglevel=8  log_buf_len=2M \
+ 			    8250.nr_uarts=4 \
+ 			    androidboot.hardware=mt6789 \
+ 			    initcall_debug=1 transparent_hugepage=never \
+@@ -1735,6 +1735,10 @@
+ 		battery-oc-level = <2>;
+ 	};
+ 
++	flashlights_cp2155: flashlights_cp2155 {
++		compatible = "mediatek,flashlights_cp2155";
++	};
++
+ 	mtk_composite_v4l2_1: mtk_composite_v4l2_1 {
+ 		compatible = "mediatek,mtk_composite_v4l2_1";
+ 	};
+@@ -2221,6 +2225,10 @@
+ 			};
+ 		};
+ 
++		leds: gpio-leds {
++			compatible = "gpio-leds";
++		};
++
+ 		regulator_vibrator: regulator-vibrator {
+ 			compatible = "regulator-vibrator";
+ 			label = "vibrator";
+@@ -2842,6 +2850,10 @@
+ 			interrupts = <GIC_SPI 115 IRQ_TYPE_EDGE_RISING 0>;
+ 		};
+ 
++		tkcore: tkcore {
++			compatible = "trustkernel,tzdrv";
++		};
++
+ 		modem_temp_share@10018000 {
+ 			compatible = "mediatek,modem_temp_share";
+ 			reg = <0 0x10018000 0 0x1000>;
+@@ -3132,6 +3144,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3144,6 +3157,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3156,6 +3170,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3168,6 +3183,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3180,6 +3196,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3192,6 +3209,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3204,6 +3222,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3216,6 +3235,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3228,6 +3248,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -3240,6 +3261,7 @@
+ 				<&infracfg_ao_clk CLK_IFRAO_AP_DMA>;
+ 			clock-names = "main", "dma";
+ 			clock-div = <1>;
++			clock-frequency = <400000>;
+                         mediatek,control-rs-stop;
+ 		};
+ 
+@@ -6326,12 +6348,16 @@
+ 			/* reserved for overlay by odm */
+ 		};
+ 
++		otg_iddig: otg_iddig {
++			compatible = "mediatek,usb_iddig_bi_eint";
++		};
++
+ 		extcon_usb: extcon_usb {
+ 			compatible = "mediatek,extcon-usb";
+ 			//vbus-supply = <&mt6375_otg_vbus>;
+ 			//vbus-voltage = <5000000>;
+ 			//vbus-current = <1800000>;
+-			//charger = <&mt6375_chg>;
++			charger = <&sc8989x_chg>;
+ 			tcpc = "type_c_port0";
+ 			mediatek,bypss-typec-sink = <1>;
+ 			mediatek,u2;
+@@ -6656,21 +6682,21 @@
+ 		/* enable-pe-plus; */
+ 		enable-pd20-reset;
+ 		power-path-support;
+-		max-charger-voltage = <6500000>;
++		max-charger-voltage = <10500000>;
+ 		fast-charge-voltage = <3000000>;
+ 
+ 		/* charging current */
+-		usb-charger-current = <500000>;
++		usb-charger-current = <1200000>;
+ 		ac-charger-current = <2050000>;
+-		ac-charger-input-current = <3200000>;
+-		non-std-ac-charger-current = <500000>;
+-		charging-host-charger-current = <1500000>;
++		ac-charger-input-current = <2050000>;
++		non-std-ac-charger-current = <2050000>;
++		charging-host-charger-current = <2050000>;
+ 		ta-ac-charger-current = <3000000>;
+ 		pd-charger-current = <500000>;
+ 
+ 		/* battery temperature protection */
+-		temp-t4-threshold = <50>;
+-		temp-t3-threshold = <45>;
++		temp-t4-threshold = <60>;
++		temp-t3-threshold = <60>;
+ 		temp-t1-threshold = <0>;
+ 
+ 		/* enable check vsys voltage */
+@@ -6678,6 +6704,7 @@
+ 	};
+ 
+ 	pe: pe {
++		status = "disabled";
+ 		compatible = "mediatek,charger,pe";
+ 		gauge = <&mtk_gauge>;
+ 
+@@ -6732,9 +6759,9 @@
+ 		pd-vbus-low-bound = <5000000>;
+ 		pd-vbus-upper-bound = <5000000>;
+ 		vsys-watt = <5000000>;
+-		ibus-err = <14>;
++		ibus-err = <4>;
+ 
+-		pd-stop-battery-soc = <80>;
++		pd-stop-battery-soc = <90>;
+ 
+ 		/* single charger */
+ 		sc-input-current = <3200000>;
+@@ -6845,7 +6872,7 @@
+ 	charger: charger {
+ 		compatible = "mediatek,charger";
+ 		gauge = <&mtk_gauge>;
+-		//charger = <&mt6375_chg>;
++		charger = <&sc8989x_chg>;
+ 		//bc12-psy = <&mt6375_chg>;
+ 		bootmode = <&chosen>;
+ 
+@@ -6854,18 +6881,18 @@
+ 
+ 		/* common */
+ 		battery-cv = <4350000>;
+-		max-charger-voltage = <6500000>;
++		max-charger-voltage = <1200000>; /* stock value; the board overlay sets 10.5 V */
+ 		min-charger-voltage = <4600000>;
+ 
+ 		/* sw jeita */
+ 		/* enable-vbat-mon = <1>; */
+ 		/* enable-sw-jeita; */
+-		jeita-temp-above-t4-cv = <4240000>;
+-		jeita-temp-t3-to-t4-cv = <4240000>;
+-		jeita-temp-t2-to-t3-cv = <4340000>;
+-		jeita-temp-t1-to-t2-cv = <4240000>;
+-		jeita-temp-t0-to-t1-cv = <4040000>;
+-		jeita-temp-below-t0-cv = <4040000>;
++		jeita-temp-above-t4-cv = <4300000>;
++		jeita-temp-t3-to-t4-cv = <4400000>;
++		jeita-temp-t2-to-t3-cv = <4400000>;
++		jeita-temp-t1-to-t2-cv = <4400000>;
++		jeita-temp-t0-to-t1-cv = <4400000>;
++		jeita-temp-below-t0-cv = <4300000>;
+ 		temp-t4-thres = <50>;
+ 		temp-t4-thres-minus-x-degree = <47>;
+ 		temp-t3-thres = <45>;
+@@ -6880,15 +6907,11 @@
+ 
+ 		/* battery temperature protection */
+ 		enable-min-charge-temp;
+-		min-charge-temp = <0>;
+-		min-charge-temp-plus-x-degree = <6>;
+-		max-charge-temp = <50>;
+-		max-charge-temp-minus-x-degree = <47>;
+ 
+ 		/* charging current */
+ 		usb-charger-current = <500000>;
+ 		ac-charger-current = <2050000>;
+-		ac-charger-input-current = <3200000>;
++		ac-charger-input-current = <2050000>;
+ 		charging-host-charger-current = <1500000>;
+ 
+ 		/* dynamic mivr */
+@@ -6920,7 +6943,7 @@
+ 		nr-port = <1>;
+ 		chg-name-port0 = "primary_chg";
+ 		bc12-sel-port0 = <MTK_CTD_BY_SUBPMIC>;
+-		//bc12-psy-port0 = <&mt6375_chg>;
++		bc12-psy-port0 = <&sc8989x_chg>;
+ 	};
+ 
+ 	subpmic_pmu_eint: subpmic_pmu_eint {
+@@ -7440,12 +7463,130 @@
+ #endif
+ 
+ &i2c6 {
+-	gate_ic: gate_ic@11 {
+-		compatible = "mediatek,gate-ic-i2c";
+-		gate-power-gpios = <&pio 12 0>;
+-		reg = <0x11>;
+-		id = <6>;
++	/* SouthChip SC89890H switching charger */
++	sc8989x_chg: sc8989x@6A {
++		compatible = "southchip,sc89890h";
++		reg = <0x6a>;
++		charger_name = "primary_chg";
++		sc,intr-gpio = <&pio 12 2>;
++		sc,sc8989x,en-gpio = <&pio 48 0>;
++		sc,sc8989x,otg-gpio = <&pio 86 0>;
++		sc,sc8989x,ico-en = <0>;
++		sc,sc8989x,hvdcp-en = <0>;
++		sc,sc8989x,auto-dpdm-en = <0>;
++		sc,sc8989x,vsys-min = <5>;
++		sc,sc8989x,vbatmin-sel = <0>;
++		sc,sc8989x,itrick = <3>;
++		sc,sc8989x,iterm = <3>;
++		sc,sc8989x,vbat-cv = <38>;
++		sc,sc8989x,vbat-low = <1>;
++		sc,sc8989x,vrechg = <0>;
++		sc,sc8989x,en-term = <1>;
++		sc,sc8989x,stat-dis = <0>;
++		sc,sc8989x,wd-time = <0>;
++		sc,sc8989x,en-timer = <0>;
++		sc,sc8989x,charge-timer = <2>;
++		sc,sc8989x,bat-comp = <0>;
++		sc,sc8989x,vclamp = <0>;
++		sc,sc8989x,votg = <12>;
++		sc,sc8989x,iboost = <3>;
++		sc,sc8989x,force_vindpm = <0>;
++		sc,sc8989x,vindpm = <18>;
++
++		usb_otg_vbus: usb-otg-vbus {
++			regulator-compatible = "sc8989x,otg-vbus";
++			regulator-name = "usb-otg-vbus";
++		};
++	};
++
++	/* Hynetek HUSB311 USB Type-C / PD port controller */
++	husb311: husb311@4e {
++		compatible = "hynetek,husb311";
++		reg = <0x4e>;
+ 		status = "okay";
++		tcpc,name = "type_c_port0"; /* tcpc_device's name */
++		tcpc,role_def = <5>; /* 0: Unknown, 1: SNK, 2: SRC */
++				     /* 3: DRP, 4: Try.SRC, 5: Try.SNK */
++		tcpc-dual,supported_modes = <0>; /* 0: dfp/ufp, 1: dfp, 2: ufp */
++		tcpc,rp_level = <0>; /* 0: Default, 1: 1.5, 2: 3.0 */
++		tcpc,vconn_supply = <1>; /* 0: Never, 1: Always, */
++					 /* 2: EMarkOnly, 3: StartOnly */
++		tcpc,notifier_supply_num = <3>;
++		husb311pd,intr_gpio = <&pio 13 0>;
++		gpio-controller;
++
++		pd-data {
++			pd,vid = <0x2e99>;
++			pd,pid = <0x311>;
++			pd,source-cap-ext = <0x171129cf 0x00000000 0x00000000
++					     0x00000000 0x00000000 0x02000000>;
++			pd,mfrs = "HynetekTCPC";
++
++			/*
++			 *	VSAFE5V = 0, MAX_POWER = 1, CUSTOM = 2,
++			 *	MAX_POWER_LV = 0x21, MAX_POWER_LVIC = 0x31
++			 *	MAX_POWER_HV = 0x41, MAX_POWER_HVIC = 0x51
++			 */
++			pd,charging_policy = <0x31>;
++
++			/*
++			 * Fixed 5V, 500 mA <0x00019032>
++			 * Fixed 5V, 2A <0x000190c8>
++			 * Fixed 9V, 2A <0x0002d0c8>
++			 */
++			pd,source-pdo-size = <1>;
++			pd,source-pdo-data = <0x00019032>;
++			pd,sink-pdo-size = <2>;
++			pd,sink-pdo-data = <0x000190c8 0x0002d0c8>;
++
++			pd,id-vdo-size = <3>;
++			pd,id-vdo-data = <0xd10029cf 0x0 0x17110000>;
++
++			bat,nr = <1>;
++			pd,country_nr = <0>;
++
++			bat-info0 {
++				bat,vid = <0x2e99>;
++				bat,pid = <0x311>;
++				bat,mfrs = "bat1";
++				bat,design_cap = <3000>;
++			};
++		};
++
++		dpm_caps {
++			local_dr_power;
++			local_dr_data;
++			local_usb_comm;
++			local_no_suspend;
++			local_vconn_supply;
++			attempt_enter_dp_mode;
++			attempt_discover_cable;
++			attempt_discover_id;
++
++			/* 0: disable, 1: prefer_snk, 2: prefer_src */
++			pr_check = <0>;
++			/* 0: disable, 1: prefer_ufp, 2: prefer_dfp */
++			dr_check = <0>;
++		};
++
++		displayport {
++			/* connection type = "both", "ufp_d", "dfp_d" */
++			1st_connection = "dfp_d";
++			2nd_connection = "dfp_d";
++			signal,dp_v13;
++			usbr20_not_used;
++			typec,receptacle;
++
++			ufp_d {
++			};
++
++			dfp_d {
++				pin_assignment,mode_c;
++				pin_assignment,mode_d;
++				pin_assignment,mode_e;
++				pin_assignment,mode_f;
++			};
++		};
+ 	};
+ };
+ 
+@@ -7456,6 +7597,7 @@
+ #include "mediatek/mt6789-disable-unused.dtsi"
+ 
+ &rt5133 {
++	status = "disabled";
+ 	interrupts-extended = <&pio 5 0x0>;
+ 	enable-gpio = <&pio 15 0x0>;
+ };
+@@ -7501,7 +7643,7 @@
+ /delete-node/ &mt6358_vpa_reg;
+ 
+ &mtk_gauge {
+-	//charger = <&mt6375_chg>;
++	charger = <&sc8989x_chg>;
+ };
+ 
+ &mddriver {
+@@ -7512,7 +7654,7 @@
+ 	md-vsram = <825000 825000>;
+ };
+ 
+-//#include "mediatek/bat_setting/mt6789_battery_prop.dtsi"
++#include "mediatek/bat_setting/t70pro/mt6789_battery_prop.dtsi"
+ 
+ &pio {
+ 	aud_clk_mosi_off: aud_clk_mosi_off {
