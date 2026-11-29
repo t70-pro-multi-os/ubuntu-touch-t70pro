@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch lomiri lomiri-notifications t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -128,13 +128,17 @@ keyboard_rev=d04fca6139ec0f1b95557e25662f0aa800f5dd58
 keyboard_dict_ko_url=https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
-settings_extras_rev=de1b5418167e9e2d9173a85ee2ee55ff45636b4c
+settings_extras_rev=781b295ed5ca298e8017580be665a9a0f72c7ce6
 lss_phone_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-phone.git
 lss_phone_rev=506703aedb5500633da8e8645fe883c55ad974c0
 lss_cell_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-cellular.git
 lss_cell_rev=5b2531ccbf5750d27bb07ee802c2b68f816b992b
 url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=b759531851557c2aee5171cd33f6848468531fa8
+lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
+lomiri_rev=185c3ca51aad2fd0ad7dfd69090f6d2464c71ff4
+lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
+lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=e79c7c029fe9a33e042829dd13bb2475b9ef9257
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
@@ -293,6 +297,15 @@ for p in "${packages[@]}"; do
             # and desktop-hook-test in the 26.04 chroot with or without the
             # patch (click manifests, app lists); the patch's PID test passes.
             build lomiri-app-launch nocheck ;;
+        lomiri)
+            fetch lomiri "$lomiri_url" "$lomiri_rev" "$work/lomiri"
+            # The full QML suite takes hours; the suites the T70 changes
+            # touch (Drawer, Launcher, the stages, Shell, the home screen)
+            # pass, run on their own.
+            build lomiri nocheck ;;
+        lomiri-notifications)
+            fetch lomiri-notifications "$lomiri_notifications_url" "$lomiri_notifications_rev" "$work/lomiri-notifications"
+            build lomiri-notifications ;;
         t70pro-vulkan)
             fetch t70pro-vulkan "$vulkan_url" "$vulkan_rev" "$work/t70pro-vulkan"
             # The loader, its headers and the wrapper's Mesa, pinned as submodules.
