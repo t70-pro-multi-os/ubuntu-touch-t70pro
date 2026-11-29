@@ -49,7 +49,7 @@ cp "$work/t70-vk-probe" "$work/t70-gtk-probe" "$out/bin/"
 cp "$work/x/usr/bin/glxinfo.aarch64-linux-gnu" "$out/bin/glxinfo"
 cp "$work/x/usr/bin/eglinfo.aarch64-linux-gnu" "$out/bin/eglinfo"
 cp "$work/x/usr/bin/vulkaninfo" "$out/bin/"
-cp "$here/device.sh" "$out/"
+cp "$here/device.sh" "$here/webgl.html" "$out/"
 if [ -n "$deb" ]; then
     mkdir -p "$out/candidate"
     dpkg-deb --fsys-tarfile "$deb" |

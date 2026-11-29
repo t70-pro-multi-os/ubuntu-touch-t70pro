@@ -14,7 +14,12 @@
 #  - what Mesa's GLX picks on Xwayland with and without LIBGL_KOPPER_DRI2
 #    (llvmpipe or Zink on the Mali GPU), and what EGL gives per platform;
 #  - whether GTK 4's gl, vulkan and cairo renderers work in the session,
-#    and the GL_VERSION failure without the libtls-padding preload.
+#    and the GL_VERSION failure without the libtls-padding preload;
+#  - the GPU as its kernel driver names it (kbase gpuinfo), the GPU
+#    properties Waydroid gives Android, and which GPU provider each snap's
+#    gpu-2404/gpu-2604/graphics-core22 plug uses, with what such a snap sees;
+#  - what WebGL gets in headless Chrome (a throw-away profile in the bundle
+#    directory, no network), as installed and with ANGLE on Vulkan.
 B=$(cd "$(dirname "$0")" && pwd)
 ulimit -c 0
 uid=$(id -u)
@@ -67,5 +72,52 @@ h "GTK 4 renderers in the session environment"
 run "$B/bin/t70-gtk-probe"
 h "GTK 4 GL without the libtls-padding preload (as from a plain adb shell)"
 run env LD_PRELOAD= "$B/bin/t70-gtk-probe" gl
+h "GPU as the kernel names it"
+for f in /sys/class/misc/mali0/device/gpuinfo /sys/class/kgsl/kgsl-3d0/gpu_model; do
+    [ -r "$f" ] && echo "$f: $(cat "$f")"
+done
+ls /dev/dri 2>&1 | tr '\n' ' '; echo
+
+h "Waydroid: GPU properties given to Android"
+grep -E "^(ro\.hardware\.(egl|gralloc|vulkan)|gralloc\.gbm\.device|ro\.opengles\.version|debug\.hwui\.renderer)=" \
+    /var/lib/waydroid/waydroid.prop 2>&1 | head -8
+echo "(the renderer Android really uses needs root:"
+echo " sudo waydroid shell -- sh -c 'dumpsys SurfaceFlinger | grep -m2 -E \"GLES|RenderEngine\"')"
+
+h "Snaps: GPU providers"
+snap list 2>/dev/null | awk 'NR > 1 && $1 ~ /^(mesa-|hybris-)/ {print $1, $2, $3}'
+snap connections 2>/dev/null | awk 'NR == 1 || $2 ~ /:(gpu-2404|gpu-2604|graphics-core22)$/'
+for s in neofetch-desktop telegram-desktop; do
+    snap list "$s" > /dev/null 2>&1 || continue
+    echo "-- inside $s"
+    timeout 60 snap run --shell "$s" -c '
+        ls -ld /linkerconfig /android 2>&1 | head -2
+        echo "HYBRIS_LD_LIBRARY_PATH=${HYBRIS_LD_LIBRARY_PATH:-(unset)}"
+        if command -v glxinfo > /dev/null; then glxinfo -B 2>&1 | grep -E "OpenGL renderer|rror" | head -2
+        else echo "(no glxinfo in this snap)"; fi' 2>&1 | head -8
+done
+
+h "Chrome WebGL (headless, throw-away profile)"
+chrome=
+for c in google-chrome-stable google-chrome; do
+    p=$(command -v $c 2>/dev/null) || continue
+    case $p in /snap/*) continue ;; esac
+    chrome=$p; break
+done
+if [ -n "$chrome" ]; then
+    echo "$chrome: $("$chrome" --version 2>/dev/null)"
+    webgl() {
+        tag=$1; shift
+        timeout 60 "$chrome" --headless=new --no-first-run --disable-background-networking \
+            --disable-component-update --disable-breakpad --disable-crash-reporter \
+            --user-data-dir="$B/chrome-$tag" --ignore-gpu-blocklist --enable-webgl "$@" \
+            --dump-dom "file://$B/webgl.html" 2>/dev/null | grep -o 'T70WEBGL[^<]*' | head -1
+    }
+    echo "-- as installed: $(webgl default)"
+    echo "-- ANGLE on Vulkan: $(webgl vulkan --use-angle=vulkan --enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE)"
+else
+    echo "(Google Chrome not installed; the Chromium snap is a core26 snap: see Snaps)"
+fi
+
 echo
 echo "== done"

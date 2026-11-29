@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Loaded by device.sh in headless Chrome (dump-dom): prints which GPU
+     WebGL got, unmasked, as one line starting with T70WEBGL. -->
+<title>t70 webgl</title>
+<pre id="r"></pre>
+<script>
+const out = [];
+for (const type of ["webgl2", "webgl"]) {
+  const gl = document.createElement("canvas").getContext(type);
+  if (!gl) { out.push(type + ": none"); continue; }
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  out.push(type + ": " + (ext
+    ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) + " | " + gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+    : gl.getParameter(gl.RENDERER)));
+  break;
+}
+document.getElementById("r").textContent = "T70WEBGL " + out.join(" ; ");
+</script>
