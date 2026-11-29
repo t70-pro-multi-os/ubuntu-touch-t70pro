@@ -39,7 +39,7 @@ in_chroot apt-get install -y -q --no-install-recommends gcc libc6-dev pkgconf \
 in_chroot sh -ec "cd $w
 gcc -O2 -Wall -o t70-vk-probe t70-vk-probe.c -lvulkan -lwayland-client -lxcb
 gcc -O2 -Wall -o t70-gtk-probe t70-gtk-probe.c \$(pkg-config --cflags --libs gtk4 epoxy)
-apt-get download -q mesa-utils-bin vulkan-tools > /dev/null
+apt-get download -q mesa-utils-bin vulkan-tools wayland-utils > /dev/null
 for d in *.deb; do dpkg-deb -x \$d x; done"
 
 rm -rf "$out"
@@ -49,7 +49,16 @@ cp "$work/t70-vk-probe" "$work/t70-gtk-probe" "$out/bin/"
 cp "$work/x/usr/bin/glxinfo.aarch64-linux-gnu" "$out/bin/glxinfo"
 cp "$work/x/usr/bin/eglinfo.aarch64-linux-gnu" "$out/bin/eglinfo"
 cp "$work/x/usr/bin/vulkaninfo" "$out/bin/"
-cp "$here/device.sh" "$here/webgl.html" "$out/"
+cp "$work/x/usr/bin/es2gears_wayland.aarch64-linux-gnu" "$out/bin/es2gears_wayland"
+cp "$work/x/usr/bin/vkcube" "$work/x/usr/bin/wayland-info" "$out/bin/"
+cp "$here/device.sh" "$here/visible.sh" "$here/webgl.html" "$out/"
+# CANDIDATE_MESA=<dir with libEGL_mesa.so.0 and libgallium-*.so>: a Mesa EGL
+# build to try (the "Zink without a DRM render node" patch); stripped.
+if [ -n "${CANDIDATE_MESA:-}" ]; then
+    mkdir -p "$out/candidate-mesa"
+    cp -L "$CANDIDATE_MESA"/libEGL_mesa.so.0 "$CANDIDATE_MESA"/libgallium-*.so "$out/candidate-mesa/"
+    strip --strip-unneeded "$out"/candidate-mesa/*.so*
+fi
 if [ -n "$deb" ]; then
     mkdir -p "$out/candidate"
     dpkg-deb --fsys-tarfile "$deb" |
