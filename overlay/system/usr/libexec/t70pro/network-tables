@@ -1,0 +1,155 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Per-network routing tables, as Android's netd keeps them, next to the
+main table NetworkManager fills.
+
+Each network interface (Wi-Fi, Ethernet, USB tethering, the MediaTek data
+interfaces ccmni*) gets table 1000 + ifindex, as netd numbers them, holding
+that interface's routes. Two rules per interface send traffic to it:
+  15000  from <each address of the interface>  (replies and source-bound
+         sockets leave through the network the address belongs to)
+  17000  oif <interface>                        (sockets bound to it, e.g.
+         SO_BINDTODEVICE for MMS, IMS, ping -I)
+Everything else keeps using the main table: its default route is the
+primary network's (NetworkManager orders them by metric, Wi-Fi first).
+Unlike Android, the default routes stay in main: tailscaled's and wg-quick's
+own packets are routed through main (rules 5210.. "fwmark ... lookup main",
+"suppress_prefixlength 0") and would have no way out otherwise.
+
+The MediaTek RIL sets the data address a second time with the SIOCSIFADDR
+ioctl and no netmask, so the kernel gives it a classful prefix and puts a
+subnet route into main, e.g. 10.0.0.0/8 dev ccmni1 for a 10.x carrier
+address. That sent every 10.x destination (LANs, Tailscale subnets) to the
+carrier, Wi-Fi or not. Android has the same route but only in the mobile
+network's table, so here it is moved out of main into the interface's
+table.
+
+Run as a service: it syncs at start and whenever links, addresses or routes
+change. --once syncs and exits (for tests).
+"""
+import ipaddress
+import json
+import select
+import subprocess
+import sys
+import time
+
+INTERFACES = ("wlan", "eth", "enx", "usb", "rndis", "ccmni")
+DATA = ("ccmni",)
+PREF_FROM = 15000
+PREF_OIF = 17000
+BASE = 1000
+FIELDS = ("dst", "gateway", "dev", "protocol", "scope", "prefsrc", "metric")
+
+
+def ip(*args):
+    return subprocess.run(["ip", *args], capture_output=True, text=True)
+
+
+def ipj(*args):
+    r = ip("-j", *args)
+    try:
+        return json.loads(r.stdout or "[]")
+    except ValueError:
+        return []
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def key(route, dev=None):
+    return tuple(str(route.get(f, "")) for f in FIELDS) if dev is None else \
+        tuple(str(route.get(f, "")) if f != "dev" else dev for f in FIELDS)
+
+
+def route_args(route):
+    args = [route["dst"]]
+    if route.get("gateway"):
+        args += ["via", route["gateway"]]
+    args += ["dev", route["dev"]]
+    for opt, field in (("proto", "protocol"), ("scope", "scope"), ("src", "prefsrc"), ("metric", "metric")):
+        if route.get(field) not in (None, ""):
+            args += [opt, str(route[field])]
+    return args
+
+
+def classful_subnets(link):
+    """The kernel subnet routes of a data interface's own addresses: those
+    without noprefixroute and shorter than /32."""
+    out = []
+    for a in link.get("addr_info", []):
+        if a.get("family") != "inet" or a.get("prefixlen", 32) >= 32 or a.get("noprefixroute"):
+            continue
+        net = str(ipaddress.ip_interface("%s/%d" % (a["local"], a["prefixlen"])).network)
+        out.append({"dst": net, "dev": link["ifname"], "protocol": "kernel", "scope": "link", "prefsrc": a["local"]})
+    return out
+
+
+def sync():
+    links = {l["ifname"]: l for l in ipj("addr", "show") if l["ifname"].startswith(INTERFACES)}
+    want_rules = set()
+    for fam, family in (("-4", "inet"), ("-6", "inet6")):
+        main = ipj(fam, "route", "show", "table", "main")
+        for dev, link in links.items():
+            table = str(BASE + link["ifindex"])
+            want = {key(r): r for r in main if r.get("dev") == dev}
+            if fam == "-4" and dev.startswith(DATA):
+                for r in classful_subnets(link):
+                    for m in main:
+                        if m.get("dev") == dev and m.get("dst") == r["dst"] and m.get("protocol") == "kernel":
+                            want.pop(key(m), None)
+                            if ip("-4", "route", "del", r["dst"], "dev", dev, "proto", "kernel",
+                                  "scope", "link", "table", "main").returncode == 0:
+                                log("moved %s dev %s from main to table %s" % (r["dst"], dev, table))
+                    want[key(r)] = r
+            have = {key(r, dev): r for r in ipj(fam, "route", "show", "table", table)}
+            for k, r in have.items():
+                if k not in want:
+                    ip(fam, "route", "del", *route_args(dict(r, dev=dev)), "table", table)
+            for k, r in want.items():
+                if k not in have:
+                    res = ip(fam, "route", "replace", *route_args(r), "table", table)
+                    if res.returncode != 0 and r.get("gateway"):
+                        # a gateway reached through another route of the same table
+                        ip(fam, "route", "replace", *route_args(r), "onlink", "table", table)
+            addrs = [a["local"] for a in link.get("addr_info", [])
+                     if a.get("family") == family and a.get("scope") == "global"]
+            if addrs:
+                want_rules.add((fam, PREF_OIF, "oif", dev, table))
+            for a in addrs:
+                want_rules.add((fam, PREF_FROM, "from", a, table))
+    for fam in ("-4", "-6"):
+        have = set()
+        for r in ipj(fam, "rule", "show"):
+            pref = r.get("priority")
+            if pref == PREF_FROM and r.get("src") not in (None, "all"):
+                have.add((fam, pref, "from", r["src"], str(r.get("table"))))
+            elif pref == PREF_OIF and r.get("oif"):
+                have.add((fam, pref, "oif", r["oif"], str(r.get("table"))))
+        for fam_, pref, sel, val, table in have - want_rules:
+            if fam_ == fam:
+                ip(fam, "rule", "del", "pref", str(pref), sel, val, "lookup", table)
+        for fam_, pref, sel, val, table in want_rules - have:
+            if fam_ == fam:
+                ip(fam, "rule", "add", "pref", str(pref), sel, val, "lookup", table)
+
+
+def main():
+    sync()
+    if "--once" in sys.argv:
+        return
+    mon = subprocess.Popen(["ip", "monitor", "link", "address", "route"],
+                           stdout=subprocess.PIPE, text=True, bufsize=1)
+    while True:
+        if mon.stdout.readline() == "":
+            sys.exit("ip monitor ended")
+        # Let a burst of changes (a connection coming up) settle first.
+        while select.select([mon.stdout], [], [], 0.5)[0]:
+            if mon.stdout.readline() == "":
+                sys.exit("ip monitor ended")
+        sync()
+
+
+if __name__ == "__main__":
+    main()

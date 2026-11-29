@@ -1,0 +1,14 @@
+[Unit]
+Description=T70 Pro: per-network routing tables, as Android keeps them
+# See /usr/libexec/t70pro/network-tables: a table per network interface with
+# from/oif rules, and the RIL's classful data subnet moved out of main.
+After=network-pre.target
+Before=NetworkManager.service ofono.service
+
+[Service]
+ExecStart=/usr/libexec/t70pro/network-tables
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
