@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Attach the USB gadget to the controller again after adbd (or another
+# functionfs daemon) reopened its endpoints.
+#
+# When the host resets or re-enumerates the device (a port reset after a
+# transfer error, a resume the host turns into a reset, the controller being
+# re-attached), the kernel disables the gadget's functions and adbd sees
+# FUNCTIONFS_DISABLE. adbd then tears its connection down and reopens
+# /dev/usb-ffs/adb/ep0 (daemon/usb.cpp, UsbFfsConnection), and closing ep0
+# makes functionfs detach the whole configfs gadget from the controller
+# (drivers/usb/gadget/function/f_fs.c: ffs_closed() -> unregister_gadget_item()).
+# Android's init attaches it again when adbd sets sys.usb.ffs.ready=1
+# (init.usb.configfs.rc). On Ubuntu Touch only usb-moded attaches the gadget,
+# and only while it sets up a mode (cable plugged in, mode changed), so adb
+# stayed gone until the cable was plugged in again.
+#
+# Started by 72-t70-usb-gadget-rebind.rules when the controller loses its
+# gadget driver. It writes the controller back only while usb-moded reports a
+# settled mode with gadget functions: never during "busy" (usb-moded is
+# changing mode and attaches the gadget itself), with no cable ("undefined"),
+# or in the charging modes.
+set -u
+gadget=/sys/kernel/config/usb_gadget/g1
+
+usb_mode() {
+    gdbus call --system --dest com.meego.usb_moded --object-path /com/meego/usb_moded \
+        --method com.meego.usb_moded.mode_request 2>/dev/null |
+        sed -n "s/^('\(.*\)',)\$/\1/p"
+}
+
+[ -e "$gadget/UDC" ] || exit 0
+udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+[ -n "$udc" ] || exit 0
+
+# adbd waits a second for FUNCTIONFS_BIND and then reopens ep0, so its
+# descriptors come and go; keep trying for 20 s.
+mode=
+i=0
+while [ "$i" -lt 40 ]; do
+    i=$((i + 1))
+    if [ -n "$(cat "$gadget/UDC" 2>/dev/null)" ]; then
+        exit 0  # attached, by usb-moded or by an earlier try
+    fi
+    mode=$(usb_mode)
+    case "$mode" in
+        busy|"")
+            sleep 0.5
+            continue
+            ;;
+        undefined|charging|charging_only|charger)
+            echo "usb-moded mode '$mode': leaving the gadget detached"
+            exit 0
+            ;;
+    esac
+    # Fails (ENODEV) until every functionfs function has its descriptors.
+    if echo "$udc" > "$gadget/UDC" 2>/dev/null; then
+        echo "attached the gadget to $udc again (usb-moded mode '$mode')"
+        exit 0
+    fi
+    sleep 0.5
+done
+echo "gave up: the gadget's functions were not ready within 20 s (usb-moded mode '$mode')"
+exit 0

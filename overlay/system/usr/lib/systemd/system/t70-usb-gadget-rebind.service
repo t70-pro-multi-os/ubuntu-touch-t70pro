@@ -1,0 +1,9 @@
+[Unit]
+Description=T70 Pro: attach the USB gadget again after adbd reopened its endpoints
+# Started by 72-t70-usb-gadget-rebind.rules; see
+# /usr/libexec/t70pro/usb-gadget-rebind.
+After=usb-moded.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/usb-gadget-rebind

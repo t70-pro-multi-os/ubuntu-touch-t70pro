@@ -1,0 +1,4 @@
+# T70 Pro: the USB controller lost its gadget driver (USB_UDC_DRIVER unset).
+# If adbd's reconnect after a host reset detached the gadget, attach it again;
+# see /usr/libexec/t70pro/usb-gadget-rebind.
+ACTION=="change", SUBSYSTEM=="udc", ENV{USB_UDC_DRIVER}=="", RUN+="/usr/bin/systemctl --no-block start t70-usb-gadget-rebind.service"
