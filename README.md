@@ -119,6 +119,12 @@ partitions at run time.
   - ayatana-indicator-sound: [ayatana-indicator-sound-packaging](https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging),
     branch `t70pro`: UBports' packaging with the choice of output (speaker,
     headset, Bluetooth) in the sound menu and 15 volume steps for the keys.
+  - lomiri-keyboard: [lomiri-keyboard](https://github.com/t70-pro-multi-os/lomiri-keyboard),
+    branch `t70pro`: Korean layouts with symbols on long press, a split
+    layout whose halves sit beside the gap, a number row, cursor moves by
+    sliding on the space bar, word deletion by sliding on backspace, and a
+    toolbar (settings, paste, cursor pad, split, hide) in the suggestion
+    strip; each a setting of its own.
   - lomiri-keyboard: [lomiri-keyboard-dict-ko](https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko),
     the Korean prediction database built from OpenSubtitles2018 at package
     build time (the corpus is downloaded, not kept in the repository).

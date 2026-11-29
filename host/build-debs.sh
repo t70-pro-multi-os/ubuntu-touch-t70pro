@@ -123,8 +123,8 @@ sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
 libertine_url=https://github.com/t70-pro-multi-os/libertine.git
 libertine_rev=c315bb06a36de59632bf06f938051aa26aea8b9a
-keyboard_url=https://git.hanast.dev/lexia/t70pro-lomiri-keyboard.git
-keyboard_rev=58029c281d4900e5ded6a9be86213049e7e5a7fb
+keyboard_url=https://github.com/t70-pro-multi-os/lomiri-keyboard.git
+keyboard_rev=d7b3b2b5fb2cde5ee45cebe546fb3a4aae7af9f0
 keyboard_dict_ko_url=https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko.git
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
@@ -157,9 +157,6 @@ openstore_tag=v4.2.0
 openstore_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qt6-base-dev,
  qt6-declarative-dev, qt6-webengine-dev, libclick-0.4-dev, libpam0g-dev, libglib2.0-dev,
  libsnapd-qt6-dev, libsnapd-glib-dev"
-# The builder cannot reach git.hanast.dev; T70_GIT_MIRROR=<dir> takes
-# <dir>/<name>.git clones instead (the Gitea repositories, fetched elsewhere).
-mirror_dir="${T70_GIT_MIRROR:-}"
 
 in_chroot() { sudo chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
@@ -204,7 +201,6 @@ EOF
 # fetch <name> <url> <rev> <dir>
 fetch() {
     local name="$1" url="$2" rev="$3" dir="$4"
-    [ -n "$mirror_dir" ] && [ -d "$mirror_dir/$name.git" ] && url="$mirror_dir/$name.git"
     rm -rf "$dir"
     git init -q "$dir"
     git -C "$dir" fetch -q --depth 1 "$url" "$rev"
