@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -136,13 +136,15 @@ lss_cell_rev=5b2531ccbf5750d27bb07ee802c2b68f816b992b
 url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=b759531851557c2aee5171cd33f6848468531fa8
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
-lomiri_rev=89f01f0921a933905c76ccc53820a65ab71e5a95
+lomiri_rev=bfb82aeb46304516702657ed047b438df9206248
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
 qtmir_rev=b58a9b586ea6045bde5ca8b7e1628cd2161601b1
 input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
 input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
+fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
+fonts_rev=e433dd33781021b8f80640dd8496ae46b0905bef
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=344b296742b4954af21a5b34fe43235aaffff56a
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
@@ -304,6 +306,9 @@ for p in "${packages[@]}"; do
         qtmir)
             fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
             build qtmir nocheck ;;
+        t70pro-fonts)
+            fetch t70pro-fonts "$fonts_url" "$fonts_rev" "$work/t70pro-fonts"
+            build t70pro-fonts ;;
         t70pro-input)
             fetch t70pro-input "$input_url" "$input_rev" "$work/t70pro-input"
             build t70pro-input ;;

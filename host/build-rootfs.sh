@@ -37,7 +37,7 @@
 # /dev/kvm (e.g. in a VM) debos needs --disable-fakemachine and root.
 set -euo pipefail
 repo="${T70_ROOTFS_REPO:-https://git.hanast.dev/lexia/rootfs-builder-debos.git}"
-rev=0cf5e91fc3671df23a7cd516bf1bf547f44bdde1
+rev=bb08327231fc21602b20ae7d6fb8ab2254d93081
 out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
@@ -51,7 +51,7 @@ extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     flatpak xdg-desktop-portal xdg-desktop-portal-gtk
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
     libfuse2t64 t70pro-appimage xdg-utils
-    fonts-noto-cjk fonts-dejavu-core wl-clipboard xclip t70pro-input
+    t70pro-fonts wl-clipboard xclip t70pro-input
     systemd-coredump)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
