@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config waydroid t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -136,13 +136,17 @@ lss_cell_rev=5b2531ccbf5750d27bb07ee802c2b68f816b992b
 url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=4c21ba903142048a6fbd4fbf85dc86383565a794
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
-lomiri_rev=bfb82aeb46304516702657ed047b438df9206248
+lomiri_rev=27b12190cf83bb1b319c89bdcecde67068eb8af9
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
 qtmir_rev=b58a9b586ea6045bde5ca8b7e1628cd2161601b1
 input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
 input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
+waydroid_url=https://github.com/waydroid/waydroid.git
+waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
+waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
+waydroid_packaging_rev=76dfcc4defd732bfe252c30608218ed10f286ba6
 widevine_url=https://github.com/t70-pro-multi-os/t70pro-widevine.git
 widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
@@ -314,6 +318,15 @@ for p in "${packages[@]}"; do
         t70pro-input)
             fetch t70pro-input "$input_url" "$input_rev" "$work/t70pro-input"
             build t70pro-input ;;
+        waydroid)
+            # Waydroid 1.6.3 (tag) with UBports' packaging and patch 0013:
+            # the session tells Android how Lomiri turned the shell.
+            fetch waydroid "$waydroid_url" "$waydroid_rev" "$work/waydroid"
+            fetch waydroid-packaging "$waydroid_packaging_url" "$waydroid_packaging_rev" "$work/waydroid-packaging"
+            rm -rf "$work/waydroid/debian"
+            cp -a "$work/waydroid-packaging/debian" "$work/waydroid/"
+            (cd "$work/waydroid" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build waydroid ;;
         t70pro-widevine)
             fetch t70pro-widevine "$widevine_url" "$widevine_rev" "$work/t70pro-widevine"
             build t70pro-widevine ;;

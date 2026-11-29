@@ -11,6 +11,11 @@ T70Pro:
   DeviceType: tablet
   GridUnit: 14
   PrimaryOrientation: Landscape
+  # WaydroidNativeRotation: how the stock Android display sits on the panel
+  # (stock install orientation 270: natural portrait on the landscape
+  # panel), which the camera HAL and sensors report against. The Waydroid
+  # session (waydroid-packaging 0013) adds it to Lomiri's shell angle.
+  WaydroidNativeRotation: 90
   OfonoPlugin: binder
   OfonoImplementsIms: true
   VibrateDurationExtraMs: 30

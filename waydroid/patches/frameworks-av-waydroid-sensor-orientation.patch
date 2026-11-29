@@ -1,0 +1,100 @@
+From 08be9e628a9b1bf72eb5dda1ae0b2cf8316fe1aa Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sun, 29 Nov 2026 20:46:17 +0900
+Subject: [PATCH] cameraservice: sensor orientation against the Waydroid window
+
+Waydroid resizes the Android display when the host turns its window, so
+Android takes the window as it stands for its natural orientation. A host
+camera HAL reports SENSOR_ORIENTATION against the device natural
+orientation instead (the T70 Pro: portrait, its stock install orientation
+270, back 90 and front 270). In a landscape window the preview and the
+JPEG orientation came out turned by 90 degrees.
+
+The Waydroid session sets persist.waydroid.display_rotation to the display
+rotation the device stock Android would be at for the window as it stands
+(0, 90, 180, 270). Static metadata, the legacy CameraInfo and physical
+camera metadata report the sensor orientation against the window: that
+rotation less for a back camera, more for a front one, and without the
+device-state orientations. Without the property nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../common/CameraProviderManager.cpp          | 41 ++++++++++++++++++-
+ 1 file changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/services/camera/libcameraservice/common/CameraProviderManager.cpp b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+index 7032db0..9f7f042 100644
+--- a/services/camera/libcameraservice/common/CameraProviderManager.cpp
++++ b/services/camera/libcameraservice/common/CameraProviderManager.cpp
+@@ -74,6 +74,43 @@ namespace wm_flags = com::android::window::flags;
+ 
+ namespace {
+ const bool kEnableLazyHal(property_get_bool("ro.camera.enableLazyHal", false));
++
++// Waydroid: Android's natural orientation is the host window's, whatever way
++// it stands (the display is resized when the host turns it), while the host's
++// camera HAL reports SENSOR_ORIENTATION against the device's own natural
++// orientation. The Waydroid session sets persist.waydroid.display_rotation to
++// the display rotation the device's stock Android would be at for the window
++// as it stands now (0, 90, 180 or 270, Surface.ROTATION_* in degrees). Against
++// the window the sensor is turned that much less for a back camera and that
++// much more for a front one (whose image is mirrored), the same rule as the
++// rotate-and-crop override below applies for 90 degrees.
++int32_t waydroidSensorOrientation(int32_t orientation, uint8_t facing) {
++    const int32_t rotation = property_get_int32("persist.waydroid.display_rotation", 0);
++    if (rotation != 90 && rotation != 180 && rotation != 270) return orientation;
++    switch (facing) {
++        case ANDROID_LENS_FACING_BACK:
++            return (orientation + 360 - rotation) % 360;
++        case ANDROID_LENS_FACING_FRONT:
++            return (orientation + rotation) % 360;
++        default:
++            return orientation;
++    }
++}
++
++// The same for a copy of static metadata: the device-state orientations go,
++// since they are against the device's natural orientation too.
++void applyWaydroidSensorOrientation(CameraMetadata *characteristics) {
++    const auto facingEntry = characteristics->find(ANDROID_LENS_FACING);
++    const auto orientationEntry = characteristics->find(ANDROID_SENSOR_ORIENTATION);
++    if (facingEntry.count == 0 || orientationEntry.count == 0) return;
++    const int32_t orientation = orientationEntry.data.i32[0];
++    int32_t adjusted = waydroidSensorOrientation(orientation, facingEntry.data.u8[0]);
++    if (adjusted == orientation) return;
++    characteristics->update(ANDROID_SENSOR_ORIENTATION, &adjusted, 1);
++    if (characteristics->exists(ANDROID_INFO_DEVICE_STATE_ORIENTATIONS)) {
++        characteristics->erase(ANDROID_INFO_DEVICE_STATE_ORIENTATIONS);
++    }
++}
+ const std::string kExternalProviderName = "external/0";
+ const std::string kVirtualProviderName = "virtual/0";
+ } // anonymous namespace
+@@ -3137,7 +3174,7 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::getCameraInfo(
+     camera_metadata_ro_entry orientation =
+             mCameraCharacteristics.find(ANDROID_SENSOR_ORIENTATION);
+     if (orientation.count == 1) {
+-        info->orientation = orientation.data.i32[0];
++        info->orientation = waydroidSensorOrientation(orientation.data.i32[0], facing.data.u8[0]);
+     } else {
+         ALOGE("%s: Unable to find android.sensor.orientation static metadata", __FUNCTION__);
+         return NAME_NOT_FOUND;
+@@ -3197,6 +3234,7 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::getCameraCharacterist
+     } else {
+         *characteristics = mCameraCharacteristics;
+     }
++    applyWaydroidSensorOrientation(characteristics);
+ 
+     if (compatInfo.shouldRotateAndCrop() && compatInfo.shouldOverrideSensorOrientation()) {
+         const auto &lensFacingEntry = characteristics->find(ANDROID_LENS_FACING);
+@@ -3241,6 +3279,7 @@ status_t CameraProviderManager::ProviderInfo::DeviceInfo3::getPhysicalCameraChar
+     }
+ 
+     *characteristics = mPhysicalCameraCharacteristics.at(physicalCameraId);
++    applyWaydroidSensorOrientation(characteristics);
+     return OK;
+ }
+ 
+-- 
+2.53.0
+

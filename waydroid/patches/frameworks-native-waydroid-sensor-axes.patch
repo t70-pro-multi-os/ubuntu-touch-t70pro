@@ -1,0 +1,88 @@
+From b23db76991a9dbc2f8add70158de0323ec2efeba Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sun, 29 Nov 2026 20:46:57 +0900
+Subject: [PATCH] sensorservice: motion sensor axes against the Waydroid window
+
+Waydroid resizes the Android display when the host turns its window, so
+Android takes the window as it stands for the device natural orientation,
+while the host sensors report axes against a fixed device frame (on the T70
+Pro, sensorfw turns them into the landscape panel frame). In any other
+window orientation, orientation listeners, the JPEG orientation camera apps
+derive from them and tilt controls were off by the turn of the window.
+
+The Waydroid session sets persist.waydroid.sensor_rotation to the turn of
+the window against the host sensor frame (0, 90, 180, 270, as
+Surface.ROTATION_* in degrees). The x and y axes of the accelerometer,
+gyroscope, magnetometer (and their uncalibrated values and biases),
+gravity and linear acceleration are turned with it right after the HAL
+poll, so the last values, the fusion sensors and every client get them in
+the window frame. Without the property nothing changes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ services/sensorservice/SensorService.cpp | 42 ++++++++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/services/sensorservice/SensorService.cpp b/services/sensorservice/SensorService.cpp
+index c28ef15..3019061 100644
+--- a/services/sensorservice/SensorService.cpp
++++ b/services/sensorservice/SensorService.cpp
+@@ -109,6 +109,47 @@ static const String16 sManageSensorsPermission("android.permission.MANAGE_SENSOR
+ 
+ namespace {
+ 
++// Waydroid: Android takes the host window, as it stands, for the device's
++// natural orientation (the display is resized when the host turns it), while
++// the host's sensors report axes against a fixed device frame. The Waydroid
++// session sets persist.waydroid.sensor_rotation to the turn of the window
++// against that frame (0, 90, 180 or 270, as Surface.ROTATION_* in degrees),
++// and the axes of the three-axis motion and field sensors are turned with it
++// (the canonical-to-screen remap), before the fusion sensors and the clients
++// see them. Without the property nothing changes.
++void rotateToWaydroidWindow(sensors_event_t* events, ssize_t count) {
++    const int32_t rotation = property_get_int32("persist.waydroid.sensor_rotation", 0);
++    if (rotation != 90 && rotation != 180 && rotation != 270) return;
++    auto turn = [rotation](float* v) {
++        const float x = v[0], y = v[1];
++        switch (rotation) {
++            case 90: v[0] = -y; v[1] = x; break;
++            case 180: v[0] = -x; v[1] = -y; break;
++            case 270: v[0] = y; v[1] = -x; break;
++        }
++    };
++    for (ssize_t i = 0; i < count; i++) {
++        float* data = events[i].data;
++        switch (events[i].type) {
++            case SENSOR_TYPE_ACCELEROMETER:
++            case SENSOR_TYPE_MAGNETIC_FIELD:
++            case SENSOR_TYPE_GYROSCOPE:
++            case SENSOR_TYPE_GRAVITY:
++            case SENSOR_TYPE_LINEAR_ACCELERATION:
++                turn(data);
++                break;
++            case SENSOR_TYPE_ACCELEROMETER_UNCALIBRATED:
++            case SENSOR_TYPE_MAGNETIC_FIELD_UNCALIBRATED:
++            case SENSOR_TYPE_GYROSCOPE_UNCALIBRATED:
++                turn(data);      // values
++                turn(data + 3);  // bias
++                break;
++            default:
++                break;
++        }
++    }
++}
++
+ int32_t nextRuntimeSensorHandle() {
+     using ::aidl::android::hardware::sensors::ISensors;
+     static int32_t nextHandle = ISensors::RUNTIME_SENSORS_HANDLE_BASE;
+@@ -1151,6 +1192,7 @@ bool SensorService::threadLoop() {
+         for (int i = 0; i < count; i++) {
+              mSensorEventBuffer[i].flags = 0;
+         }
++        rotateToWaydroidWindow(mSensorEventBuffer, count);
+         ConnectionSafeAutolock connLock = mConnectionHolder.lock(mLock);
+ 
+         // Poll has returned. Hold a wakelock if one of the events is from a wake up sensor. The
+-- 
+2.53.0
+

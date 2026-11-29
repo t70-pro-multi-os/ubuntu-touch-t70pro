@@ -27,6 +27,11 @@
 #                  reference-ril answers an unknown call-selection request
 #                  instead of sending an uninitialized AT command pointer
 #                  (clang 22: -Wsometimes-uninitialized)
+#   frameworks-av-waydroid-sensor-orientation.patch
+#   frameworks-native-waydroid-sensor-axes.patch
+#                  camera sensor orientation and motion sensor axes against
+#                  the Waydroid window, from persist.waydroid.display_rotation
+#                  and sensor_rotation (set by the host session)
 set -euo pipefail
 patches="$(cd -- "$(dirname -- "$0")" && pwd)/patches"
 tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
@@ -201,6 +206,14 @@ build)
     # its switch does not know; clang 22 makes that an error.
     grep -q "char\* atCommand = NULL;" hardware/ril/reference-ril/reference-ril.c \
         || git -C hardware/ril am -q "$patches"/hardware-ril-reference-ril-uninit.patch
+    # Rotation: Waydroid takes its window as it stands for the natural
+    # orientation, while the T70's camera HAL and sensors report against the
+    # device's (portrait). The host session sets persist.waydroid.display_rotation
+    # and sensor_rotation from Lomiri's shell angle (waydroid-packaging 0013);
+    # cameraserver reports SENSOR_ORIENTATION and SensorService turns the motion
+    # sensor axes against the window. Without those properties nothing changes.
+    git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-sensor-orientation.patch
+    git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-sensor-axes.patch
     # repo sync -d also took the arm64 host port's commits off the projects
     # Waydroid patches too (prebuilts/build-tools: bison, flex, m4 on arm64).
     # Put back each one that is missing.
