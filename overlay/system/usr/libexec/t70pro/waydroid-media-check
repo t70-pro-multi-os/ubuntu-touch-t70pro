@@ -1,0 +1,46 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Waydroid's media and DRM state, read only: the host HALs the container
+# declares and reaches (Widevine, Codec2, gralloc), its identity props, and
+# what video and DRM apps logged. Run while Waydroid runs:
+#   sudo /usr/libexec/t70pro/waydroid-media-check > ~/waydroid-media.txt
+# It writes nothing. Long hex strings and long numbers (IDs, keys) are masked.
+set -u
+[ "$(id -u)" = 0 ] || { echo "run with sudo: it attaches to the Waydroid container" >&2; exit 1; }
+w() { waydroid shell -- sh -c "$1" 2>&1; }
+mask() { sed -E 's/[0-9A-Fa-f]{12,}/<hex>/g; s/[0-9]{9,}/<num>/g'; }
+
+echo "== waydroid status"
+waydroid status 2>&1
+
+echo "== host VINTF fragment the container gets"
+cat /var/lib/waydroid/lxc/waydroid/manifest_host.xml 2>&1
+
+echo "== base props"
+grep -E "gralloc|egl|media\.c2|ccodec|fingerprint|product\.waydroid" /var/lib/waydroid/waydroid_base.prop 2>&1 | mask
+
+echo "== host servicemanager: DRM and Codec2"
+python3 - <<'EOF' 2>&1
+try:
+    import gbinder
+    names = gbinder.ServiceManager("/dev/binder").list_sync()
+    for n in sorted(names):
+        if "drm" in n or "media.c2" in n:
+            print(n)
+except Exception as e:
+    print("cannot list:", e)
+EOF
+
+echo "== container: host AIDL allowlist"
+w 'grep -v "^#" /system/etc/hostaidls.conf | grep .'
+
+echo "== container: props"
+w 'getprop' | grep -E "ro\.build\.(fingerprint|type|tags)|ro\.product\.(brand|model|manufacturer|device)\]|media\.c2\.hal|persist\.waydroid\.widevine|ro\.hardware\.(gralloc|egl)|debug\.stagefright|sys\.use_memfd" | mask
+
+echo "== container: services"
+w 'service list' | grep -E "drm|media\.c2|IAllocator|camera\.provider"
+
+echo "== container: media and DRM log"
+w 'logcat -d -b main -b system -b crash' |
+    grep -E "Codec2Client|Codec2InfoBuilder|MediaCodecList|CCodec|MediaCodec |DrmHal|DrmUtils|MediaDrm|WVCdm|Widevine|widevine|CryptoHal|ExoPlayer|YouTube|netflix|Netflix|FATAL" |
+    tail -300 | mask
