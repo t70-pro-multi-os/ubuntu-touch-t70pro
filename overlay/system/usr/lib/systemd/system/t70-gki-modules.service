@@ -1,5 +1,6 @@
 # GKI modules the Ubuntu side needs that Android does not load: squashfs for
-# snapd's snaps and xt_CHECKSUM for Waydroid's network. They ride in the
+# snapd's snaps, xt_CHECKSUM for Waydroid's network and ip6table_nat for
+# Tailscale's IPv6 NAT (t70-tailscale-netfilter). They ride in the
 # system_dlkm set (modules/system_dlkm.modules); lxc-android-config binds that
 # set over /lib/modules, which hides /lib/modules/<release> from modprobe, so
 # they are loaded from the set's store here, ahead of their users.
@@ -11,13 +12,13 @@ DefaultDependencies=no
 # for: the modules are on the root file system. Not After=
 # systemd-modules-load.service: that follows lxc-android-config's mounts,
 # which follow local-fs-pre.target, and the cycle makes systemd drop this unit.
-Before=local-fs-pre.target snapd.mounts-pre.target sysinit.target snapd.service waydroid-container.service
+Before=local-fs-pre.target snapd.mounts-pre.target sysinit.target snapd.service waydroid-container.service t70-tailscale-netfilter.service
 Wants=local-fs-pre.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'd=/usr/share/halium-overlay/system_dlkm/lib/modules; for m in squashfs xt_CHECKSUM; do grep -q "^$m " /proc/modules || insmod $d/$m.ko; done'
+ExecStart=/bin/sh -c 'd=/usr/share/halium-overlay/system_dlkm/lib/modules; for m in squashfs xt_CHECKSUM ip6table_nat; do grep -q "^$m " /proc/modules || insmod $d/$m.ko; done'
 
 [Install]
 WantedBy=sysinit.target

@@ -5,7 +5,9 @@
 # boot, which hides the rootfs's own /lib/modules/<release> tree from
 # modprobe, so bluebinder.service.d/80-t70-vhci.conf loads it from here.
 hci_vhci.ko
-# squashfs for snapd's snaps and xt_CHECKSUM for Waydroid's network, loaded
-# the same way by t70-gki-modules.service.
+# squashfs for snapd's snaps, xt_CHECKSUM for Waydroid's network and
+# ip6table_nat for the IPv6 NAT of Tailscale exit nodes and subnet routers
+# (t70-tailscale-netfilter), loaded the same way by t70-gki-modules.service.
 squashfs.ko
 xt_CHECKSUM.ko
+ip6table_nat.ko
