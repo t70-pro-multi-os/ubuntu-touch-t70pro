@@ -214,6 +214,26 @@ waydroid/build-images.sh sync && waydroid/build-images.sh build
 waydroid/build-images.sh restore
 ```
 
+Waydroid itself is in the rootfs as UBports ships it (waydroid 1.6.3 with
+UBports' patches, lxc, python3-gbinder, waydroid-sensors). Its patch 0008
+reports this vendor (no `ro.vndk.version`, vendor SDK 36) as `HALIUM_16`,
+which makes Waydroid take the host's HALs through the host binder and needs
+binder devices of its own, `anbox-binder`, `anbox-hwbinder` and
+`anbox-vndbinder`; the kernel configuration lists them
+(`CONFIG_ANDROID_BINDER_DEVICES`, as UBports' GKI `halium.config` does).
+
+The images reach the device as a Waydroid OTA channel, the way Waydroid
+updates them (`waydroid upgrade`). `waydroid/package-ota.sh` writes the two
+channels and their zips for the URL they are served from:
+
+```
+waydroid/package-ota.sh out/target/product/waydroid_arm64 https://<host>/<path> out/waydroid-ota
+```
+
+On the device, `sudo waydroid init -c https://<host>/<path>/system -v https://<host>/<path>/vendor`
+takes them; the `channels.cfg` it prints, installed as
+`/usr/share/waydroid-extra/channels.cfg`, makes those channels the default.
+
 ## Installing
 
 Slot A of the internal storage; the firmware partitions, slot B and the
