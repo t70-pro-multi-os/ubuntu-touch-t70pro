@@ -7,7 +7,8 @@
 # or a copy of them); <base URL> is where the out dir will be served from.
 # The out dir (default out/waydroid-ota) then holds the two channels in the
 # layout Waydroid's initializer requests (tools/actions/initializer.py):
-#   system/lineage/waydroid_arm64/VANILLA.json
+#   system/lineage/waydroid_arm64/VANILLA.json (or GAPPS.json with
+#     T70_WAYDROID_SYSTEM_TYPE=GAPPS)
 #   vendor/waydroid_arm64/HALIUM_16.json
 # ("arm64", not "arm64_only": Waydroid picks arm64_only only when the CPU
 # cannot run AArch32, and the T70's can; the images are still the 64-bit-only
@@ -29,7 +30,10 @@ base=${base%/}
 out=$(realpath -m "${3:-out/waydroid-ota}")
 arch=arm64
 rom=lineage
-system_type=VANILLA
+# VANILLA, or GAPPS for images built with T70_WAYDROID_GAPPS=1
+# (waydroid init -s GAPPS asks for that channel file).
+system_type=${T70_WAYDROID_SYSTEM_TYPE:-VANILLA}
+case "$system_type" in VANILLA|GAPPS) ;; *) echo "system type: VANILLA or GAPPS" >&2; exit 1 ;; esac
 vendor_types="HALIUM_16 MAINLINE"
 
 for f in system.img vendor.img; do
