@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -118,7 +118,7 @@ padroid_packaging_rev=9377c5dcbd9b53912c944e5149eb25b0db382b9e
 padroid_url=https://github.com/mer-hybris/pulseaudio-modules-droid.git
 padroid_rev=2bffd33f7927809e0444cccd50a455a0a34b3195
 sound_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging.git
-sound_indicator_packaging_rev=ebf57341c42b508b487b1e0ffd770fc390b1426c
+sound_indicator_packaging_rev=77281e158a5e564d100152097a9a169d236d25b6
 sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound.git
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
 libertine_url=https://github.com/t70-pro-multi-os/libertine.git
@@ -129,6 +129,8 @@ keyboard_dict_ko_url=https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko
 keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
 settings_extras_rev=493597cf7b3ff36b1db3dcbb7f5871c7216d51e0
+lss_phone_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-phone.git
+lss_phone_rev=506703aedb5500633da8e8645fe883c55ad974c0
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=7233b21ad138b53b20ebf8db427872c12dadcb73
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
@@ -325,6 +327,9 @@ for p in "${packages[@]}"; do
         lomiri-system-settings)
             fetch t70pro-lomiri-system-settings "$lss_url" "$lss_rev" "$work/lomiri-system-settings"
             build lomiri-system-settings nocheck ;;
+        lomiri-system-settings-phone)
+            fetch lomiri-system-settings-phone "$lss_phone_url" "$lss_phone_rev" "$work/lomiri-system-settings-phone"
+            build lomiri-system-settings-phone ;;
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
