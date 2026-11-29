@@ -54,6 +54,22 @@ x ip route add 10.0.200.0/24 dev wlan0 table 52
 check "Tailscale's own packets still leave through main" ip -4 route get 1.1.1.1 mark 0x80000 "dev wlan0"
 check "an accepted Tailscale subnet wins over everything" ip -4 route get 10.0.200.1 "10.0.200.1 dev wlan0 table 52"
 
+# Order VPN, Wi-Fi, mobile data (90-t70pro-network-priority.conf metrics).
+x ip link add tun0 type dummy; x ip link set tun0 up
+x ip addr add 10.8.0.2/24 dev tun0 noprefixroute
+x ip route add default dev tun0 proto static metric 50
+x python3 "$tool" --once
+check "VPN up: traffic goes through the VPN" ip -4 route get 1.1.1.1 "dev tun0"
+check "VPN up: the 10.x LAN too, not the data interface" ip -4 route get 10.0.0.1 "dev tun0"
+check "VPN up: a socket bound to the Wi-Fi address still uses Wi-Fi" ip -4 route get 1.1.1.1 from 192.168.10.5 "dev wlan0"
+x ip route del default dev tun0 metric 50
+x ip link del tun0
+check "VPN down: Wi-Fi" ip -4 route get 1.1.1.1 "dev wlan0"
+x ip route del default via 192.168.10.1 dev wlan0 metric 600
+check "no Wi-Fi default route: mobile data" ip -4 route get 1.1.1.1 "dev ccmni1"
+x ip route add default via 192.168.10.1 dev wlan0 proto dhcp src 192.168.10.5 metric 600
+x python3 "$tool" --once
+
 before=$(x sh -c 'ip route show table all; ip rule show; ip -6 rule show')
 x python3 "$tool" --once
 after=$(x sh -c 'ip route show table all; ip rule show; ip -6 rule show')
