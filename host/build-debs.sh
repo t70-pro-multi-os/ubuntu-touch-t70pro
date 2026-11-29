@@ -117,7 +117,7 @@ libhybris_packaging_rev=5711099fb6141be9f791da200c2a484935e7d971
 libhybris_url=https://github.com/libhybris/libhybris.git
 libhybris_rev=7079712a42ea2754adf747e70c6cc75764c8596e
 vulkan_url=https://github.com/t70-pro-multi-os/t70pro-vulkan.git
-vulkan_rev=9cb5a831bcef558b01b6c73db4159325eba8a34a
+vulkan_rev=e4851de2911ac9b3f87f0508e0afaf51a086bf78
 telephony_url=https://github.com/t70-pro-multi-os/lomiri-telephony-service.git
 telephony_rev=9f9a0dfd8296c1ff5d21f97c61ae023cf8f9b361
 padroid_packaging_url=https://github.com/t70-pro-multi-os/pulseaudio-modules-droid-packaging.git
@@ -161,11 +161,11 @@ widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
 fonts_rev=e433dd33781021b8f80640dd8496ae46b0905bef
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=78894d22acdbfea195894a35a1fa06c9dfa370f1
+lss_rev=a085e0dd208c6f3835e54e0f1f57a1ec283c1a32
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
-appimage_rev=bf65dca9f6a332ce749fe141e4d0f00caf78d678
+appimage_rev=6ac5397b8f8dc07cf0eeccd6fa4082b0571348f8
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
 # packaging plus the input method v1 context fix.
 mir_url=https://github.com/canonical/mir.git
