@@ -28,6 +28,16 @@
 #                                    fwupd (no firmware updates from the OS)
 #   libfuse2t64                      the FUSE 2 library AppImages mount with
 #   t70pro-appimage                  AppImages in the app list
+#   xdg-utils                        xdg-open and xdg-mime for desktop programs
+#   t70pro-fonts                     the CJK, Nanum and colour emoji fontconfig rules
+#   wl-clipboard, xclip              the clipboard from the command line
+#   t70pro-input                     fcitx5 Hangul for hardware keyboards
+#   systemd-coredump                 crash dumps (coredumpctl)
+#   systemd-resolved                 per-link and split DNS: NetworkManager
+#                                    hands DNS to it (overlay
+#                                    etc/NetworkManager/conf.d/90-t70pro-dns-resolved.conf),
+#                                    so Tailscale and VPN DNS work on the
+#                                    read-only root
 #
 # The recipe adds the locales whose Lomiri translation is at least 70% done;
 # T70_EXTRA_LOCALES (comma separated, default ko_KR) adds more whatever
@@ -37,7 +47,7 @@
 # /dev/kvm (e.g. in a VM) debos needs --disable-fakemachine and root.
 set -euo pipefail
 repo="${T70_ROOTFS_REPO:-https://git.hanast.dev/lexia/rootfs-builder-debos.git}"
-rev=bb08327231fc21602b20ae7d6fb8ab2254d93081
+rev=358e6fc8e12e786be421cdf33b6978508b0a3b16
 out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
@@ -52,7 +62,7 @@ extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
     libfuse2t64 t70pro-appimage xdg-utils
     t70pro-fonts wl-clipboard xclip t70pro-input
-    systemd-coredump)
+    systemd-coredump systemd-resolved)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
     ubuntu-touch/ubuntu-touch-android9plus-rootfs.yaml)
