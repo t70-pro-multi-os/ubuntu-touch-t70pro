@@ -7,7 +7,7 @@
 # (native builds on an arm64 host, Rosetta-free); the build log of Waydroid's
 # patch step and the tree's pinned manifest from before the first sync are
 # kept in T70_WAYDROID_STATE (default ~). The images end up in
-# out/target/product/waydroid_arm64 (system.img, vendor.img).
+# out/target/product/waydroid_arm64_only (system.img, vendor.img).
 #
 # Patches this applies on top of Waydroid's (waydroid/patches):
 #   system-core-0020-ashmem-memfd-eperm.patch
@@ -27,6 +27,12 @@ patches="$(cd -- "$(dirname -- "$0")" && pwd)/patches"
 tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
 state="${T70_WAYDROID_STATE:-$HOME}"
 wd_rev=3258696f1c06ad9d304220ad977f6f4331d65cfa
+# Waydroid's 64-bit-only arm64 product. The T70's stock vendor is 64-bit only
+# (/vendor/lib/egl has no libGLES_mali.so), and Waydroid binds the host's
+# /vendor/lib{,64}/egl into the container, so a 32-bit zygote of the
+# waydroid_arm64 product (zygote64_32) cannot load GLES and aborts in its
+# preload; Android then never finishes booting.
+product=waydroid_arm64_only
 raw=https://raw.githubusercontent.com/waydroid/android_vendor_waydroid/$wd_rev/manifest_scripts/manifests-36
 halium_patched="bionic build/blueprint build/make build/soong frameworks/av frameworks/native packages/modules/adb prebuilts/misc system/apex system/core system/hwservicemanager system/libhwbinder system/linkerconfig system/vold vendor/lineage"
 lm=$tree/.repo/local_manifests/t70-waydroid.xml
@@ -217,12 +223,12 @@ build)
     fi
     # Halium vendor: the host's EGL and gralloc, no Mesa.
     export TARGET_USE_MESA=false
-    lunch lineage_waydroid_arm64-bp4a-userdebug
+    lunch lineage_$product-bp4a-userdebug
     set -u
     # -k: go on past a failure, so one run shows every target that still
     # fails with the arm64 host's clang 22.
     m -k systemimage vendorimage
-    ls -l out/target/product/waydroid_arm64/system.img out/target/product/waydroid_arm64/vendor.img
+    ls -l out/target/product/$product/system.img out/target/product/$product/vendor.img
     ;;
 restore)
     # Back to the tree as pinned before the first sync: repo manifest -r

@@ -227,7 +227,7 @@ updates them (`waydroid upgrade`). `waydroid/package-ota.sh` writes the two
 channels and their zips for the URL they are served from:
 
 ```
-waydroid/package-ota.sh out/target/product/waydroid_arm64 https://<host>/<path> out/waydroid-ota
+waydroid/package-ota.sh out/target/product/waydroid_arm64_only https://<host>/<path> out/waydroid-ota
 ```
 
 On the device, `sudo waydroid init -c https://<host>/<path>/system -v https://<host>/<path>/vendor`

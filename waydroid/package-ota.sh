@@ -3,12 +3,15 @@
 #
 # Waydroid OTA channels from the images waydroid/build-images.sh builds:
 #   waydroid/package-ota.sh <images dir> <base URL> [out dir]
-# <images dir> holds system.img and vendor.img (out/target/product/waydroid_arm64,
+# <images dir> holds system.img and vendor.img (out/target/product/waydroid_arm64_only,
 # or a copy of them); <base URL> is where the out dir will be served from.
 # The out dir (default out/waydroid-ota) then holds the two channels in the
 # layout Waydroid's initializer requests (tools/actions/initializer.py):
 #   system/lineage/waydroid_arm64/VANILLA.json
 #   vendor/waydroid_arm64/HALIUM_16.json
+# ("arm64", not "arm64_only": Waydroid picks arm64_only only when the CPU
+# cannot run AArch32, and the T70's can; the images are still the 64-bit-only
+# product, since the stock vendor's GLES driver is 64-bit only)
 # and the zips they point at (each with the image at its root; "id" is the
 # zip's SHA-256, which tools/helpers/images.py checks). A device then takes
 # them with
