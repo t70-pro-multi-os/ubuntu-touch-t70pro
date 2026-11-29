@@ -132,6 +132,19 @@ partitions at run time.
   - File Manager: [lomiri-filemanager-app](https://github.com/t70-pro-multi-os/lomiri-filemanager-app)
     at an upstream `main` commit that shows SD cards and USB drives under
     `/run/media/<user>`, as a click in the repository's `clicks/`.
+  - Mir: Mir 2.28.0 with UBports' packaging,
+    [mir2-packaging](https://github.com/t70-pro-multi-os/mir2-packaging),
+    branch `t70pro`, plus a fix for Lomiri aborting while typing: Mir freed
+    a deactivated input method context while maliit still used it
+    ("Implementation of resource ... of zwp_input_method_context_v1 is NULL").
+  - maliit-framework: [maliit-framework-packaging](https://github.com/t70-pro-multi-os/maliit-framework-packaging),
+    branch `t70pro`: maliit destroys an input method context after its
+    deactivation, as the protocol says (it needs the Mir fix above).
+  - lomiri-app-launch: [lomiri-app-launch](https://github.com/t70-pro-multi-os/lomiri-app-launch),
+    branch `t70pro`: a process that moved out of its app's systemd unit but
+    is still the unit's main process belongs to the app. Chromium and every
+    Electron app move into a scope of their own, and Lomiri showed them as
+    "Unknown App".
   - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
     v4.2.0 as a click for ubuntu-touch-26.04-1.x, built as upstream's 26.04
     CI does (Qt 6) with `patches/openstore-app` (the Qt 6 snapd library,

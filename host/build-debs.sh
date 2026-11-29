@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -134,7 +134,17 @@ lss_rev=7233b21ad138b53b20ebf8db427872c12dadcb73
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
-appimage_rev=a7ab8654edeb3daa35a1ec36bbc075b7cc542375
+appimage_rev=bf65dca9f6a332ce749fe141e4d0f00caf78d678
+# Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
+# packaging plus the input method v1 context fix.
+mir_url=https://github.com/canonical/mir.git
+mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
+mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
+mir_packaging_rev=fc010a5eadc25046efbf60aa275b2225528463b5
+maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
+maliit_rev=e5fef7951b21576f4bf76873389e878cba152116
+lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
+lal_rev=d6f5294b71aa065d64686b8e39f3f6f5e999c3b8
 filemanager_url=https://github.com/t70-pro-multi-os/lomiri-filemanager-app.git
 filemanager_rev=f228b70182241bc667911c0c68f59b2e13443cb3
 filemanager_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qtbase5-dev,
@@ -263,6 +273,21 @@ for p in "${packages[@]}"; do
             # 3.0 (quilt) patches here.
             (cd "$work/libhybris" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build libhybris ;;
+        mir)
+            fetch mir "$mir_url" "$mir_rev" "$work/mir"
+            fetch mir2-packaging "$mir_packaging_url" "$mir_packaging_rev" "$work/mir-packaging"
+            # Upstream's own debian/ is replaced by UBports' packaging.
+            rm -rf "$work/mir/debian"
+            cp -a "$work/mir-packaging/debian" "$work/mir/"
+            (cd "$work/mir" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build mir nocheck ;;
+        maliit-framework)
+            fetch maliit-framework-packaging "$maliit_url" "$maliit_rev" "$work/maliit-framework"
+            (cd "$work/maliit-framework" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build maliit-framework nocheck ;;
+        lomiri-app-launch)
+            fetch lomiri-app-launch "$lal_url" "$lal_rev" "$work/lomiri-app-launch"
+            build lomiri-app-launch ;;
         t70pro-vulkan)
             fetch t70pro-vulkan "$vulkan_url" "$vulkan_rev" "$work/t70pro-vulkan"
             # The loader, its headers and the wrapper's Mesa, pinned as submodules.
