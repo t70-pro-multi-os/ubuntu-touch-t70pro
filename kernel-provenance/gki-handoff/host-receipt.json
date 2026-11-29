@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "system_package_install": false,
+  "runtime_packages": [
+    {
+      "file": "bc_1.07.1-4build1_arm64.deb",
+      "sha256": "a3af58c4975be01775899be9558ab85b89482e3a4cf5f3154978fbef7e1594bf"
+    },
+    {
+      "file": "libc6-dev_2.43-2ubuntu2_amd64.deb",
+      "sha256": "6c8def1cafec89468fef8bd0d7a4eb66192a7850bf17c9decf7bca8fcf3dd5fa"
+    },
+    {
+      "file": "libc6_2.43-2ubuntu2_amd64.deb",
+      "sha256": "c13775dc0c984403f3fcad229d14507a9f387763bd07ace1e5f93897ee6b8434"
+    },
+    {
+      "file": "libdw-dev_0.194-4_arm64.deb",
+      "sha256": "4cb491f68d3e8365942f41731fd87dca7411f558992eab167820eee3c63d6c62"
+    },
+    {
+      "file": "libdw1t64_0.194-4_arm64.deb",
+      "sha256": "8f81bc569e72acd97197890fa34e6a91fe601a6d1632d99bc4569791a25c4724"
+    },
+    {
+      "file": "libelf1t64_0.194-4_arm64.deb",
+      "sha256": "2cb6cbc4045b07ff9deff1a8bc29d855e11a5ad09e0f532206698ffb74b29634"
+    },
+    {
+      "file": "libgcc-15-dev_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "32fa5bde1891f46fd4f422e466c863fb78e834b634e1aa08211c8eea68870af5"
+    },
+    {
+      "file": "libgcc-s1_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "2fb4d81c14fdf34251639ae82f5181f9f98480ea16125d535571ac1be9db3065"
+    },
+    {
+      "file": "libstdc++6_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "a32b9ad585e39bdc7bd15d1eae6293461e6d466859a1dd2f7862d1e40f89b9d8"
+    },
+    {
+      "file": "patchelf_0.18.0-1.4build1_arm64.deb",
+      "sha256": "2506cba4469ff45713aca12725b4b2c2b5b9af0e8ea64a56c9871d03b650dd2c"
+    },
+    {
+      "file": "zlib1g_1%3a1.3.dfsg+really1.3.1-1ubuntu3_amd64.deb",
+      "sha256": "c45bbbf9c87457d90b8ba38720c5f01b9388c380d40f303c26f5c4953932da26"
+    }
+  ],
+  "bindgen_commit": "2e77dab4d331387ed8036a3b2ae9fa48ca2f74a4",
+  "bindgen_blob": "a7075a0f72a3f75733b01ed4716926bf20138f43",
+  "bindgen_sha256": "80cd7d3962a33094cba36b507e420b069a972fa6b32030520357a7327e30f349",
+  "loader": "/home/builder/teclast-t70pro/gki-handoff/host/root/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+  "launchers": "/home/builder/teclast-t70pro/gki-handoff/host/bin",
+  "clang_original_sha256": "69e6d00e8596eba85cbcf2cd87639fe3f8dbed397cba6d98a8c2def68a7a4044",
+  "clang_execution_copy_sha256": "fe1d851581f667f4a0175613130dc7eac01319002d01793a93a4cdc30440e17c",
+  "rust_execution_copy_sha256": "26677cd43b32394d1f04fa18b2623b3445f24da83b77c93f3613f05ad103cb12"
+}
