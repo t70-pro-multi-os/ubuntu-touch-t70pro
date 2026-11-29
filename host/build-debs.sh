@@ -61,6 +61,13 @@
 #                  the Battery page and network location (BeaconDB) as an
 #                  option of the Location page, both through
 #                  lomiri-system-settings-extras; built without the tests
+#   lomiri-indicator-network
+#                  lexia/t70pro-lomiri-indicator-network: upstream at the
+#                  archive's commit with quick VPN settings in the network
+#                  menu: WireGuard profiles' switches, Tailscale (switch, this
+#                  device's address to copy, subnets, DNS, exit node, LAN
+#                  access, through System Settings' operator helper), "VPN
+#                  settings" always, a lock in the panel while a VPN is up
 #   lxc-android-config
 #                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
 #                  cache wipe (apparmor.service's ExecStartPre) succeeding when
@@ -95,7 +102,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config waydroid t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lxc-android-config waydroid t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -135,6 +142,8 @@ lss_cell_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-cellular
 lss_cell_rev=fe18db0b62b6524b515c9166e0f0e75f987a528f
 url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=4b50f75583b99d843ef225b4979caf64c9987542
+lin_url=https://github.com/t70-pro-multi-os/lomiri-indicator-network.git
+lin_rev=86817a62a118dd8755694f5d49f8b273661d8662
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
 lomiri_rev=d5a5df69bfb5e629db2536a3dff11a9983adb46b
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
@@ -389,6 +398,9 @@ for p in "${packages[@]}"; do
         lomiri-url-dispatcher)
             fetch lomiri-url-dispatcher "$url_dispatcher_url" "$url_dispatcher_rev" "$work/lomiri-url-dispatcher"
             build lomiri-url-dispatcher ;;
+        lomiri-indicator-network)
+            fetch t70pro-lomiri-indicator-network "$lin_url" "$lin_rev" "$work/lomiri-indicator-network"
+            build lomiri-indicator-network nocheck ;;
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
