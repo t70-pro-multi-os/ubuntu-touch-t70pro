@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -133,8 +133,10 @@ lss_phone_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-phone.g
 lss_phone_rev=506703aedb5500633da8e8645fe883c55ad974c0
 lss_cell_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-cellular.git
 lss_cell_rev=5b2531ccbf5750d27bb07ee802c2b68f816b992b
+url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
+url_dispatcher_rev=b759531851557c2aee5171cd33f6848468531fa8
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=c12c9c29544435938e86fef9ac7892c32abac248
+lss_rev=00e56aac8d513129d9e4c23252aa9c6c5bd6a3af
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
@@ -338,6 +340,9 @@ for p in "${packages[@]}"; do
         lomiri-system-settings-cellular)
             fetch lomiri-system-settings-cellular "$lss_cell_url" "$lss_cell_rev" "$work/lomiri-system-settings-cellular"
             build lomiri-system-settings-cellular ;;
+        lomiri-url-dispatcher)
+            fetch lomiri-url-dispatcher "$url_dispatcher_url" "$url_dispatcher_rev" "$work/lomiri-url-dispatcher"
+            build lomiri-url-dispatcher ;;
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
