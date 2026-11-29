@@ -19,7 +19,13 @@
 #    properties Waydroid gives Android, and which GPU provider each snap's
 #    gpu-2404/gpu-2604/graphics-core22 plug uses, with what such a snap sees;
 #  - what WebGL gets in headless Chrome (a throw-away profile in the bundle
-#    directory, no network), as installed and with ANGLE on Vulkan.
+#    directory, no network), as installed and with ANGLE on Vulkan;
+#  - the Wayland globals Lomiri offers for client buffers, and the Vulkan
+#    Wayland swapchain per WSI path (import into wl_shm, copy into wl_shm,
+#    linux-dmabuf) for the installed ICD and a candidate, and Zink on Wayland
+#    through a candidate Mesa EGL that tries Zink without a DRM render node.
+#    visible.sh (tests/gpu-probe.sh <bundle> --visible) puts test windows on
+#    screen.
 B=$(cd "$(dirname "$0")" && pwd)
 ulimit -c 0
 uid=$(id -u)
@@ -72,6 +78,40 @@ h "GTK 4 renderers in the session environment"
 run "$B/bin/t70-gtk-probe"
 h "GTK 4 GL without the libtls-padding preload (as from a plain adb shell)"
 run env LD_PRELOAD= "$B/bin/t70-gtk-probe" gl
+h "Wayland globals Lomiri offers (buffer paths)"
+if [ -x "$B/bin/wayland-info" ]; then
+    "$B/bin/wayland-info" 2>&1 | grep -E "interface: '(wl_shm|zwp_linux_dmabuf_v1|android_wlegl|wp_presentation|wp_fifo_manager_v1|wp_commit_timing_manager_v1|wp_linux_drm_syncobj_manager_v1|wp_viewporter|xdg_wm_base)'" |
+        sed "s/^ *//" | sort -u
+    "$B/bin/wayland-info" 2>&1 | sed -n "/interface: 'wl_shm'/,/interface:/p" | grep -oE "format[^,]*" | sort -u | head -12 | tr '\n' ' '; echo
+fi
+journalctl --user -b --no-pager 2>/dev/null | grep -m4 -E "linux-dmabuf|Failed to bind EGL Display" | cut -c1-200
+
+h "Vulkan Wayland swapchain, per WSI path (errors from the ICD's WSI shown)"
+for icd in installed ${cand:+candidate}; do
+    [ $icd = candidate ] && set -- env VK_DRIVER_FILES="$cand" || set -- env
+    echo "-- $icd ICD, CPU path as shipped"
+    run "$@" WRAPPER_LOG_LEVEL=error "$B/bin/t70-vk-probe" | grep -E "Wayland|wl_shm|Failed|failed|RESULT"
+    echo "-- $icd ICD, copy into wl_shm (no host-memory import)"
+    run "$@" WRAPPER_LOG_LEVEL=error WSI_DEBUG=noshm "$B/bin/t70-vk-probe" | grep -E "Wayland|Failed|failed|RESULT"
+    echo "-- $icd ICD, GPU buffers (WRAPPER_HW_WSI=1: linux-dmabuf)"
+    run "$@" WRAPPER_LOG_LEVEL=error WRAPPER_HW_WSI=1 "$B/bin/t70-vk-probe" | grep -E "Wayland|Failed|failed|RESULT"
+done
+
+h "Zink on Wayland through Mesa without a DRM render node"
+if [ -f "$B/candidate-mesa/libEGL_mesa.so.0" ]; then
+    printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s"}}\n' \
+        "$B/candidate-mesa/libEGL_mesa.so.0" > "$B/candidate-mesa/egl.json"
+    for icd in installed ${cand:+candidate}; do
+        echo "-- patched Mesa EGL, $icd ICD"
+        [ $icd = candidate ] && set -- env VK_DRIVER_FILES="$cand" || set -- env
+        run "$@" __EGL_VENDOR_LIBRARY_FILENAMES="$B/candidate-mesa/egl.json" \
+            LD_LIBRARY_PATH="$B/candidate-mesa${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" WRAPPER_LOG_LEVEL=error \
+            "$B/bin/eglinfo" -B -p wayland | grep -E "EGL driver name|profile renderer|profile version|eglInitialize|Failed|failed" | head -6
+    done
+else
+    echo "(no candidate Mesa in the bundle: the installed Mesa never picks Zink without a render node)"
+fi
+
 h "GPU as the kernel names it"
 for f in /sys/class/misc/mali0/device/gpuinfo /sys/class/kgsl/kgsl-3d0/gpu_model; do
     [ -r "$f" ] && echo "$f: $(cat "$f")"
