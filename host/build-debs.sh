@@ -95,7 +95,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework lomiri-app-launch lomiri lomiri-notifications t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lxc-android-config t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -139,6 +139,10 @@ lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
 lomiri_rev=185c3ca51aad2fd0ad7dfd69090f6d2464c71ff4
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
+qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
+qtmir_rev=b58a9b586ea6045bde5ca8b7e1628cd2161601b1
+input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
+input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=c97bdc00ec019497e3c8985f8f89dc6d2007f293
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
@@ -150,7 +154,7 @@ appimage_rev=bf65dca9f6a332ce749fe141e4d0f00caf78d678
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=fc010a5eadc25046efbf60aa275b2225528463b5
+mir_packaging_rev=3bbc4882425b611478c3e3c4556a8c75d18a4c94
 maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
 maliit_rev=e5fef7951b21576f4bf76873389e878cba152116
 lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
@@ -297,6 +301,12 @@ for p in "${packages[@]}"; do
             # and desktop-hook-test in the 26.04 chroot with or without the
             # patch (click manifests, app lists); the patch's PID test passes.
             build lomiri-app-launch nocheck ;;
+        qtmir)
+            fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
+            build qtmir nocheck ;;
+        t70pro-input)
+            fetch t70pro-input "$input_url" "$input_rev" "$work/t70pro-input"
+            build t70pro-input ;;
         lomiri)
             fetch lomiri "$lomiri_url" "$lomiri_rev" "$work/lomiri"
             # The full QML suite takes hours; the suites the T70 changes
