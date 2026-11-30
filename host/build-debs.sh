@@ -187,7 +187,7 @@ lomiri_rev=d510ee9486bd4b69ce09ca6bfaab66ae91fafe5c
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
-qtmir_rev=80a83c72164bb01fd872b9916f8b97f88adfac31
+qtmir_rev=1c86a0dafe761f7c66098374c1ad248f6fb17776
 input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
 input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
 waydroid_url=https://github.com/waydroid/waydroid.git
@@ -209,11 +209,13 @@ lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
 appimage_rev=563c93e1d0361d5e8066c92639a71421b033b45a
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
-# packaging plus the input method v1 context fix.
+# packaging plus the input method fixes and client buffer pass-through to
+# lomiri-system-compositor (4001, 4002; off unless
+# /var/lib/lomiri-system-compositor/hwc2-device-composition exists).
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=3bbc4882425b611478c3e3c4556a8c75d18a4c94
+mir_packaging_rev=3ff174d94682237d6289d233e2a6c740e8e2a5f9
 maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
 maliit_rev=386872f00fdce16a691c49503e8402497f03785f
 lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
