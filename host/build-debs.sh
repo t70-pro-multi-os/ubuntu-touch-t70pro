@@ -35,6 +35,15 @@
 #                  with the output choice in the sound menu (speaker, wired
 #                  or USB headphones, Bluetooth devices), as Android's volume
 #                  panel has, on the upstream tag it packages (24.5.3)
+#   ayatana-indicator-bluetooth
+#                  lexia/t70pro-ayatana-indicator-bluetooth: UBports'
+#                  packaging with its pairing agent exported without the
+#                  system bus name the image's policy does not grant (BlueZ
+#                  had an agent that did not exist, so bonded devices could
+#                  not reconnect without Settings open), bonded devices
+#                  trusted, the paired devices with one-tap connect and
+#                  battery level in the phone menu, the last audio device
+#                  connected when Bluetooth turns on, Korean prompts
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
 #                  whose default 'data' filter refuses its absolute symlinks
@@ -110,7 +119,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor lomiri-schemas lxc-android-config waydroid t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor lomiri-schemas lxc-android-config waydroid t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -136,6 +145,10 @@ sound_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indica
 sound_indicator_packaging_rev=0210958a2b32531b870859e64ec35344868c6dfd
 sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound.git
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
+bt_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicator-bluetooth-packaging.git
+bt_indicator_packaging_rev=b1791725b8532e442caa9ddba512a5a86216a921
+bt_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-bluetooth.git
+bt_indicator_rev=a4c9d40d00c2d4821210651a105d7d4a4b814c06
 libertine_url=https://github.com/t70-pro-multi-os/libertine.git
 libertine_rev=6bbaae7deb58a17eeef41b1cd154db9c6b5d15d4
 keyboard_url=https://github.com/t70-pro-multi-os/lomiri-keyboard.git
@@ -173,7 +186,7 @@ widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
 fonts_rev=e433dd33781021b8f80640dd8496ae46b0905bef
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=3a9dfcd72abb1d285def3ba1365e0d90ac956b60
+lss_rev=0806bc402dec3eebbea5a66ac5901145e7259ef7
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
@@ -383,6 +396,13 @@ for p in "${packages[@]}"; do
             cp -a "$work/sound-indicator-packaging/debian" "$work/ayatana-indicator-sound/"
             (cd "$work/ayatana-indicator-sound" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build ayatana-indicator-sound ;;
+        ayatana-indicator-bluetooth)
+            fetch ayatana-indicator-bluetooth "$bt_indicator_url" "$bt_indicator_rev" "$work/ayatana-indicator-bluetooth"
+            fetch t70pro-ayatana-indicator-bluetooth "$bt_indicator_packaging_url" "$bt_indicator_packaging_rev" "$work/bt-indicator-packaging"
+            rm -rf "$work/ayatana-indicator-bluetooth/debian"
+            cp -a "$work/bt-indicator-packaging/debian" "$work/ayatana-indicator-bluetooth/"
+            (cd "$work/ayatana-indicator-bluetooth" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build ayatana-indicator-bluetooth ;;
         libertine)
             fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
             # Upstream's test_libertine_container_manager fails on 26.04
