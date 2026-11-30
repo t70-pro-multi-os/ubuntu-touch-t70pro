@@ -68,6 +68,14 @@
 #                  device's address to copy, subnets, DNS, exit node, LAN
 #                  access, through System Settings' operator helper), "VPN
 #                  settings" always, a lock in the panel while a VPN is up
+#   lomiri-system-compositor
+#                  lexia/t70pro-lomiri-system-compositor: upstream at the
+#                  archive's commit with the mouse and touchpad settings
+#                  Settings offers applied through libinput: reverse
+#                  scrolling for each, pointer acceleration on or off,
+#                  touchpad edge scrolling and bottom-right secondary click
+#   lomiri-schemas lexia/t70pro-lomiri-schemas: upstream at the archive's
+#                  commit with those settings as AccountsService properties
 #   lxc-android-config
 #                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
 #                  cache wipe (apparmor.service's ExecStartPre) succeeding when
@@ -102,7 +110,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lxc-android-config waydroid t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor lomiri-schemas lxc-android-config waydroid t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -144,8 +152,12 @@ url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=4b50f75583b99d843ef225b4979caf64c9987542
 lin_url=https://github.com/t70-pro-multi-os/lomiri-indicator-network.git
 lin_rev=86817a62a118dd8755694f5d49f8b273661d8662
+lsc_url=https://github.com/t70-pro-multi-os/lomiri-system-compositor.git
+lsc_rev=5603ce22c0a018a3f59eb41f3ef1e433e04399e6
+schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
+schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
-lomiri_rev=d5a5df69bfb5e629db2536a3dff11a9983adb46b
+lomiri_rev=d510ee9486bd4b69ce09ca6bfaab66ae91fafe5c
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
@@ -161,7 +173,7 @@ widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
 fonts_rev=e433dd33781021b8f80640dd8496ae46b0905bef
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=aa824d89b73f45dc7d269ae07a26d37c7d5ec608
+lss_rev=3a9dfcd72abb1d285def3ba1365e0d90ac956b60
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
@@ -401,6 +413,12 @@ for p in "${packages[@]}"; do
         lomiri-indicator-network)
             fetch t70pro-lomiri-indicator-network "$lin_url" "$lin_rev" "$work/lomiri-indicator-network"
             build lomiri-indicator-network nocheck ;;
+        lomiri-system-compositor)
+            fetch t70pro-lomiri-system-compositor "$lsc_url" "$lsc_rev" "$work/lomiri-system-compositor"
+            build lomiri-system-compositor ;;
+        lomiri-schemas)
+            fetch t70pro-lomiri-schemas "$schemas_url" "$schemas_rev" "$work/lomiri-schemas"
+            build lomiri-schemas ;;
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
