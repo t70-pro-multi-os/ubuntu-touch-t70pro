@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Logs this boot's ramoops (pstore) setup to the journal, where phablet can
+# read it: the module parameters (root-only in sysfs), what the pstore
+# filesystem holds before systemd-pstore archives it, and the kernel's
+# pstore/ramoops lines before MediaTek's log volume pushes them out of the
+# ring buffer. Read-only. On 11-29/11-30 the tablet restarted many times
+# without a pstore record; this shows whether ramoops registers at all.
+echo "ramoops parameters:"
+for p in /sys/module/ramoops/parameters/*; do
+    [ -r "$p" ] && echo "  ${p##*/}=$(cat "$p" 2>&1)"
+done
+echo "pstore mount: $(grep pstore /proc/mounts || echo none)"
+echo "pstore files:"
+ls -la /sys/fs/pstore 2>&1 | tail -n +2 | awk '{print "  " $5, $9}'
+echo "kernel lines:"
+dmesg | grep -iE "pstore|ramoops|persistent_ram|mboot_params|mrdump" | head -40 | sed 's/^/  /'
+for k in panic panic_on_oops panic_on_warn; do
+    echo "kernel.$k=$(cat /proc/sys/kernel/$k)"
+done

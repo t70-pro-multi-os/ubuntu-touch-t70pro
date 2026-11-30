@@ -1,0 +1,13 @@
+[Unit]
+Description=T70 Pro: log the ramoops (pstore) setup of this boot
+Documentation=file:///usr/libexec/t70pro/pstore-status
+DefaultDependencies=no
+After=local-fs.target sys-fs-pstore.mount
+Before=systemd-pstore.service sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/pstore-status
+
+[Install]
+WantedBy=sysinit.target
