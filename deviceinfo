@@ -13,9 +13,11 @@ deviceinfo_kernel_image_name="Image.lz4"
 # first stage lists and system_dlkm's.
 # The second stage sets go to the Halium overlay store (tools/dlkm-modules.py).
 deviceinfo_kernel_modules_list="vendor-ramdisk-overlay/lib/modules/modules.load vendor-ramdisk-overlay/lib/modules/modules.load.recovery modules/system_dlkm.modules.load"
-# Stock vendor_boot's command line, the Ubuntu Touch system partition, and
-# AppArmor as the major LSM (app confinement).
-deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf"
+# Stock vendor_boot's command line, the Ubuntu Touch system partition,
+# AppArmor as the major LSM (app confinement), and 5 s between a panic and
+# the reset instead of GKI's immediate one (CONFIG_PANIC_TIMEOUT=-1), so the
+# panic is on the console and in pstore before the restart.
+deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf panic=5"
 
 # Stock V1.08 boot images (header v4, init_boot, vendor_boot).
 deviceinfo_flash_pagesize="4096"
