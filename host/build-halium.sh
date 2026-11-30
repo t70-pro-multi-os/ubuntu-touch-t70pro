@@ -12,12 +12,15 @@
 # The tree is a Halium 16 checkout (github.com/Halium/android halium-16.0,
 # with the arm64 host changes of LineagePorts/android when built on arm64).
 # The script puts in device/halium/halium_arm64 and, for bootable/recovery,
-# the halium-16.0 port of halium_bootable_recovery, both pinned.
+# the halium-16.0 port of halium_bootable_recovery, both pinned. The recovery
+# comes from t70-pro-multi-os/halium_bootable_recovery: that port with
+# "Apply update" back in the main menu (Apply from ADB, the SD card), since
+# this port installs its builds as update.zip packages through the recovery.
 set -euo pipefail
 tree="$(realpath "${1:?Halium 16 tree}")"
 out="$(realpath -m "${2:?output directory}")"
 device_rev=8dbc6dc51d521c8e0f89331148a3b13007f58c3c
-recovery_rev=93fd5295127cb0b4620f263263b1dc83112f4139
+recovery_rev=ca6bd774a1939b7014d7a5ece7398c1ebefe0ef6
 
 pin() {
     local dir="$1" url="$2" branch="$3" rev="$4"
@@ -27,8 +30,8 @@ pin() {
 }
 pin "$tree/device/halium/halium_arm64" https://github.com/Halium/android_device_halium_halium_arm64 \
     halium-16.0 "$device_rev"
-pin "$tree/bootable/recovery" https://github.com/JamiKettunen/halium_bootable_recovery \
-    halium-16.0 "$recovery_rev"
+pin "$tree/bootable/recovery" https://github.com/t70-pro-multi-os/halium_bootable_recovery \
+    t70pro "$recovery_rev"
 
 cd "$tree"
 if [ "$(uname -m)" = aarch64 ]; then
