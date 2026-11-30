@@ -10,9 +10,12 @@
 #                  booster driving the AIDL power HAL (the T70's
 #                  android.hardware.power.IPower), which upstream's build
 #                  never reaches without deviceinfo configuration
-#   libhybris      UBports' packaging at a commit with debian/patches/0025
-#                  ("egl: share the loaded ws display for surfaceless and
-#                  default displays"), on the upstream commit it packages;
+#   libhybris      t70-pro-multi-os/libhybris-packaging: UBports' packaging
+#                  at a commit with debian/patches/0025 ("egl: share the
+#                  loaded ws display for surfaceless and default displays"),
+#                  on the upstream commit it packages, plus 0026 (the native
+#                  buffer of client-allocated android_wlegl buffers, a new
+#                  call only lomiri-system-compositor's overlay planes use);
 #                  the 26.04-1.x archive still serves the 2026-10-13 build,
 #                  with which QtWebEngine falls back to llvmpipe
 #   t70pro-vulkan  lexia/t70pro-vulkan: the Khronos Vulkan loader and the
@@ -88,7 +91,9 @@
 #                  archive's commit (72f96d2) with HWC2 device composition
 #                  (overlay planes), off unless
 #                  /var/lib/lomiri-system-compositor/hwc2-device-composition
-#                  exists; off it runs the upstream code unchanged
+#                  exists; on, protected buffers go only to overlay planes
+#                  and client-allocated buffers can use them too; off it runs
+#                  the upstream code unchanged
 #   lomiri-schemas lexia/t70pro-lomiri-schemas: upstream at the archive's
 #                  commit with those settings as AccountsService properties
 #   lxc-android-config
@@ -135,8 +140,8 @@ ubports_archive=26.04-1.x
 
 repowerd_url=https://github.com/t70-pro-multi-os/repowerd.git
 repowerd_rev=250a38212e92cd6e2e145d6384fb30ecc858c0a5
-libhybris_packaging_url=https://gitlab.com/ubports/development/core/packaging/libhybris.git
-libhybris_packaging_rev=5711099fb6141be9f791da200c2a484935e7d971
+libhybris_packaging_url=https://github.com/t70-pro-multi-os/libhybris-packaging.git
+libhybris_packaging_rev=75f0a5a30353a038f5f8b62b4e8c9047056a9192
 libhybris_url=https://github.com/libhybris/libhybris.git
 libhybris_rev=7079712a42ea2754adf747e70c6cc75764c8596e
 vulkan_url=https://github.com/t70-pro-multi-os/t70pro-vulkan.git
@@ -174,7 +179,7 @@ lin_rev=0127f871cff06a315cead900b7e250c7f6b44f8c
 lsc_url=https://github.com/t70-pro-multi-os/lomiri-system-compositor.git
 lsc_rev=5603ce22c0a018a3f59eb41f3ef1e433e04399e6
 mir_android2_url=https://github.com/t70-pro-multi-os/mir-android2-platform.git
-mir_android2_rev=15820f598a43c5f7e1cc6e76f4d0de63ff93d0a3
+mir_android2_rev=3591d940efd82cc3954c754289223db5a39d4c76
 schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
 schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
