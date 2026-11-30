@@ -119,7 +119,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor lomiri-schemas lxc-android-config waydroid t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor lomiri-schemas lxc-android-config waydroid waydroid-sensors t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -180,7 +180,11 @@ input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
-waydroid_packaging_rev=c83c47181a75d53d3b9c91cc5e8881739dfe0025
+waydroid_packaging_rev=3b3f1e0109278b02a4739c119cad1735b5aea363
+# Upstream waydroid-sensors master with timestamps, units and batch()
+# fixed (UBports' 26.04 build is from May 2026), built for 26.04.
+waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
+waydroid_sensors_rev=039ee6acce522f86ea9e29bacc21d09bd734625d
 widevine_url=https://github.com/t70-pro-multi-os/t70pro-widevine.git
 widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
@@ -364,6 +368,9 @@ for p in "${packages[@]}"; do
         t70pro-widevine)
             fetch t70pro-widevine "$widevine_url" "$widevine_rev" "$work/t70pro-widevine"
             build t70pro-widevine ;;
+        waydroid-sensors)
+            fetch waydroid-sensors "$waydroid_sensors_url" "$waydroid_sensors_rev" "$work/waydroid-sensors"
+            build waydroid-sensors ;;
         lomiri)
             fetch lomiri "$lomiri_url" "$lomiri_rev" "$work/lomiri"
             # The full QML suite takes hours; the suites the T70 changes
