@@ -207,7 +207,7 @@ lss_rev=0806bc402dec3eebbea5a66ac5901145e7259ef7
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
-appimage_rev=6ac5397b8f8dc07cf0eeccd6fa4082b0571348f8
+appimage_rev=563c93e1d0361d5e8066c92639a71421b033b45a
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
 # packaging plus the input method v1 context fix.
 mir_url=https://github.com/canonical/mir.git
