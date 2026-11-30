@@ -190,7 +190,7 @@ mir_android2_rev=3591d940efd82cc3954c754289223db5a39d4c76
 schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
 schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
-lomiri_rev=d510ee9486bd4b69ce09ca6bfaab66ae91fafe5c
+lomiri_rev=4feba056c9a3de35a388373cbe1574d32d684cd9
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
@@ -200,7 +200,7 @@ input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
-waydroid_packaging_rev=3b3f1e0109278b02a4739c119cad1735b5aea363
+waydroid_packaging_rev=6cf3fc59917c35603965b930cf16b98e5a3b1991
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build is from May 2026), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
@@ -210,7 +210,7 @@ widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
 fonts_rev=e433dd33781021b8f80640dd8496ae46b0905bef
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=0806bc402dec3eebbea5a66ac5901145e7259ef7
+lss_rev=1721278ca3b0aa02751f7ae840abe05236e98367
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
@@ -327,10 +327,11 @@ install_mir2_dev() {
     in_chroot sh -ec "cd /build/mir2-dev-debs && apt-get install -y -q --no-install-recommends --allow-downgrades ./*.deb"
 }
 
-# build <source tree in the chroot under /build> [DEB_BUILD_OPTIONS]
+# build <source tree in the chroot under /build> [DEB_BUILD_OPTIONS] [DEB_BUILD_PROFILES]
 build() {
-    local src="$1" options="${2:-}"
+    local src="$1" options="${2:-}" profiles="${3:-}"
     in_chroot sh -ec "cd /build/$src
+        export DEB_BUILD_PROFILES='$profiles'
         mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' debian/control
         DEB_BUILD_OPTIONS='$options' dpkg-buildpackage -b -uc -us -j\$(nproc)
         apt-get purge -y -q \$(dpkg-parsechangelog -S Source)-build-deps
@@ -510,7 +511,9 @@ for p in "${packages[@]}"; do
             rm -rf "$work/mir1/debian"
             cp -a "$work/mir1-packaging/debian" "$work/mir1/"
             (cd "$work/mir1" && QUILT_PATCHES=debian/patches quilt push -a -q)
-            build mir1 nocheck ;;
+            # noinsttest: nocheck alone still compiles the test suites (and
+            # mir1-test-tools, which the rootfs leaves out anyway).
+            build mir1 nocheck noinsttest ;;
         mir-android2-platform)
             fetch t70pro-mir-android2-platform "$mir_android2_url" "$mir_android2_rev" "$work/mir-android2-platform"
             build mir-android2-platform ;;
