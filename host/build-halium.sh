@@ -57,7 +57,8 @@ product="$tree/out/target/product/halium_arm64"
 rm -rf "$out/w"
 mkdir -p "$out/w/partitions" "$out/w/system/var/lib/lxc/android"
 rootfs="$out/w/system/var/lib/lxc/android/android-rootfs.img"
-if file -b0 "$product/system.img" | grep -q "Android sparse image"; then
+kind=$(file -b "$product/system.img")
+if [[ $kind == *"Android sparse image"* ]]; then
     simg2img "$product/system.img" "$rootfs"
 else
     cp "$product/system.img" "$rootfs"
