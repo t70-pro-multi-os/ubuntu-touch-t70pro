@@ -83,6 +83,12 @@
 #                  Settings offers applied through libinput: reverse
 #                  scrolling for each, pointer acceleration on or off,
 #                  touchpad edge scrolling and bottom-right secondary click
+#   mir-android2-platform
+#                  t70-pro-multi-os/mir-android2-platform: upstream at the
+#                  archive's commit (72f96d2) with HWC2 device composition
+#                  (overlay planes), off unless
+#                  /var/lib/lomiri-system-compositor/hwc2-device-composition
+#                  exists; off it runs the upstream code unchanged
 #   lomiri-schemas lexia/t70pro-lomiri-schemas: upstream at the archive's
 #                  commit with those settings as AccountsService properties
 #   lxc-android-config
@@ -119,7 +125,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor lomiri-schemas lxc-android-config waydroid waydroid-sensors t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config waydroid waydroid-sensors t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -167,6 +173,8 @@ lin_url=https://github.com/t70-pro-multi-os/lomiri-indicator-network.git
 lin_rev=0127f871cff06a315cead900b7e250c7f6b44f8c
 lsc_url=https://github.com/t70-pro-multi-os/lomiri-system-compositor.git
 lsc_rev=5603ce22c0a018a3f59eb41f3ef1e433e04399e6
+mir_android2_url=https://github.com/t70-pro-multi-os/mir-android2-platform.git
+mir_android2_rev=15820f598a43c5f7e1cc6e76f4d0de63ff93d0a3
 schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
 schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
@@ -443,6 +451,9 @@ for p in "${packages[@]}"; do
         lomiri-system-compositor)
             fetch t70pro-lomiri-system-compositor "$lsc_url" "$lsc_rev" "$work/lomiri-system-compositor"
             build lomiri-system-compositor ;;
+        mir-android2-platform)
+            fetch t70pro-mir-android2-platform "$mir_android2_url" "$mir_android2_rev" "$work/mir-android2-platform"
+            build mir-android2-platform ;;
         lomiri-schemas)
             fetch t70pro-lomiri-schemas "$schemas_url" "$schemas_rev" "$work/lomiri-schemas"
             build lomiri-schemas ;;
