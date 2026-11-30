@@ -16,11 +16,16 @@
 # comes from t70-pro-multi-os/halium_bootable_recovery: that port with
 # "Apply update" back in the main menu (Apply from ADB, the SD card), since
 # this port installs its builds as update.zip packages through the recovery.
+# vendor/halium/libhybris comes from t70-pro-multi-os/libhybris: Halium's at
+# the manifest's commit (7598b31) plus the HWC2 compat layer's layer z-order
+# and changed composition types, which lomiri-system-compositor's overlay
+# planes need (only used when those are switched on).
 set -euo pipefail
 tree="$(realpath "${1:?Halium 16 tree}")"
 out="$(realpath -m "${2:?output directory}")"
 device_rev=8dbc6dc51d521c8e0f89331148a3b13007f58c3c
 recovery_rev=ca6bd774a1939b7014d7a5ece7398c1ebefe0ef6
+libhybris_rev=36835bbceeee40837f0bdbae536803aed9202df8
 
 pin() {
     local dir="$1" url="$2" branch="$3" rev="$4"
@@ -32,6 +37,8 @@ pin "$tree/device/halium/halium_arm64" https://github.com/Halium/android_device_
     halium-16.0 "$device_rev"
 pin "$tree/bootable/recovery" https://github.com/t70-pro-multi-os/halium_bootable_recovery \
     t70pro "$recovery_rev"
+pin "$tree/vendor/halium/libhybris" https://github.com/t70-pro-multi-os/libhybris \
+    t70pro "$libhybris_rev"
 
 cd "$tree"
 if [ "$(uname -m)" = aarch64 ]; then
