@@ -1,0 +1,6 @@
+# T70 Pro: AOSP's init.rc writes /proc/sys/kernel/panic_on_oops 1 on init.
+# Set it back to 0 (see /etc/sysctl.d/60-t70pro-oops-not-fatal.conf on the
+# Ubuntu side): an oops kills the thread that hit it and is logged, instead
+# of a panic and an immediate restart.
+on boot
+    write /proc/sys/kernel/panic_on_oops 0
