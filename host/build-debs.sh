@@ -86,6 +86,13 @@
 #                  Settings offers applied through libinput: reverse
 #                  scrolling for each, pointer acceleration on or off,
 #                  touchpad edge scrolling and bottom-right secondary click
+#   mir1           Mir 1.8.3 (lomiri-system-compositor's Mir) with
+#                  t70-pro-multi-os/mir1-packaging: UBports' packaging plus
+#                  tablet tools (pens: libinput's tablet events with pressure,
+#                  tilt, hover, eraser and buttons, served as
+#                  tablet-unstable-v2; always on) and the overlay path's
+#                  wl_subsurface stacking and wp_viewporter (off unless
+#                  /var/lib/lomiri-system-compositor/hwc2-device-composition)
 #   mir-android2-platform
 #                  t70-pro-multi-os/mir-android2-platform: upstream at the
 #                  archive's commit (72f96d2) with HWC2 device composition
@@ -130,7 +137,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config waydroid waydroid-sensors t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config waydroid waydroid-sensors t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -187,7 +194,7 @@ lomiri_rev=d510ee9486bd4b69ce09ca6bfaab66ae91fafe5c
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
-qtmir_rev=2022d45f0ca0718058445a7795e46141d44159c3
+qtmir_rev=bc20f068087364d4ec9a035413539c7d55540bb9
 input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
 input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
 waydroid_url=https://github.com/waydroid/waydroid.git
@@ -209,13 +216,22 @@ lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
 appimage_rev=563c93e1d0361d5e8066c92639a71421b033b45a
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
-# packaging plus the input method fixes and client buffer pass-through to
+# packaging plus the input method fixes, client buffer pass-through to
 # lomiri-system-compositor, scaled with its wp_viewporter (4001-4003; off unless
-# /var/lib/lomiri-system-compositor/hwc2-device-composition exists).
+# /var/lib/lomiri-system-compositor/hwc2-device-composition exists), and
+# tablet tools (5001-5003: the tool's state on pointer events and in miroil,
+# the host's tablet tools in the Wayland platform, tablet-unstable-v2 in the
+# frontend; always on).
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=a5add1df10ccc6f1392ff64605dbf1410d27ea62
+mir_packaging_rev=e3ea34baf4190e24c20f67fcff9d7637873ef26d
+# Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
+# with the mir1 packaging fork.
+mir1_url=https://github.com/canonical/mir.git
+mir1_rev=4da92331904248aae5a940403dfad43711a1df9a
+mir1_packaging_url=https://github.com/t70-pro-multi-os/mir1-packaging.git
+mir1_packaging_rev=5cd4047a1067bf0c1c9ccf7874ec25a19c086845
 maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
 maliit_rev=386872f00fdce16a691c49503e8402497f03785f
 lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
@@ -280,6 +296,35 @@ fetch() {
     git init -q "$dir"
     git -C "$dir" fetch -q --depth 1 "$url" "$rev"
     git -C "$dir" checkout -q FETCH_HEAD
+}
+
+# install_mir2_dev: this Mir 2's libraries and development packages in the
+# chroot, from this run or from an earlier run's repository. qtmir builds
+# against them: it reads a pen's state through miroil, whose headers and
+# EventInfo this Mir changes, and uses the client buffer pass-through header.
+install_mir2_dev() {
+    [ -d "$work/mir-packaging" ] ||
+        fetch mir2-packaging "$mir_packaging_url" "$mir_packaging_rev" "$work/mir-packaging"
+    local v p d a f c found=()
+    v=$(dpkg-parsechangelog -l "$work/mir-packaging/debian/changelog" -S Version)
+    for p in libmircore2t64 libmircommon12 libmirplatform34 libmirserver67 libmiral7 libmiroil9 \
+             libmirwayland6 libmirwayland-bin libmircore-dev libmircommon-dev libmirplatform-dev \
+             libmirserver-dev libmiral-dev libmiroil-dev libmirwayland-dev mir-renderer-gl-dev; do
+        f=""
+        for d in "$work" "$repo"; do
+            for a in arm64 all; do
+                # miral's own version comes first in its packages' (5.8.0.<Mir's>)
+                for c in "$d/${p}_${v}_$a.deb" "$d/${p}"_*."${v}_$a.deb"; do
+                    [ -f "$c" ] && { f="$c"; break 3; }
+                done
+            done
+        done
+        [ -n "$f" ] || { echo "install_mir2_dev: no ${p} ${v}; build mir first" >&2; exit 1; }
+        found+=("$f")
+    done
+    rm -rf "$work/mir2-dev-debs"; mkdir -p "$work/mir2-dev-debs"
+    cp "${found[@]}" "$work/mir2-dev-debs/"
+    in_chroot sh -ec "cd /build/mir2-dev-debs && apt-get install -y -q --no-install-recommends --allow-downgrades ./*.deb"
 }
 
 # build <source tree in the chroot under /build> [DEB_BUILD_OPTIONS]
@@ -364,6 +409,7 @@ for p in "${packages[@]}"; do
             build lomiri-app-launch nocheck ;;
         qtmir)
             fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
+            install_mir2_dev
             build qtmir nocheck ;;
         t70pro-fonts)
             fetch t70pro-fonts "$fonts_url" "$fonts_rev" "$work/t70pro-fonts"
@@ -458,6 +504,13 @@ for p in "${packages[@]}"; do
         lomiri-system-compositor)
             fetch t70pro-lomiri-system-compositor "$lsc_url" "$lsc_rev" "$work/lomiri-system-compositor"
             build lomiri-system-compositor ;;
+        mir1)
+            fetch mir1 "$mir1_url" "$mir1_rev" "$work/mir1"
+            fetch mir1-packaging "$mir1_packaging_url" "$mir1_packaging_rev" "$work/mir1-packaging"
+            rm -rf "$work/mir1/debian"
+            cp -a "$work/mir1-packaging/debian" "$work/mir1/"
+            (cd "$work/mir1" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            build mir1 nocheck ;;
         mir-android2-platform)
             fetch t70pro-mir-android2-platform "$mir_android2_url" "$mir_android2_rev" "$work/mir-android2-platform"
             build mir-android2-platform ;;
