@@ -26,6 +26,7 @@ out="$(realpath -m "${2:?output directory}")"
 device_rev=8dbc6dc51d521c8e0f89331148a3b13007f58c3c
 recovery_rev=ca6bd774a1939b7014d7a5ece7398c1ebefe0ef6
 libhybris_rev=36835bbceeee40837f0bdbae536803aed9202df8
+mediaprovider_rev=d04629507175fed3b0bfd1ea060a376f9d454977
 
 pin() {
     local dir="$1" url="$2" branch="$3" rev="$4"
@@ -39,6 +40,20 @@ pin "$tree/bootable/recovery" https://github.com/t70-pro-multi-os/halium_bootabl
     t70pro "$recovery_rev"
 pin "$tree/vendor/halium/libhybris" https://github.com/t70-pro-multi-os/libhybris \
     t70pro "$libhybris_rev"
+# The GSI's framework needs MediaProvider's exported aconfig flags
+# (mediaprovider_exported_aconfig_flag_lib), but the Halium manifest leaves
+# packages/providers/* out. A local manifest keeps it in the repo checkout,
+# also across repo syncs of other layouts in the same tree.
+mkdir -p "$tree/.repo/local_manifests"
+cat > "$tree/.repo/local_manifests/t70-gsi-extra.xml" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- T70 Pro: projects the Halium 16 GSI (lineage_halium_arm64) needs that
+     the Halium manifest leaves out. Written by host/build-halium.sh. -->
+<manifest>
+  <project path="packages/providers/MediaProvider" name="LineageOS/android_packages_providers_MediaProvider" revision="$mediaprovider_rev" groups="pdk-cw-fs,pdk-fs" />
+</manifest>
+EOF
+(cd "$tree" && repo sync -q -d packages/providers/MediaProvider)
 
 cd "$tree"
 if [ "$(uname -m)" = aarch64 ]; then
