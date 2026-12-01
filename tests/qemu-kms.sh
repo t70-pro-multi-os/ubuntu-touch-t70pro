@@ -84,22 +84,26 @@
 #     logind session).
 #   * 00-t70pro-vmtest.rules: NetworkManager leaves that adapter alone.
 #   * 61-t70pro-vmtest-touch.rules: see "Input devices" below.
-# - One line more in /usr/share/t70pro/gfx-mode-kms.env:
+# - Two lines more in /usr/share/t70pro/gfx-mode-kms.env:
 #   MIR_SERVER_PLATFORM_RENDERING_LIBS=mir:gbm-kms. Mir's gbm-kms platform
 #   renders with the GPU of the display card and steps back when that is
 #   llvmpipe, and Mir then picks mir:egl-generic, which cannot draw to a KMS
 #   output (a black screen, "Failed to make EGL context current"). On the
 #   tablet the renderer is panfrost and Mir picks mir:gbm-kms by itself.
+#   And DEVICEINFO_DEVICE_NAME=T70Pro for the greeter: lightdm gives it an
+#   environment of its own, without what the kernel command line sets (see
+#   below), and its wrapper asks device-info for the grid unit.
 # - Kernel command line: systempart= names the copy's partition (the test
 #   disk has no super; tests/qemu-recovery.sh and qemu-boot.sh cover that
 #   path), systemd.mask= keeps out the Android container (no vendor hardware
 #   in QEMU), systemd.wants= starts udev's own coldplug, which Ubuntu Touch
 #   leaves to the container's ueventd (systemd-udev-trigger.service),
 #   systemd.setenv=DEVICEINFO_DEVICE_NAME=T70Pro gives every service and
-#   session the tablet's deviceinfo file (libdeviceinfo finds it by an
-#   Android property of the vendor image; without it repowerd, Lomiri and
-#   the rest take the defaults of a desktop: another grid unit, no screen
-#   off on the power key), and module_blacklist is as in tests/qemu-boot.sh.
+#   the user's session the tablet's deviceinfo file (libdeviceinfo finds it
+#   by an Android property of the vendor image; without it repowerd, Lomiri
+#   and the rest take the defaults of a desktop: another grid unit, no
+#   screen off on the power key), and module_blacklist is as in
+#   tests/qemu-boot.sh.
 #
 # Input devices: a virtio touch screen and nothing else, as the tablet
 # without its keyboard cover (the on-screen keyboard comes up only then).
@@ -313,6 +317,10 @@ PY
 # tests/qemu-kms.sh: llvmpipe stands in for the GPU; Mir's gbm-kms rendering
 # platform does not offer itself for it.
 MIR_SERVER_PLATFORM_RENDERING_LIBS=mir:gbm-kms
+# tests/qemu-kms.sh: the tablet's deviceinfo file for the greeter, which
+# lightdm starts with an environment of its own (kms-greeter exports this
+# file there). The rest has it from the kernel command line.
+DEVICEINFO_DEVICE_NAME=T70Pro
 EOF
 
     sudo mkdir -p "$root/etc/writable/t70pro" "$root/usr/lib/t70pro-vmtest" \
