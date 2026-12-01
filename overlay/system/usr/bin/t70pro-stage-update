@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# t70pro-stage-update <update.zip> <sha256>
+#
+# Puts a T70 Pro update.zip on the SD card for an install without a
+# computer: checks its sha256, copies it to the card's top folder and checks
+# the copy. Then: sudo reboot recovery, Apply update, Choose from the SD card,
+# the file, Install anyway, Reboot system now. The recovery installs it into
+# the running slot's operating system partitions as adb sideload does; this
+# script writes no partition, only a file on the card. A card without a
+# partition table (the whole card FAT) is fine: recovery's volume manager
+# then uses the entire device.
+set -eu
+[ $# -eq 2 ] || { echo "usage: t70pro-stage-update <update.zip> <sha256>" >&2; exit 2; }
+zip=$1
+want=$(printf '%s' "$2" | tr 'A-F' 'a-f')
+[ -f "$zip" ] || { echo "no such file: $zip" >&2; exit 1; }
+echo "checking $zip ..."
+got=$(sha256sum "$zip" | cut -d' ' -f1)
+[ "$got" = "$want" ] || { echo "sha256 mismatch: $got" >&2; exit 1; }
+sd=""
+for dev in /dev/mmcblk0p1 /dev/mmcblk0; do
+    sd=$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null || true)
+    [ -n "$sd" ] && break
+done
+[ -n "$sd" ] || { echo "the SD card is not mounted" >&2; exit 1; }
+need=$(stat -c %s "$zip")
+free=$(df -B1 --output=avail "$sd" | tail -1)
+[ "$free" -gt "$need" ] || { echo "not enough space on $sd" >&2; exit 1; }
+name=$(basename "$zip")
+cp "$zip" "$sd/$name.part"
+sync
+mv "$sd/$name.part" "$sd/$name"
+sync
+got=$(sha256sum "$sd/$name" | cut -d' ' -f1)
+if [ "$got" != "$want" ]; then
+    rm -f "$sd/$name"
+    echo "the copy on the card differs: $got" >&2
+    exit 1
+fi
+echo "ready: $sd/$name"
+echo "next: sudo reboot recovery, then Apply update > Choose from the SD card > $name > Install anyway > Reboot system now"
+echo "afterwards remove $sd/$name"
