@@ -227,15 +227,15 @@ schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 lut_url=https://github.com/t70-pro-multi-os/lomiri-ui-toolkit.git
 lut_rev=1844a756c8885742d202cfa7b6b73b985407f930
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
-lomiri_rev=4feba056c9a3de35a388373cbe1574d32d684cd9
+lomiri_rev=7207fb6f5f168198d651aa5fa36b9cc1943fd90f
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=c84034aee0865787e165a084cc25d107539f772b
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
-qtmir_rev=47dfadc08ce0c848dd4e0652b4082a4ae30b5467
+qtmir_rev=81ed5254586f93f5afbc5a658b5bb1a18fc49979
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
-waydroid_packaging_rev=700fd57e6ae625300465c5f2da183a4c62a7e3c8
+waydroid_packaging_rev=a8077d01422825ea5189881d23746a8708a732ab
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build is from May 2026), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
@@ -269,7 +269,7 @@ apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=9a79ba84c68de678cb1d88c8c928c201a7d9cc80
+mir_packaging_rev=00e16b0869f5cf2c446d962cf2f93d7c9d6a0267
 # Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
 # with the mir1 packaging fork.
 mir1_url=https://github.com/canonical/mir.git
