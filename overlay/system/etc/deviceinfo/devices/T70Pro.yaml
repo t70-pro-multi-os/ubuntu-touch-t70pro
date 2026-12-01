@@ -40,3 +40,17 @@ T70Pro:
   # switched it off again about 100 ms after the sysfs write; no light seen).
   # The camera HAL programs all three, as on stock.
   FlashlightBackend: camera-hal
+  # repowerd (t70pro-perf): stock Android puts the top app and its render
+  # threads on the big cores (top-app uclamp.min, FPSGO) and boosts app
+  # launches through the power HAL; a Lomiri session gets neither, so its
+  # render threads stay on the A55s (about a third of an A76 at 2.2 GHz).
+  # repowerd gives lomiri and lomiri-system-compositor uclamp.min 40%
+  # (above the A55s' capacity, so they run on the A76s), the app in front
+  # 40% and maliit-server 20%, and sends Mode::LAUNCH for 3 s when an app
+  # starts (the stock LAUNCH scenario: both clusters and the DRAM at their
+  # top).
+  RepowerdAppPerformance: true
+  RepowerdUclampCompositor: 40
+  RepowerdUclampApp: 40
+  RepowerdUclampKeyboard: 20
+  RepowerdLaunchBoostMs: 3000
