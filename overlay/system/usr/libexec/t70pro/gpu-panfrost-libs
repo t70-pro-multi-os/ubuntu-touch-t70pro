@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# t70pro-gpu-panfrost-libs.service, GPU mode panfrost: hides libhybris' EGL
+# (its glvnd vendor file, 10_libhybris.json) and Vulkan (the wrapper ICD,
+# hybris_vulkan_wrapper.aarch64.json) from every process, snaps included, so
+# EGL, GLES and Vulkan come from Mesa. libhybris' EGL needs the Mali driver,
+# and its Vulkan ICD dies on static TLS in processes not started for it.
+#
+# Each vendor directory gets a bind mount of a copy in /run without the files
+# that name a libhybris library; the files themselves stay as they are.
+set -u
+run=/run/t70pro/panfrost-libs
+hybris='libEGL_libhybris|libGLESv2_libhybris|libvulkan_wrapper|libhybris'
+status=0
+
+hide() {
+    dir=$1
+    [ -d "$dir" ] || return 0
+    if mountpoint -q "$dir"; then
+        echo "$dir: already a mount point, left as it is"
+        return 0
+    fi
+    copy=$run$dir
+    hidden=
+    mkdir -p "$copy" || { status=1; return; }
+    for f in "$dir"/*.json; do
+        [ -f "$f" ] || continue
+        if grep -Eq "$hybris" "$f"; then
+            hidden="$hidden ${f##*/}"
+        else
+            cp -p "$f" "$copy/" || { status=1; return; }
+        fi
+    done
+    if [ -z "$hidden" ]; then
+        echo "$dir: nothing of libhybris"
+        return 0
+    fi
+    if mount --bind "$copy" "$dir"; then
+        echo "$dir: hidden$hidden"
+    else
+        echo "FAIL: mount --bind $copy $dir" >&2
+        status=1
+    fi
+}
+
+[ "$(cat /run/t70pro/gpu-mode 2> /dev/null)" = panfrost ] || {
+    echo "GPU mode is not panfrost; nothing to do"
+    exit 0
+}
+for dir in /etc/glvnd/egl_vendor.d /usr/share/glvnd/egl_vendor.d \
+        /etc/vulkan/icd.d /usr/share/vulkan/icd.d; do
+    hide "$dir"
+done
+exit "$status"

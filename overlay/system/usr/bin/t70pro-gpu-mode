@@ -10,9 +10,9 @@
 #   t70pro-gpu-mode panfrost             panfrost on every boot from now on
 #   t70pro-gpu-mode panfrost-once        panfrost on the next boot only; the boot
 #                                        after it is kbase again, whatever happens
-#   t70pro-gpu-mode session headless|lomiri
-#                                        panfrost boots without Lomiri (default)
-#                                        or with it (Lomiri on KMS)
+#   t70pro-gpu-mode session lomiri|headless
+#                                        panfrost boots with Lomiri on KMS
+#                                        (default) or without it (for tests)
 #   t70pro-gpu-mode test off|run|run-reboot
 #                                        run the GPU tests after panfrost loads;
 #                                        run-reboot restarts into kbase after them
@@ -33,7 +33,7 @@ show() {
         "(gfx-mode $(cat /run/t70pro/gfx-mode 2> /dev/null || echo hwc))," \
         "session $(cat /run/t70pro/gpu-session 2> /dev/null || echo lomiri)"
     echo "next boot: $(head -n 1 "$conf/gpu" 2> /dev/null || echo kbase)," \
-        "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo headless)," \
+        "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo lomiri)," \
         "tests $(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)," \
         "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)"
     [ -e /var/log/t70pro-gpu/latest ] && echo "last panfrost log: $(readlink /var/log/t70pro-gpu/latest)"

@@ -11,9 +11,11 @@
 #
 # Refuses to load panfrost when:
 # - any of the kbase stack is loaded (mali_kbase*, mali_mgm*,
-#   mali_prot_alloc*, ged, mtk_gpufreq*, mtk_gpu_hal, mtk_gpu_qos,
+#   mali_prot_alloc*, ged, mtk_gpufreq*, mtk_gpu_qos,
 #   mtk_gpu_power_throttling): mtk_gpufreq switches the MFG power domains,
-#   MFGPLL and the rails by hand;
+#   MFGPLL and the rails by hand. Not mtk_gpu_hal: function pointers only,
+#   nothing at init, and the Android container of this mode loads it
+#   (thermal_interface and others use it; modules/panfrost.vendor_dlkm.exclude);
 # - the rails break the stock rule. panfrost runs no devfreq here and
 #   changes neither voltage; the GPU runs at 390 MHz (device tree), the
 #   stock table's lowest point, which needs vgpu >= 675 mV. Required:
@@ -86,7 +88,7 @@ say "GPU mode panfrost, kernel $(uname -r), log $log"
 state before > "$log/state-before.txt" 2>&1
 save
 
-busy=$(grep -oE '^(mali_kbase[a-z0-9_]*|mali_mgm[a-z0-9_]*|mali_prot_alloc[a-z0-9_]*|ged|mtk_gpufreq[a-z0-9_]*|mtk_gpu_hal|mtk_gpu_qos|mtk_gpu_power_throttling) ' \
+busy=$(grep -oE '^(mali_kbase[a-z0-9_]*|mali_mgm[a-z0-9_]*|mali_prot_alloc[a-z0-9_]*|ged|mtk_gpufreq[a-z0-9_]*|mtk_gpu_qos|mtk_gpu_power_throttling) ' \
     /proc/modules | tr -d ' ' | tr '\n' ' ')
 [ -z "$busy" ] || fail "the kbase stack is loaded ($busy); not loading panfrost"
 if grep -q '^panfrost ' /proc/modules; then

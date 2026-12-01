@@ -1,0 +1,20 @@
+# GPU mode panfrost: the Android container without the MediaTek GPU stack
+# and without the services that use the display or the Mali driver. Not
+# enabled: on such boots the t70pro-gpu-mode generator makes
+# lxc-android-config.service require it.
+[Unit]
+Description=T70 Pro: Android container without the GPU stack (GPU mode panfrost)
+Documentation=file:///usr/libexec/t70pro/gpu-panfrost-android
+DefaultDependencies=no
+Requires=t70pro-gpu-mode.service mount-halium-overlay.service
+After=t70pro-gpu-mode.service mount-halium-overlay.service
+Before=lxc-android-config.service sysinit.target
+# lxc-android-config, which does the device coldplug (Android's ueventd),
+# does not start when this fails; the real udev trigger does it then, as when
+# the container fails.
+OnFailure=systemd-udev-trigger-real.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/t70pro/gpu-panfrost-android

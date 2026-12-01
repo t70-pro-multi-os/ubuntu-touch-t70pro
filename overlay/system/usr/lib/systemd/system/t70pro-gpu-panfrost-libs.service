@@ -1,0 +1,15 @@
+# GPU mode panfrost: libhybris' EGL vendor file and Vulkan ICD hidden
+# system-wide, so every client gets Mesa. Not enabled: the t70pro-gpu-mode
+# generator pulls it in for such boots only.
+[Unit]
+Description=T70 Pro: Mesa's EGL and Vulkan only (GPU mode panfrost)
+Documentation=file:///usr/libexec/t70pro/gpu-panfrost-libs
+DefaultDependencies=no
+Requires=t70pro-gpu-mode.service
+After=t70pro-gpu-mode.service local-fs.target
+Before=sysinit.target display-manager.service lightdm.service systemd-user-sessions.service snapd.service t70pro-gpu-test.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/t70pro/gpu-panfrost-libs

@@ -1,0 +1,40 @@
+
+# T70 Pro, GPU mode panfrost (t70pro-gpu-mode): added to init.disabled.rc on
+# such boots only, by /usr/libexec/t70pro/gpu-panfrost-android. Lomiri drives
+# the display itself (KMS) and Mesa's panfrost the GPU: Android touches
+# neither, and none of the MediaTek GPU stack runs. Each path is made
+# invalid as above, so neither a "start" nor another service's "onrestart
+# restart" can run one of these.
+
+# Android's hardware composer (Composer3) opens /dev/dri/card0 and would take
+# the display from Lomiri. Its layer plan (LYE_IDX) would also turn the
+# display driver's generic KMS fixes off until the next boot.
+service vendor.hwcomposer /vendor/bin/hw/android.hardware.graphics.composer@3.4-service_PANFROST_DISABLED
+    disabled
+    oneshot
+    override
+
+# Picture quality: programs the display pipeline's colour engines through
+# /dev/dri/card0.
+service vender.mediatek.hardware.pq_aidl-default /vendor/bin/hw/vendor.mediatek.hardware.pq_aidl-service_PANFROST_DISABLED
+    disabled
+    oneshot
+    override
+
+# The Mali driver kit's buffer allocator (libmtk_mali_user, libged): part of
+# the stock GPU stack, and the buffer data it keeps through /proc/ged needs
+# ged, which this mode does not load. Its restarts would restart the
+# composer too. Android's camera and codecs allocate through it; what the
+# Ubuntu side shows of them goes through libhybris' EGL, which this mode
+# hides.
+service vendor.gralloc-v2 /vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek_PANFROST_DISABLED
+    disabled
+    oneshot
+    override
+
+# MediaTek's service for the Mali driver (started only with
+# ro.vendor.mtk.gpu.service=1, which the T70 Pro does not set).
+service vendor.gpuserv-default /vendor/bin/hw/vendor.mediatek.hardware.gpuserv-service_PANFROST_DISABLED
+    disabled
+    oneshot
+    override

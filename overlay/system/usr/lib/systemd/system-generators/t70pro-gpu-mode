@@ -4,23 +4,36 @@
 # systemd generator: picks this boot's GPU stack before any unit starts.
 #
 #   /etc/writable/t70pro/gpu          kbase (default) | panfrost | panfrost-once
-#   /etc/writable/t70pro/gpu-session  headless (default) | lomiri   (panfrost only)
+#   /etc/writable/t70pro/gpu-session  lomiri (default) | headless   (panfrost only)
 #   /etc/writable/t70pro/gpu-test     off (default) | run | run-reboot
 #
 # Written with t70pro-gpu-mode (/usr/bin). /etc/writable is bind-mounted by
 # the initramfs (writable-paths, "synced"), so it is there when generators
 # run; the /var/lib writable paths come later, from fstab. A missing or
-# unknown value means kbase: the stock MediaTek stack, unchanged.
+# unknown value means kbase: the stock MediaTek stack, unchanged. A rerun
+# (systemctl daemon-reload, which mount-halium-overlay does during boot)
+# keeps what t70pro-gpu-mode.service published for this boot in /run/t70pro:
+# by then it has turned panfrost-once back into kbase in /etc/writable.
 #
 # kbase: nothing changes. The Android container's vendor init loads kbase,
 # mtk_gpufreq and ged from vendor_dlkm, Lomiri draws through Android's
 # composer (hwc).
 #
 # panfrost: Mesa's panfrost on the DRM/KMS devices (kms).
-# - lxc-android-config.service (the Android container) is masked: its vendor
-#   init would load mali_kbase_mt6789_a16w_jm, mtk_gpufreq_mt6789 and ged,
-#   and mtk_gpufreq switches the MFG power domains, MFGPLL and the GPU rails
-#   by hand, under panfrost. Waydroid (a second Android) is masked with it.
+# - The Android container (lxc-android-config.service) runs for touch, sound,
+#   Wi-Fi, modem, sensors and lights, but requires
+#   t70pro-gpu-panfrost-android.service first: its vendor init must not load
+#   the MediaTek GPU stack (mtk_gpufreq_mt6789 switches the MFG power
+#   domains, MFGPLL and the GPU rails by hand; mali_kbase, ged), and Android
+#   must not use the display or the Mali driver (composer, PQ, allocator).
+#   That unit binds module lists without the stack and an init.disabled.rc
+#   that turns those services off over the container's. device-hacks and
+#   bluebinder, which wait for the container, give up if it did not start.
+#   If the image has no such lists (/usr/lib/t70pro/panfrost/vendor_dlkm,
+#   tools/dlkm-modules.py), the container, device-hacks and bluebinder are
+#   masked instead. Waydroid (a second Android, on the Mali stack) is masked.
+# - t70pro-gpu-panfrost-libs.service hides libhybris' EGL vendor file and
+#   Vulkan ICD, so every client gets Mesa.
 # - t70pro-gpu-panfrost.service loads gpu-sched and panfrost.
 # - session headless: lightdm (Lomiri), repowerd and the sleep targets are
 #   masked; the tablet stays awake and is reached over USB (adb or ssh).
@@ -38,6 +51,7 @@
 set -u
 normal=${1:?} early=${2:?}
 conf=/etc/writable/t70pro
+published=/run/t70pro
 
 word() {
     w=$(head -n 1 "$1" 2> /dev/null) || w=
@@ -45,17 +59,25 @@ word() {
     printf '%s' "${1:-}"
 }
 
-mode=$(word "$conf/gpu")
+if [ -r "$published/gpu-mode" ]; then
+    from=$published
+    mode=$(word "$published/gpu-mode")
+    session=$(word "$published/gpu-session")
+    tests=$(word "$published/gpu-test")
+else
+    from=$conf
+    mode=$(word "$conf/gpu")
+    session=$(word "$conf/gpu-session")
+    tests=$(word "$conf/gpu-test")
+fi
 case "$mode" in
 panfrost|panfrost-once) ;;
 *) mode=kbase ;;
 esac
-session=$(word "$conf/gpu-session")
 case "$session" in
-lomiri) ;;
-*) session=headless ;;
+headless) ;;
+*) session=lomiri ;;
 esac
-tests=$(word "$conf/gpu-test")
 case "$tests" in
 run|run-reboot) ;;
 *) tests=off ;;
@@ -64,7 +86,7 @@ esac
 
 mkdir -p "$normal/t70pro-gpu-mode.service.d"
 cat > "$normal/t70pro-gpu-mode.service.d/50-generator.conf" << EOF
-# Written by the t70pro-gpu-mode generator from $conf.
+# Written by the t70pro-gpu-mode generator from $from.
 [Service]
 Environment=T70PRO_GPU_MODE=$mode T70PRO_GPU_SESSION=$session T70PRO_GPU_TEST=$tests
 EOF
@@ -77,10 +99,34 @@ mask() {
     done
 }
 
-# Units that wait for the container or its properties would never finish
-# (device-hacks polls Android's boot, bluebinder waits for the Bluetooth HAL)
-# and hold multi-user.target.
-mask lxc-android-config.service waydroid-container.service device-hacks.service bluebinder.service
+dropin() {
+    mkdir -p "$normal/$1.d"
+    cat > "$normal/$1.d/50-t70pro-gpu-panfrost.conf"
+}
+
+if [ -f /usr/lib/t70pro/panfrost/vendor_dlkm/modules.load ]; then
+    dropin lxc-android-config.service << EOF
+# Written by the t70pro-gpu-mode generator: GPU mode panfrost.
+[Unit]
+Requires=t70pro-gpu-panfrost-android.service
+After=t70pro-gpu-panfrost-android.service
+EOF
+    # They wait for the container or its properties (device-hacks polls
+    # Android's boot, bluebinder waits for the Bluetooth HAL): without it they
+    # would never finish and hold multi-user.target.
+    for unit in device-hacks.service bluebinder.service; do
+        dropin "$unit" << EOF
+# Written by the t70pro-gpu-mode generator: GPU mode panfrost.
+[Unit]
+Requisite=lxc-android-config.service
+After=lxc-android-config.service
+EOF
+    done
+    mask waydroid-container.service
+else
+    mask lxc-android-config.service waydroid-container.service device-hacks.service \
+        bluebinder.service
+fi
 if [ "$session" = headless ]; then
     mask lightdm.service repowerd.service sleep.target \
         suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
@@ -95,7 +141,9 @@ else
         "$normal/lightdm.service.d/30-t70-gfx-kms.conf"
 fi
 
-mkdir -p "$normal/multi-user.target.wants"
+mkdir -p "$normal/sysinit.target.wants" "$normal/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/t70pro-gpu-panfrost-libs.service \
+    "$normal/sysinit.target.wants/t70pro-gpu-panfrost-libs.service"
 ln -sf /usr/lib/systemd/system/t70pro-gpu-panfrost.service \
     "$normal/multi-user.target.wants/t70pro-gpu-panfrost.service"
 if [ "$tests" != off ]; then

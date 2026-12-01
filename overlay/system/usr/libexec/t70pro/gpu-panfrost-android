@@ -1,0 +1,78 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# t70pro-gpu-panfrost-android.service, GPU mode panfrost: the Android
+# container runs (touch, sound, Wi-Fi, modem, sensors and lights come from
+# its vendor modules and HALs) without any of the MediaTek GPU stack and
+# without touching the display. Runs after mount-halium-overlay has mounted
+# the port's module store and init.disabled.rc, and before
+# lxc-android-config starts the container, which then sees:
+# - in /vendor_dlkm/lib/modules, the modules.load, modules.dep, modules.alias
+#   and modules.softdep of /usr/lib/t70pro/panfrost/vendor_dlkm
+#   (tools/dlkm-modules.py: the store's, without the modules of
+#   modules/panfrost.vendor_dlkm.exclude), so init.insmod.sh's modprobe
+#   neither lists nor finds them;
+# - an empty file in place of each of those .ko files ("blocked"), so no
+#   insmod or modprobe in the container can load one;
+# - /system/etc/init/init.disabled.rc with
+#   /usr/share/t70pro/panfrost/init.disabled.rc added: the composer, PQ, the
+#   Mali allocator and the GPU service never run.
+# The binds go on the paths mount-halium-overlay mounted, after it: it binds
+# the store's vendor_dlkm directory without the mounts below it, so a file
+# bound inside the store before would not reach the container.
+#
+# Any failure stops here, and lxc-android-config, which requires this unit on
+# such boots, does not start: better no container than the stock GPU stack
+# under panfrost.
+set -u
+lists=/usr/lib/t70pro/panfrost/vendor_dlkm
+extra=/usr/share/t70pro/panfrost/init.disabled.rc
+modules=/vendor_dlkm/lib/modules
+disabled=/system/etc/init/init.disabled.rc
+run=/run/t70pro/panfrost-android
+
+fail() {
+    echo "FAIL: $*; the Android container stays off" >&2
+    exit 1
+}
+bind() {
+    mount --bind "$1" "$2" || fail "mount --bind $1 $2"
+}
+
+[ "$(cat /run/t70pro/gpu-mode 2> /dev/null)" = panfrost ] || {
+    echo "GPU mode is not panfrost; nothing to do"
+    exit 0
+}
+if [ -e "$run/done" ]; then
+    echo "already in place"
+    exit 0
+fi
+for f in modules.load modules.dep modules.alias modules.softdep blocked; do
+    [ -f "$lists/$f" ] || fail "no $lists/$f (tools/dlkm-modules.py)"
+done
+[ -f "$extra" ] || fail "no $extra"
+[ -e "$modules/.halium-override-dir" ] \
+    || fail "$modules is not the port's module store (mount-halium-overlay)"
+mountpoint -q "$disabled" || fail "$disabled is not the port's (mount-halium-overlay)"
+
+mkdir -p "$run" || fail "mkdir $run"
+: > "$run/empty.ko" && chmod 0644 "$run/empty.ko" || fail "$run/empty.ko"
+cat "$disabled" "$extra" > "$run/init.disabled.rc" && chmod 0644 "$run/init.disabled.rc" \
+    || fail "$run/init.disabled.rc"
+
+for f in modules.load modules.dep modules.alias modules.softdep; do
+    bind "$lists/$f" "$modules/$f"
+done
+n=0
+for m in $(cat "$lists/blocked"); do
+    [ -f "$modules/$m" ] || fail "no $modules/$m to block"
+    bind "$run/empty.ko" "$modules/$m"
+    n=$((n + 1))
+done
+bind "$run/init.disabled.rc" "$disabled"
+
+: > "$run/done"
+echo "Android container without the GPU stack: $(grep -c . "$lists/modules.load")" \
+    "modules in modules.load, $n blocked ($(tr '\n' ' ' < "$lists/blocked")), composer," \
+    "PQ, Mali allocator and GPU service off"
+exit 0
