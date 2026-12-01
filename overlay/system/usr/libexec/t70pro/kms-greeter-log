@@ -1,0 +1,102 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Graphics mode K with the Lomiri session: the login screen's logs, kept
+# where they can be read without root (t70pro-kms-greeter-log.service).
+#
+# lightdm's logs (/var/log/lightdm: the greeter's Lomiri and Mir in
+# seat0-greeter.log, lightdm itself) are root's. A boot that is stuck at the
+# login screen is left with the power key, and then only what a root shell
+# fetched is left of it. Until a user's session has started on the seat, this
+# copies their last 4 MiB every 15 seconds (when they changed) into the
+# boot's log directory,
+#   /var/log/t70pro-gpu/latest/greeter/
+# readable by everyone like the rest of that directory, next to status.txt:
+# when the login screen started, the seat's sessions, the input devices, and
+# lightdm's last lines in the journal (failed logins are there). Two
+# minutes without a session it says so once, there and in the kernel log, so
+# that the boot's records show that the login screen was not passed, and
+# since when; so they do when the session starts.
+#
+# It only reads and copies. The way out of a mode K boot that cannot be used
+# is still the restart: with panfrost-once the next boot is mode H again.
+set -u
+src=/var/log/lightdm
+interval=15
+log=$(cat /run/t70pro/gpu-log 2> /dev/null)
+if [ -z "$log" ] || [ ! -d "$log" ]; then
+    log=/var/log/t70pro-gpu/$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/boot_id)
+fi
+out=$log/greeter
+mkdir -p "$out" || exit 1
+chmod 0755 "$log" "$out"
+
+say() {
+    echo "$(date +%H:%M:%S) $*" >> "$out/events.txt"
+    echo "t70pro-kms-greeter: $*" > /dev/kmsg 2> /dev/null
+    sync -f "$out/events.txt" 2> /dev/null || sync
+}
+
+# A log's last 4 MiB are enough, and all that is worth writing every round.
+copy() {
+    [ -f "$src/$1" ] || return 0
+    tail -c 4194304 "$src/$1" > "$out/.$1" 2> /dev/null || return 0
+    if cmp -s "$out/.$1" "$out/$1"; then
+        rm -f "$out/.$1"
+    else
+        chmod 0644 "$out/.$1"
+        mv -f "$out/.$1" "$out/$1"
+        sync -f "$out/$1" 2> /dev/null || sync
+    fi
+}
+
+# The users of the sessions on seat0, one a line: lightdm is the greeter.
+seat_users() {
+    loginctl list-sessions --no-legend 2> /dev/null | while read -r _ _ user seat _; do
+        [ "$seat" = seat0 ] && echo "$user"
+    done
+}
+
+status() {
+    {
+        echo "written $(date '+%Y-%m-%d %H:%M:%S'), up $(cut -d' ' -f1 /proc/uptime) s"
+        echo "graphics mode: $(cat /run/t70pro/gfx-mode 2> /dev/null || echo unknown)"
+        echo "login screen started: ${started_at:-not yet}"
+        echo
+        echo "sessions:"
+        loginctl list-sessions --no-legend 2> /dev/null | sed 's/^/  /'
+        echo
+        echo "input devices:"
+        sed -n 's/^N: Name="\(.*\)"$/  \1/p' /proc/bus/input/devices
+        echo
+        echo "lightdm in the journal (last 40 lines):"
+        journalctl -b -u lightdm --no-pager -o short -n 40 2> /dev/null | sed 's/^/  /'
+    } > "$out/.status.txt" 2> /dev/null
+    chmod 0644 "$out/.status.txt"
+    mv -f "$out/.status.txt" "$out/status.txt"
+}
+
+started= started_at= warned=
+while :; do
+    users=$(seat_users)
+    user=$(echo "$users" | grep -v -x -e lightdm -e '' | head -n 1)
+    if [ -z "$started" ] && echo "$users" | grep -q -x lightdm; then
+        started=$(cut -d. -f1 /proc/uptime)
+        started_at=$(date '+%Y-%m-%d %H:%M:%S')
+        say "the login screen started"
+    fi
+    copy seat0-greeter.log
+    copy lightdm.log
+    status
+    if [ -n "$user" ]; then
+        waited=
+        [ -n "$started" ] && waited=", $(( $(cut -d. -f1 /proc/uptime) - started )) s after the login screen started"
+        say "session of $user$waited"
+        exit 0
+    fi
+    if [ -n "$started" ] && [ -z "$warned" ] &&
+        [ $(( $(cut -d. -f1 /proc/uptime) - started )) -ge 120 ]; then
+        warned=1
+        say "no session 120 s after the login screen started; its logs are in $out"
+    fi
+    sleep "$interval"
+done

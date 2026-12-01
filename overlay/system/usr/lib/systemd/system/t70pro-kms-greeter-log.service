@@ -1,0 +1,12 @@
+# The login screen's logs of a graphics mode K boot, copied where they can
+# be read without root. Not enabled: the t70pro-gpu-mode generator pulls it
+# in when the GPU mode is panfrost with the Lomiri session.
+[Unit]
+Description=T70 Pro: the login screen's logs in graphics mode K
+Documentation=file:///usr/libexec/t70pro/kms-greeter-log
+After=t70pro-gpu-panfrost.service lightdm.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/t70pro/kms-greeter-log
+Nice=10

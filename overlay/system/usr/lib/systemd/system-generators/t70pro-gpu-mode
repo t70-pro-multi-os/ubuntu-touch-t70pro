@@ -41,6 +41,8 @@
 #   where Lomiri's own Mir server drives the display (KMS): the drop-in
 #   /usr/share/t70pro/gfx-kms/lightdm.service.conf, without the drop-in that
 #   makes lightdm require the container and wait for its composer.
+#   t70pro-kms-greeter-log.service keeps the login screen's logs in the
+#   boot's log directory until a session has started.
 # - gpu-test run: t70pro-gpu-test.service runs the GPU tests after the load;
 #   run-reboot then restarts the tablet if the next boot is kbase again
 #   (panfrost-once), for an unattended round.
@@ -160,5 +162,9 @@ ln -sf /usr/lib/systemd/system/t70pro-gpu-panfrost.service \
 if [ "$tests" != off ]; then
     ln -sf /usr/lib/systemd/system/t70pro-gpu-test.service \
         "$normal/multi-user.target.wants/t70pro-gpu-test.service"
+fi
+if [ "$session" != headless ]; then
+    ln -sf /usr/lib/systemd/system/t70pro-kms-greeter-log.service \
+        "$normal/multi-user.target.wants/t70pro-kms-greeter-log.service"
 fi
 exit 0
