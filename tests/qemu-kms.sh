@@ -10,15 +10,20 @@
 #   tests/qemu-kms.sh prepare <work> [<tree>]   Linux: python3, lz4, simg2img, rsync, sudo
 #   tests/qemu-kms.sh start <work> <state>      qemu-system-aarch64, qemu-img, ssh
 #   tests/qemu-kms.sh provision <state>         the first-run wizard and tutorial are done
-#   tests/qemu-kms.sh encrypt <state> <PIN>     the home encrypted, as System Settings does it
-#   tests/qemu-kms.sh login <state> <PIN>       the greeter's PIN prompt, by touch and keyboard
+#   tests/qemu-kms.sh encrypt <state> <secret>  the home encrypted, as System Settings does it
+#   tests/qemu-kms.sh login <state> <secret>    the greeter's prompt, by touch on the on-screen keyboard
 #   tests/qemu-kms.sh ssh <state> [command]     a root shell in the guest
 #   tests/qemu-kms.sh put <state> <file> <guest path>
 #   tests/qemu-kms.sh shot <state> <file.png>   the display as the guest drew it
 #   tests/qemu-kms.sh tap <state> <x> <y>       one finger, in display pixels
 #   tests/qemu-kms.sh swipe <state> <x1> <y1> <x2> <y2> [ms]
 #   tests/qemu-kms.sh key <state> <qcode>...    keys pressed together (QEMU names: ret, ctrl, a ...)
-#   tests/qemu-kms.sh type <state> <text>
+#   tests/qemu-kms.sh type <state> <text>       both on a keyboard: "plug" one first
+#   tests/qemu-kms.sh power <state>             the power key, pressed short
+#   tests/qemu-kms.sh plug <state> keyboard|mouse    a USB one, as a keyboard cover
+#   tests/qemu-kms.sh unplug <state> keyboard|mouse
+#   tests/qemu-kms.sh mouse <state> <dx> <dy>   the plugged mouse moves (its own counts)
+#   tests/qemu-kms.sh click <state>             its left button
 #   tests/qemu-kms.sh check <state>             what a mode K boot must show
 #   tests/qemu-kms.sh stop <state>
 #   tests/qemu-kms.sh reset <state>             forget the disk's changes (first boot again)
@@ -31,10 +36,23 @@
 #
 # Two rounds, as the tablet can be set up either way:
 #   start, provision, check                    lightdm logs phablet in
-#   encrypt 1234, stop, start, login 1234, check   the greeter, PAM and
+#   encrypt abc123, stop, start, login abc123, check   the greeter, PAM and
 #                                              pam_fscrypt unlock the home
-# and from there the session is driven like the tablet's: tap, swipe, key,
-# shot, and put for a file such as an AppImage in /home/phablet/Applications.
+# and from there the session is driven like the tablet's: tap, swipe, shot,
+# plug with key, type, mouse and click, and put for a file such as an
+# AppImage in /home/phablet/Applications.
+#
+# The defaults are the tablet's conditions: the panel's mode (2240x1400),
+# the output scale that comes from its deviceinfo (grid unit 14: 1.75, a
+# 1280x800 scene; "check" fails with another), a touch screen and no
+# keyboard or pointer device, and for the second round a passphrase of
+# letters and digits typed on the on-screen keyboard. A test at scale 1 with
+# a keyboard attached passed while the tablet's login screen could not be
+# used: Mir placed touches without the scale (nothing below or right of
+# 1280x800 could be touched, so no key of the on-screen keyboard), and
+# plugging in the keyboard cover took the focus from the password prompt
+# (the usage mode changes with the first pointer device). Both show only
+# under these conditions.
 #
 # What the test changes, and where. The image's files are used as they are,
 # except for a copy of rootfs.img in <work>/disk.img:
@@ -65,22 +83,33 @@
 #     and an sshd for root on port 2222 with the test's key (no PAM, so no
 #     logind session).
 #   * 00-t70pro-vmtest.rules: NetworkManager leaves that adapter alone.
+#   * 61-t70pro-vmtest-touch.rules: see "Input devices" below.
 # - One line more in /usr/share/t70pro/gfx-mode-kms.env:
 #   MIR_SERVER_PLATFORM_RENDERING_LIBS=mir:gbm-kms. Mir's gbm-kms platform
 #   renders with the GPU of the display card and steps back when that is
 #   llvmpipe, and Mir then picks mir:egl-generic, which cannot draw to a KMS
 #   output (a black screen, "Failed to make EGL context current"). On the
 #   tablet the renderer is panfrost and Mir picks mir:gbm-kms by itself.
-#   And DEVICEINFO_DEVICE_NAME=T70Pro, so that the session and the greeter
-#   read the tablet's deviceinfo file (grid unit, orientation, XwaylandShm);
-#   libdeviceinfo finds it by an Android property of the vendor image, and
-#   without it takes its defaults.
 # - Kernel command line: systempart= names the copy's partition (the test
 #   disk has no super; tests/qemu-recovery.sh and qemu-boot.sh cover that
 #   path), systemd.mask= keeps out the Android container (no vendor hardware
 #   in QEMU), systemd.wants= starts udev's own coldplug, which Ubuntu Touch
-#   leaves to the container's ueventd (systemd-udev-trigger.service), and
-#   module_blacklist is as in tests/qemu-boot.sh.
+#   leaves to the container's ueventd (systemd-udev-trigger.service),
+#   systemd.setenv=DEVICEINFO_DEVICE_NAME=T70Pro gives every service and
+#   session the tablet's deviceinfo file (libdeviceinfo finds it by an
+#   Android property of the vendor image; without it repowerd, Lomiri and
+#   the rest take the defaults of a desktop: another grid unit, no screen
+#   off on the power key), and module_blacklist is as in tests/qemu-boot.sh.
+#
+# Input devices: a virtio touch screen and nothing else, as the tablet
+# without its keyboard cover (the on-screen keyboard comes up only then).
+# QEMU's touch screen also has mouse buttons, for which udev calls it a
+# mouse and Lomiri counts a pointer device and starts in the windowed mode;
+# 61-t70pro-vmtest-touch.rules, one of the test's files, takes that away, so
+# the shell starts staged as on the tablet. "plug" adds a USB keyboard or
+# mouse while the guest runs, as the cover does (the usage mode changes
+# then); T70_QEMU_KEYBOARD=virtio has a keyboard there from the start.
+# "power" is the machine's power button, a gpio-keys KEY_POWER in the guest.
 #
 # With the Android container: T70_QEMU_SUPER=<raw stock super> at prepare
 # (simg2img of the firmware's super.img, as for tests/qemu-recovery.sh) puts
@@ -104,15 +133,17 @@
 # not. The kernel is the image's, so seat0 has VTs as on the tablet.
 set -euo pipefail
 port="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-cmd="${1:?modules, prepare, start, provision, encrypt, login, ssh, put, shot, tap, swipe, key, type, check, stop or reset}"
+cmd="${1:?modules, prepare, start, provision, encrypt, login, ssh, put, shot, tap, swipe, key, type, power, plug, unplug, mouse, click, check, stop or reset}"
 images="${T70_IMAGES:-$port}"
 # As tests/qemu-boot.sh.
 blacklist=scp,btif_drv,mtk_lpm_plat_v1_legacy,mtk_lpm_dbg_mt6789_legacy,rpmb_mtk
 # The Android container, and udev's coldplug in place of its ueventd's.
 masked="lxc-android-config.service waydroid-container.service"
 wanted="systemd-udev-trigger-real.service"
-# The panel's mode (deviceinfo: 2240x1400, landscape).
+# The panel's mode (deviceinfo: 2240x1400, landscape), and the output scale
+# that qtmir derives from the deviceinfo's grid unit (14 / 8).
 res="${T70_QEMU_RES:-2240x1400}"
+scale="${T70_QEMU_SCALE:-1.75}"
 guest_ssh=2222
 
 modules() {
@@ -282,9 +313,6 @@ PY
 # tests/qemu-kms.sh: llvmpipe stands in for the GPU; Mir's gbm-kms rendering
 # platform does not offer itself for it.
 MIR_SERVER_PLATFORM_RENDERING_LIBS=mir:gbm-kms
-# tests/qemu-kms.sh: the tablet's deviceinfo file. libdeviceinfo picks it by
-# an Android property of the vendor image, which QEMU does not have.
-DEVICEINFO_DEVICE_NAME=T70Pro
 EOF
 
     sudo mkdir -p "$root/etc/writable/t70pro" "$root/usr/lib/t70pro-vmtest" \
@@ -363,6 +391,12 @@ EOF
 # tests/qemu-kms.sh: the test's network adapter is not NetworkManager's.
 SUBSYSTEM=="net", DRIVERS=="cdc_ether", ENV{NM_UNMANAGED}="1"
 EOF
+    sudo tee "$root/usr/lib/udev/rules.d/61-t70pro-vmtest-touch.rules" > /dev/null <<'EOF'
+# tests/qemu-kms.sh: QEMU's touch screen is a touch screen only, as the
+# tablet's. Its mouse buttons make it a mouse too (60-input-id.rules), and
+# Lomiri then counts a pointer device and starts in the windowed mode.
+SUBSYSTEM=="input", ATTRS{name}=="QEMU Virtio MultiTouch", ENV{ID_INPUT_MOUSE}=""
+EOF
     sudo umount "$root"
     sudo losetup -d "$loop"
     rmdir "$root"
@@ -408,7 +442,8 @@ guest() {
 }
 
 start() {
-    local work="$1" state="$2" accel port_number log
+    local work="$1" state="$2" accel port_number log keyboard=""
+    [ "${T70_QEMU_KEYBOARD:-none}" != virtio ] || keyboard="-device virtio-keyboard-pci"
     [ -f "$work/disk.img" ] && [ -f "$work/initrd" ] || { echo "$work: not prepared" >&2; exit 1; }
     mkdir -p "$state"
     # Prepared with the stock super: the Android container runs.
@@ -437,10 +472,10 @@ start() {
     qemu-system-aarch64 -M virt,gic-version=3 $accel -m "${T70_QEMU_MEMORY:-8192}" -smp "${T70_QEMU_CPUS:-8}" \
         -display none -vga none -daemonize -pidfile "$state/pid" \
         -kernel "$work/Image" -initrd "$work/initrd" \
-        -append "$(cat "$work/cmdline") console=ttyAMA0 earlycon=pl011,mmio32,0x09000000 bootconfig printk.devkmsg=on panic=5 module_blacklist=$blacklist systempart=/dev/disk/by-partlabel/system_a $(printf 'systemd.mask=%s ' $masked)$(printf 'systemd.wants=%s ' $wanted)${T70_QEMU_APPEND:-}" \
+        -append "$(cat "$work/cmdline") console=ttyAMA0 earlycon=pl011,mmio32,0x09000000 bootconfig printk.devkmsg=on panic=5 module_blacklist=$blacklist systempart=/dev/disk/by-partlabel/system_a $(printf 'systemd.mask=%s ' $masked)$(printf 'systemd.wants=%s ' $wanted)systemd.setenv=DEVICEINFO_DEVICE_NAME=T70Pro ${T70_QEMU_APPEND:-}" \
         -drive "if=none,format=qcow2,file=$state/disk.qcow2,id=d0,cache=unsafe" -device nvme,serial=t70qemu,drive=d0 \
         -device "virtio-gpu-pci,xres=${res%x*},yres=${res#*x}" \
-        -device virtio-keyboard-pci -device virtio-multitouch-pci \
+        $keyboard -device virtio-multitouch-pci \
         -device qemu-xhci,id=xhci -device usb-net,netdev=n0 \
         -netdev "user,id=n0,restrict=on,hostfwd=tcp:127.0.0.1:$port_number-:$guest_ssh" \
         -qmp "tcp:127.0.0.1:$((port_number + 1)),server=on,wait=off" -serial "file:$log"
@@ -481,9 +516,12 @@ EOF
 # encrypted directory, autologin off (90-phablet.conf.off, so lightdm shows
 # the greeter from the next start). The session is stopped for it.
 encrypt() {
-    local state="$1" pin="$2"
-    case "$pin" in *[!0-9]*|"") echo "encrypt: a PIN of digits" >&2; exit 2 ;; esac
-    guest "$state" "systemctl stop lightdm.service; T70_PIN=$pin python3 -" <<'PY'
+    local state="$1" pin="$2" hint=1
+    # Digits are a PIN (the greeter's PIN pad), anything else a passphrase
+    # (its text field and the on-screen keyboard).
+    case "$pin" in "") echo "encrypt: a PIN or a passphrase" >&2; exit 2 ;; *[!0-9]*) hint=0 ;; esac
+    case "$pin" in *[!A-Za-z0-9]*) echo "encrypt: letters and digits only" >&2; exit 2 ;; esac
+    guest "$state" "systemctl stop lightdm.service; T70_PIN=$pin T70_HINT=$hint python3 -" <<'PY'
 import os, pty, re, select, subprocess, sys
 
 password = os.environ["T70_PIN"]
@@ -554,23 +592,56 @@ run("rm", "-rf", "/home/phablet.bak")
 run("sync")
 run("fscrypt", "status", "/home/phablet")
 uid = subprocess.run(["id", "-u", "phablet"], capture_output=True, text=True, check=True).stdout.strip()
-# The greeter asks for a PIN (hint 1; 0 is a passphrase).
+# What the greeter asks for: a PIN (hint 1) or a passphrase (0).
 subprocess.run(["gdbus", "call", "--system", "--dest", "org.freedesktop.Accounts", "--object-path",
                 "/org/freedesktop/Accounts/User" + uid, "--method", "org.freedesktop.DBus.Properties.Set",
-                "com.lomiri.AccountsService.SecurityPrivacy", "PasswordDisplayHint", "<int32 1>"], check=True)
+                "com.lomiri.AccountsService.SecurityPrivacy", "PasswordDisplayHint",
+                "<int32 %s>" % os.environ["T70_HINT"]], check=True)
 run("sync")
 PY
 }
 
-# The greeter: its cover page swiped away, the PIN field tapped, the PIN on
-# the keyboard. Positions are the greeter's on a landscape screen.
+# Where a key of the on-screen keyboard is, in display pixels: lomiri-keyboard's
+# English layout (the port's, with the row of Esc to arrows above the digits)
+# on the tablet's panel in landscape at its scale, in 1/10000 of the width
+# and height. The first page only: lower case letters, digits, Enter.
+osk_key() {
+    local c="$1" w="${res%x*}" h="${res#*x}" row y i xs
+    case "$c" in
+        enter) echo "$((w * 9411 / 10000)) $((h * 7621 / 10000))"; return ;;
+        [0-9]) row=1234567890 y=5843 xs=(1027 1906 2790 3674 4554 5442 6321 7205 8085 8969) ;;
+        [qwertyuiop]) row=qwertyuiop y=6743 xs=(513 1402 2281 3165 4049 4929 5817 6696 7580 8460) ;;
+        [asdfghjkl]) row=asdfghjkl y=7621 xs=(513 1402 2281 3165 4049 4929 5817 6696 7580) ;;
+        [zxcvbnm]) row=zxcvbnm y=8507 xs=(1460 2344 3232 4112 4991 5875 6759) ;;
+        *) echo "no on-screen key for '$c'" >&2; return 2 ;;
+    esac
+    i="${row%%"$c"*}"
+    echo "$((w * xs[${#i}] / 10000)) $((h * y / 10000))"
+}
+
+# The greeter, or the session's lock screen: its cover page swiped away, then
+# the passphrase by touch alone, as on the tablet without its keyboard cover.
+# The prompt has the focus after the swipe and the on-screen keyboard comes
+# up; each character is a tap on its key, and so is Enter. (A PIN has another
+# prompt, with a pad of its own, which this does not drive.)
 login() {
-    local state="$1" pin="$2" w="${res%x*}" h="${res#*x}"
+    local state="$1" secret="$2" w="${res%x*}" h="${res#*x}" i position
+    case "$secret" in
+        ""|*[!a-z0-9]*) echo "login: a passphrase of lower case letters and digits" >&2; exit 2 ;;
+        *[a-z]*) ;;
+        *) echo "login: only digits are a PIN, whose prompt this does not drive" >&2; exit 2 ;;
+    esac
     touch_events "$state" swipe $((w * 22 / 100)) $((h / 2)) $((w * 85 / 100)) $((h / 2)) 350
-    sleep 2
-    touch_events "$state" tap $((w * 134 / 1000)) $((h * 514 / 1000))
-    sleep 1.5
-    type_text "$state" "$pin"
+    sleep 4
+    for (( i = 0; i < ${#secret}; i++ )); do
+        position="$(osk_key "${secret:i:1}")"
+        # shellcheck disable=SC2086
+        touch_events "$state" tap $position
+        sleep 0.7
+    done
+    position="$(osk_key enter)"
+    # shellcheck disable=SC2086
+    touch_events "$state" tap $position
 }
 
 stop() {
@@ -698,8 +769,19 @@ echo "home unlocked: $(fscrypt status /home/phablet 2> /dev/null | sed -n 's/^Un
 echo "session target: $(user systemctl --user list-units --state=active --no-legend 'ubuntu-touch-session-*.target' 2>&1 | awk '{print $1}' | tr '\n' ' ')"
 echo "lomiri: $(user systemctl --user is-active lomiri-full-greeter.service 2>&1) restarts $(user systemctl --user show lomiri-full-greeter.service -p NRestarts --value 2>&1)"
 journalctl -b --no-pager _UID=$uid 2> /dev/null | grep -E "Selected (display|input|rendering) driver|Using (hardware|software)|GL renderer|System compositor services on the bus" | sed 's/^/log: /' | sort -u | head -n 12
-# The greeter's Lomiri is not a user unit; lightdm keeps its output.
-grep -E "Selected (display|input|rendering) driver" /var/log/lightdm/seat0-greeter.log 2> /dev/null | tail -n 3 | sed 's/^/greeter log: /'
+# The greeter's Lomiri is not a user unit, and lightdm keeps its output, in
+# which Mir does not name the drivers it selected (warnings and errors only).
+# What it has open tells: the DRM card for gbm-kms, event devices for evdev.
+greeter=$(pgrep -u lightdm -x lomiri | head -n 1)
+[ -z "$greeter" ] || echo "greeter devices: $(ls -l "/proc/$greeter/fd" 2> /dev/null | grep -oE '/dev/(dri/card[0-9]+|input/event[0-9]+)' | sort -u | tr '\n' ' ')"
+# The newest of the session's Lomiri and the greeter's says which scale and
+# which devices the screen on the seat has now.
+session_log=$(journalctl -b --no-pager _UID=$uid 2> /dev/null)
+if loginctl list-sessions --no-legend | grep -q " phablet  *seat0 "; then shell_log=$session_log; else shell_log=$(tail -n 4000 /var/log/lightdm/seat0-greeter.log 2> /dev/null); fi
+echo "output scale: $(echo "$shell_log" | grep -oE 'type: "[^"]*" scale: [0-9.]+' | tail -n 1)"
+echo "pointer devices: $(echo "$shell_log" | sed -n 's/.*Calculating new usage mode. Pointer devices: \([0-9]*\).*/\1/p' | tail -n 1)"
+echo "failed mode sets: $(echo "$shell_log" | grep -c 'Failed to set CRTC')"
+echo "refused bus messages to the compositor's names: $(journalctl -b --no-pager -t dbus-daemon 2> /dev/null | grep -c 'Rejected send message.*com.lomiri.SystemCompositor')"
 echo "compositor names: $(busctl --system list --no-legend 2> /dev/null | awk '/SystemCompositor/{print $1 "=" $3}' | tr '\n' ' ')"
 echo "wayland sockets: $(ls /run/user/$uid/ 2> /dev/null | grep -E '^wayland-[0-9]+$' | tr '\n' ' ')"
 EOF
@@ -715,11 +797,17 @@ EOF
         expect '^home unlocked: Yes' "the login did not unlock the encrypted home"
     fi
     # The session's Lomiri, or the greeter's while nobody is logged in.
-    local who='log'
-    grep -q '^session: Class=user ' "$report" || who='greeter log'
-    expect "^$who: .*Selected display driver: mir:gbm-kms" "Mir did not select gbm-kms"
-    expect "^$who: .*Selected input driver: mir:evdev-input" "Mir did not select evdev-input"
-    while read -r line; do echo "note: $line"; done < <(grep -E "^(lomiri|session target|compositor names|home|pam_fscrypt errors):" "$report")
+    if grep -q '^session: Class=user ' "$report"; then
+        expect "^log: .*Selected display driver: mir:gbm-kms" "Mir did not select gbm-kms"
+        expect "^log: .*Selected input driver: mir:evdev-input" "Mir did not select evdev-input"
+    else
+        expect "^greeter devices: .*/dev/dri/card" "the greeter's Mir does not have the DRM card (gbm-kms)"
+        expect "^greeter devices: .*/dev/input/event" "the greeter's Mir has no event device (evdev-input)"
+    fi
+    # The tablet's conditions (see the top): its scale. The pointer devices
+    # are a note: none, unless one was plugged in.
+    expect "^output scale: .* scale: ${scale//./\\.}\$" "the output scale is not $scale: not the tablet's deviceinfo, and touch positions are not tested"
+    while read -r line; do echo "note: $line"; done < <(grep -E "^(lomiri|session target|compositor names|home|pam_fscrypt errors|pointer devices|failed mode sets|refused bus messages[^:]*):" "$report")
     [ $ok = 1 ] && echo "T70_QEMU_KMS ok"
 }
 
@@ -738,6 +826,17 @@ case "$cmd" in
     type) type_text "${2:?state directory}" "${3:?text}" ;;
     check) check "${2:?state directory}" ;;
     stop) stop "${2:?state directory}" ;;
+    power) qmp "${2:?state directory}" '{"execute": "system_powerdown"}' ;;
+    plug) case "${3:?keyboard or mouse}" in
+            keyboard) qmp "$2" '{"execute": "device_add", "arguments": {"driver": "usb-kbd", "id": "plug-keyboard", "bus": "xhci.0"}}' ;;
+            mouse) qmp "$2" '{"execute": "device_add", "arguments": {"driver": "usb-mouse", "id": "plug-mouse", "bus": "xhci.0"}}' ;;
+            *) echo "plug: keyboard or mouse" >&2; exit 2 ;;
+        esac ;;
+    unplug) qmp "${2:?state directory}" "{\"execute\": \"device_del\", \"arguments\": {\"id\": \"plug-${3:?keyboard or mouse}\"}}" ;;
+    mouse) qmp "${2:?state directory}" "{\"execute\": \"input-send-event\", \"arguments\": {\"events\": [{\"type\": \"rel\", \"data\": {\"axis\": \"x\", \"value\": ${3:?dx}}}, {\"type\": \"rel\", \"data\": {\"axis\": \"y\", \"value\": ${4:?dy}}}]}}" ;;
+    click) qmp "${2:?state directory}" \
+        '{"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"button": "left", "down": true}}]}}' \
+        '{"execute": "input-send-event", "arguments": {"events": [{"type": "btn", "data": {"button": "left", "down": false}}]}}' ;;
     provision) provision "${2:?state directory}" ;;
     encrypt) encrypt "${2:?state directory}" "${3:?PIN}" ;;
     login) login "${2:?state directory}" "${3:?PIN}" ;;
