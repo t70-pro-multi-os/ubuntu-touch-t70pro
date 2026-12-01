@@ -78,6 +78,20 @@
 #   leaves to the container's ueventd (systemd-udev-trigger.service), and
 #   module_blacklist is as in tests/qemu-boot.sh.
 #
+# With the Android container: T70_QEMU_SUPER=<raw stock super> at prepare
+# (simg2img of the firmware's super.img, as for tests/qemu-recovery.sh) puts
+# the stock super on the disk too. The initrd maps its logical partitions as
+# on the tablet, the container gets the stock /vendor, and start does not
+# mask lxc-android-config. androidboot.hardware is then mt8781, the tablet's
+# ro.hardware, so that the vendor's init.insmod.sh finds its
+# init.insmod.mt8781.cfg and loads the second stage module lists (in mode K
+# the panfrost ones of gpu-panfrost-android). The vendor's hardware is not
+# there, but what needs none runs: the buffer allocator and the mapper
+# (vendor.gralloc-v2 on ged_ge's /proc/ged and the dma-buf heaps), so
+#   tests/qemu-kms.sh ssh <state> /usr/libexec/t70pro/gralloc-check
+# allocates through the stock allocator; protected buffers need the tablet's
+# secure heap. The session checks above were made without the container.
+#
 # QEMU's virtio-gpu has no GL here (no virglrenderer in QEMU on macOS), so
 # Mesa falls back from the card's driver to llvmpipe on dumb buffers. Mir's
 # gbm-kms platform, its page flips, logind's device handover, lightdm's
@@ -154,7 +168,9 @@ prepare() {
     [ -d "$work/modules" ] || { echo "Run tests/qemu-kms.sh modules $work first" >&2; exit 1; }
     [ -f "$images/out/rootfs.img" ] && [ -f "$images/out/userdata.img" ] && [ -f "$tar" ] ||
         { echo "$images/out has no image (build.sh, host/build-userdata.sh)" >&2; exit 1; }
-    rm -rf "$work/boot" "$work/x" "$work/disk.img" "$work/root"
+    rm -rf "$work/boot" "$work/x" "$work/disk.img" "$work/root" "$work/android"
+    [ -z "${T70_QEMU_SUPER:-}" ] || { [ -f "$T70_QEMU_SUPER" ] && : > "$work/android"; } ||
+        { echo "T70_QEMU_SUPER: no $T70_QEMU_SUPER" >&2; exit 1; }
     mkdir -p "$work/boot" "$work/x" "$work/root"
     tar -xJf "$tar" -C "$work/x" partitions/boot.img partitions/init_boot.img partitions/vendor_boot.img
     for name in boot init_boot vendor_boot; do
@@ -175,7 +191,7 @@ print(" ".join(args[i + 1] for i, a in enumerate(args) if a in ("--cmdline", "--
         1f8b*) gzip -dc "$work/boot/boot/kernel" > "$work/Image" ;;
         *) cp "$work/boot/boot/kernel" "$work/Image" ;;
     esac
-    T70_ROOTFS_SIZE="$(stat -c %s "$images/out/rootfs.img")" python3 - "$work" <<'PY'
+    T70_QEMU_SUPER="${T70_QEMU_SUPER:-}" T70_ROOTFS_SIZE="$(stat -c %s "$images/out/rootfs.img")" python3 - "$work" <<'PY'
 import binascii, os, struct, sys, uuid
 from pathlib import Path
 work = Path(sys.argv[1])
@@ -187,7 +203,8 @@ def bootconfig(text):
     return data + struct.pack("<II", len(data), sum(data) & 0xffffffff) + b"#BOOTCONFIG\n"
 vendor_config = work / "boot/vendor_boot/bootconfig"
 config = (vendor_config.read_text().rstrip("\n") + "\n" if vendor_config.exists() else "") + "\n".join([
-    'androidboot.hardware = "mt6789"',
+    # With the container (T70_QEMU_SUPER): the tablet's ro.hardware.
+    'androidboot.hardware = "%s"' % ("mt8781" if os.environ["T70_QEMU_SUPER"] else "mt6789"),
     'androidboot.boot_devices = "4010000000.pcie"',
     'androidboot.slot_suffix = "_a"',
     'androidboot.serialno = "t70qemu"',
@@ -202,6 +219,9 @@ initrd += (work / "boot/init_boot/ramdisk").read_bytes()
 MiB = 1 << 20
 parts = [("system_a", int(os.environ["T70_ROOTFS_SIZE"])), ("userdata", 12 << 30),
          ("metadata", 32 * MiB), ("misc", 1 * MiB)]
+if os.environ["T70_QEMU_SUPER"]:
+    # The stock super, for the Android container's partitions.
+    parts.append(("super", os.path.getsize(os.environ["T70_QEMU_SUPER"])))
 layout, lba = [], 2048
 for name, size in parts:
     sectors = (size + 511) // 512
@@ -232,6 +252,7 @@ PY
             system_a) dd if="$images/out/rootfs.img" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;
             userdata) dd if="$work/x/userdata.raw" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;
             metadata) mke2fs -q -t ext4 -F -E offset=$((first * 512)) "$work/disk.img" $(( (last - first + 1) / 2 ))k ;;
+            super) dd if="$T70_QEMU_SUPER" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;
         esac
     done < "$work/layout"
     rm -rf "$work/x"
@@ -371,7 +392,8 @@ PY
 guest() {
     local state="$1"
     shift
-    ssh -q -i "$state/ssh_key" -p "$(cat "$state/ssh_port")" -o StrictHostKeyChecking=no \
+    ssh -q -i "$state/ssh_key" -p "$(cat "$state/ssh_port")" -o IdentitiesOnly=yes -o IdentityAgent=none \
+        -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1 "$@"
 }
 
@@ -379,6 +401,8 @@ start() {
     local work="$1" state="$2" accel port_number log
     [ -f "$work/disk.img" ] && [ -f "$work/initrd" ] || { echo "$work: not prepared" >&2; exit 1; }
     mkdir -p "$state"
+    # Prepared with the stock super: the Android container runs.
+    [ ! -f "$work/android" ] || masked="waydroid-container.service"
     [ ! -f "$state/pid" ] || ! kill -0 "$(cat "$state/pid")" 2> /dev/null ||
         { echo "QEMU of $state is running (stop it first)" >&2; exit 1; }
     if [ "$(uname -s)" = Darwin ]; then accel="-accel hvf -cpu host"
@@ -694,7 +718,8 @@ case "$cmd" in
     prepare) prepare "$(realpath -m "${2:?work directory}")" "${3:-}" ;;
     start) start "$(cd "${2:?work directory}" && pwd)" "${3:?state directory}" ;;
     ssh) state="${2:?state directory}"; shift 2; guest "$state" "$@" ;;
-    put) scp -q -i "${2:?state directory}/ssh_key" -P "$(cat "$2/ssh_port")" -o StrictHostKeyChecking=no \
+    put) scp -q -i "${2:?state directory}/ssh_key" -P "$(cat "$2/ssh_port")" -o IdentitiesOnly=yes \
+            -o IdentityAgent=none -o StrictHostKeyChecking=no \
             -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${3:?file}" "root@127.0.0.1:${4:?guest path}" ;;
     shot) shot "${2:?state directory}" "${3:?PNG file}" ;;
     tap) touch_events "${2:?state directory}" tap "${3:?x}" "${4:?y}" ;;
