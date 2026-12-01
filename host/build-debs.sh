@@ -187,7 +187,7 @@ bt_indicator_packaging_rev=1322af123ed7b947c1e673926f2ed8e16595b8c5
 bt_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-bluetooth.git
 bt_indicator_rev=a4c9d40d00c2d4821210651a105d7d4a4b814c06
 libertine_url=https://github.com/t70-pro-multi-os/libertine.git
-libertine_rev=bfb7210f726da1bb26e5cd6490359def46b12a22
+libertine_rev=e1e7861f3dfff6e07c5937c75a928c11aaedd9f6
 keyboard_url=https://github.com/t70-pro-multi-os/lomiri-keyboard.git
 keyboard_rev=933b05ef357a94312ef0075577dd49b2409b6b2c
 keyboard_dict_ko_url=https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko.git
@@ -217,7 +217,7 @@ lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
 qtmir_rev=bc20f068087364d4ec9a035413539c7d55540bb9
 input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
-input_rev=2c3e28c451ca6b8fc10c59491938600bee000e29
+input_rev=dc2d3ee32e1fe94d515008f01852262f9bda80ad
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
@@ -237,7 +237,7 @@ lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
 apndb_plugin_url=https://github.com/t70-pro-multi-os/ofono-apndb-plugin.git
 apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
-appimage_rev=563c93e1d0361d5e8066c92639a71421b033b45a
+appimage_rev=d070b3a58b11089873c6c1349b8a5265eb64a5ed
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
 # packaging plus the input method fixes, client buffer pass-through to
 # lomiri-system-compositor, scaled with its wp_viewporter (4001-4003; off unless
