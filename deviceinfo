@@ -17,7 +17,7 @@ deviceinfo_kernel_modules_list="vendor-ramdisk-overlay/lib/modules/modules.load 
 # AppArmor as the major LSM (app confinement), and 5 s between a panic and
 # the reset instead of GKI's immediate one (CONFIG_PANIC_TIMEOUT=-1), so the
 # panic is on the console and in pstore before the restart.
-deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf panic=5"
+deviceinfo_kernel_cmdline="bootopt=64S3,32N2,64N2 systempart=/dev/mapper/system lsm=lockdown,yama,integrity,apparmor,bpf panic=5 sysctl.kernel.panic_on_oops=0"
 
 # Stock V1.08 boot images (header v4, init_boot, vendor_boot).
 deviceinfo_flash_pagesize="4096"
