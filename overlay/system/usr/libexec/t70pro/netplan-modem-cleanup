@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Removes mobile data connections NetworkManager saved into netplan.
+#
+# oFono's NetworkManager plugin keeps the mobile data connection (type gsm,
+# no APN: the APN lives in oFono's context) in memory. When something makes
+# NetworkManager save it, Ubuntu's NetworkManager writes it to
+# /etc/netplan/90-NM-<uuid>.yaml as a modem without an APN, and netplan
+# renders a modem without GSM settings as CDMA. From the next boot the
+# generated CDMA connection, with the plugin's uuid, hides the plugin's GSM
+# one; the RIL modem only does GSM/UMTS/LTE, so mobile data cannot start
+# (11-30 22:19, "device is lacking capabilities required by the
+# connection"). On this device every modem connection comes from oFono, so
+# a netplan file that defines only modems has nothing to keep.
+#
+#   netplan-modem-cleanup            before NetworkManager starts
+#   netplan-modem-cleanup --reload   when /etc/netplan changes later: also
+#                                    makes NetworkManager drop the copy
+set -u
+removed=0
+others='^[[:space:]]*(ethernets|wifis|bridges|bonds|vlans|tunnels|vrfs|nm-devices|dummy-devices|virtual-ethernets):'
+for f in /etc/netplan/90-NM-*.yaml; do
+    [ -f "$f" ] || continue
+    grep -qE '^[[:space:]]*modems:' "$f" || continue
+    grep -qE "$others" "$f" && continue
+    base=${f##*/}
+    id=${base#90-}
+    id=${id%.yaml}
+    what=$(grep -E '^[[:space:]]*(name|uuid|apn):' "$f" | tr -s ' ' | tr '\n' ' ')
+    echo "removing $f, a modem connection oFono owns ($what)"
+    rm -f -- "$f" "/run/NetworkManager/system-connections/netplan-$id.nmconnection"
+    removed=$((removed + 1))
+done
+if [ "$removed" -gt 0 ] && [ "${1:-}" = --reload ] && systemctl -q is-active NetworkManager.service; then
+    nmcli connection reload
+fi
+exit 0

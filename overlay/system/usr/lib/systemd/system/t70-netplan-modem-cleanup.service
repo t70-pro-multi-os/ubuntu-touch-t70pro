@@ -1,0 +1,15 @@
+[Unit]
+Description=T70 Pro: drop mobile data connections saved to netplan (oFono owns them)
+# See /usr/libexec/t70pro/netplan-modem-cleanup. Runs after netplan's
+# generator and before NetworkManager reads its connections.
+DefaultDependencies=no
+After=local-fs.target
+Before=NetworkManager.service network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/netplan-modem-cleanup
+
+[Install]
+WantedBy=NetworkManager.service

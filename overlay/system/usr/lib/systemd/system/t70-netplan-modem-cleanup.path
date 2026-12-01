@@ -1,0 +1,9 @@
+[Unit]
+Description=T70 Pro: watch netplan for mobile data connections NetworkManager saves
+
+[Path]
+PathChanged=/etc/netplan
+Unit=t70-netplan-modem-cleanup-reload.service
+
+[Install]
+WantedBy=paths.target

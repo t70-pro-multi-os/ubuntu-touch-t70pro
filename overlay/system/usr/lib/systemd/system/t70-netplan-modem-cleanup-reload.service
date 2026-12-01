@@ -1,0 +1,7 @@
+[Unit]
+Description=T70 Pro: drop a mobile data connection NetworkManager just saved to netplan
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/netplan-modem-cleanup --reload
