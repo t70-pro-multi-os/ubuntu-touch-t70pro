@@ -29,6 +29,7 @@ at run time.
 | `ramdisk-recovery-overlay/` | UBports recovery: T70 fstab (operating system partitions only) and USB setup |
 | `waydroid/` | Waydroid system and vendor images for the Halium 16 host, from the Halium tree |
 | `tests/qemu-recovery.sh` | The recovery flashing the system under QEMU |
+| `tests/qemu-ged-ge.sh` | `ged_ge`, the kernel module behind Android's buffer allocator in the panfrost GPU mode, under QEMU: `/proc/ged` as MediaTek's user space uses it, and never loaded with `ged` |
 | `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
 
 Nothing proprietary is kept here or used to build. The module lists are the
