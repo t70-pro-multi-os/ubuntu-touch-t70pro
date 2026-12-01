@@ -15,6 +15,14 @@ echo "pstore files:"
 ls -la /sys/fs/pstore 2>&1 | tail -n +2 | awk '{print "  " $5, $9}'
 echo "kernel lines:"
 dmesg | grep -iE "pstore|ramoops|persistent_ram|mboot_params|mrdump" | head -40 | sed 's/^/  /'
-for k in panic panic_on_oops panic_on_warn; do
+# Why the last boot ended, as the bootloader saw it (MediaTek's RGU status,
+# LK's boot reason): a watchdog timeout and a software restart (panic,
+# emergency_restart, reboot) need different fixes. Only the reason keys,
+# nothing device-unique.
+echo "boot reason:"
+grep -iE "bootreason|boot_reason|reboot_reason" /proc/bootconfig 2>/dev/null | sed 's/^/  /'
+tr ' ' '\n' < /proc/cmdline | grep -iE "bootreason|boot_reason|wdt|rgu" | sed 's/^/  /'
+dmesg | grep -iE "wdt_status|rgu|reboot reason|boot reason|bootreason|reset reason|hang_detect" | head -20 | sed 's/^/  /'
+for k in panic panic_on_oops panic_on_warn softlockup_panic hung_task_panic; do
     echo "kernel.$k=$(cat /proc/sys/kernel/$k)"
 done
