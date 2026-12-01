@@ -1,0 +1,37 @@
+# The panfrost GPU mode (t70pro-gpu-mode): vendor_dlkm modules the Android
+# container does not load. tools/dlkm-modules.py writes the container's
+# vendor_dlkm modules.load, modules.dep, modules.alias and modules.softdep
+# without them to /usr/lib/t70pro/panfrost/vendor_dlkm, and checks that no
+# other module of the device needs one of them; on such a boot
+# /usr/libexec/t70pro/gpu-panfrost-android binds those lists over the
+# container's and an empty file over each of these .ko files, so nothing in
+# the container can load them.
+#
+# The MediaTek GPU stack. mtk_gpufreq_mt6789 switches the MFG power domains,
+# MFGPLL and the vgpu/vsram_gpu rails by hand, mali_kbase drives the GPU,
+# ged is its DVFS and frame engine; none may run under panfrost. Without the
+# wrapper, mtk_gpufreq_mt6789, ged, mali_kbase, mtk_gpu_qos and
+# mtk_gpu_power_throttling cannot even resolve their symbols. mtk_gpu_hal
+# stays: function pointers only, nothing at init; thermal_interface (with
+# kernel_device_modules 6c9eaa1), mtk_perf_common and trace_mmstat use it.
+mtk_gpufreq_wrapper_legacy.ko
+mtk_gpufreq_mt6789.ko
+ged.ko
+mali_kbase_mt6789_a16w_jm.ko
+mali_prot_alloc_mt6789_a16w_jm.ko
+mali_mgm_mt6789_a16w_jm.ko
+mtk_gpu_qos.ko
+mtk_gpu_power_throttling.ko
+# Need ged (mtk_gpueb_power_modle_cmd): the software power meter's debug
+# files. mtk-swpm itself stays.
+mtk-swpm-dbg-common-v1.ko
+# Needs ged (ged_kpi_*): FPSGO, frame pacing for Android's rendering, which
+# this mode does not show.
+mtk_fpsgo_v3.ko
+# Needs FPSGO's exports: VIP task priority, set by FPSGO and the video
+# codec's helper below.
+vip_engine.ko
+# Needs vip_engine (set_task_priority): optional helpers of the video codec
+# drivers (thread priority, group-aware scheduling). mtk-vcodec-dec and
+# mtk-vcodec-enc do not link to it and run without it.
+mtk-vcodec-sys-api.ko

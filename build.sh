@@ -35,7 +35,9 @@ fi
 # The second stage modules: system_dlkm and vendor_dlkm as on stock, in the
 # Halium overlay store, for the Android container's init.insmod.sh; and
 # gpu-sched and panfrost for the panfrost GPU mode (t70pro-gpu-mode), outside
-# both, loaded only by /usr/libexec/t70pro/gpu-panfrost.
+# both, loaded only by /usr/libexec/t70pro/gpu-panfrost, with that mode's
+# vendor_dlkm lists for the container (without the MediaTek GPU stack,
+# modules/panfrost.vendor_dlkm.exclude), bound by gpu-panfrost-android.
 python3 -I "$here/tools/dlkm-modules.py" "$dist" "$here/overlay/system/usr/share/halium-overlay" \
     "$here/overlay/system/usr/lib/t70pro/panfrost"
 
