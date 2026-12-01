@@ -1,0 +1,18 @@
+# lmkd.rc for the T70's Halium container.
+#
+# Ubuntu Touch keeps Android's low memory killer off: init.disabled.rc
+# defines the lmkd service as disabled, and it is parsed first. Android's own
+# lmkd.rc would then only add property triggers that run the binary outside
+# the service:
+#
+#   on property:sys.boot_completed=1
+#       exec_background /system/bin/lmkd --boot_completed
+#   on property:lmkd.reinit=1
+#       exec_background /system/bin/lmkd --reinit
+#
+# In the container both abort in libmemevents' static constructor (the
+# memevents BPF programs are not loaded here), once per boot. Seen on
+# 2026-12-02, the first boot that recorded crash dumps: SIGABRT of
+# "/system/bin/lmkd --boot_completed" in coredumpctl.
+#
+# This file replaces Android's, so nothing starts lmkd.
