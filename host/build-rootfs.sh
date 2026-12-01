@@ -46,6 +46,15 @@
 #   (vulkaninfo), libdrm-tests (modetest), drm-info
 #                                    the panfrost GPU mode's tests
 #                                    (/usr/libexec/t70pro/gpu-panfrost-test)
+#   mir-platform-graphics-gbm-kms, mir-platform-graphics-atomic-kms
+#                                    Mir 2's KMS display platforms
+#                                    (-gbm-kms23, -atomic-kms23) with its
+#                                    evdev input platform (-input-evdev10),
+#                                    for graphics mode K, where Lomiri drives
+#                                    the display itself (overlay
+#                                    usr/libexec/t70pro/gfx-mode); mode H
+#                                    names its platforms so Mir does not
+#                                    probe these (usr/share/t70pro/gfx-mode-hwc.env)
 #
 # The recipe adds the locales whose Lomiri translation is at least 70% done;
 # T70_EXTRA_LOCALES (comma separated, default ko_KR) adds more whatever
@@ -72,7 +81,8 @@ extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     t70pro-fonts wl-clipboard xclip t70pro-input
     systemd-coredump systemd-resolved deviceinfo-tools t70pro-widevine
     swapspace
-    kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools libdrm-tests drm-info)
+    kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools libdrm-tests drm-info
+    mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
     ubuntu-touch/ubuntu-touch-android9plus-rootfs.yaml)

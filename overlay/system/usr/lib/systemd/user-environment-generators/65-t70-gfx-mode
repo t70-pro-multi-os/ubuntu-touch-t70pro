@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The user manager's environment for this boot's graphics mode
+# (/usr/libexec/t70pro/gfx-mode): /usr/share/t70pro/gfx-mode-kms.env or
+# gfx-mode-hwc.env, without comments.
+mode=$(/usr/libexec/t70pro/gfx-mode)
+grep -Ev '^[[:space:]]*(#|$)' "/usr/share/t70pro/gfx-mode-$mode.env"
+exit 0

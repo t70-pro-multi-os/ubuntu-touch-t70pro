@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Graphics mode K: the user session t70-kms-session.service runs, as lightdm
+# runs it in mode H for the autologin user (52-ubuntu-touch.conf,
+# ubuntu-touch.desktop).
+#
+# lightdm sets LANGUAGE (and GDM_LANG) to the user's AccountsService
+# language (seat.c configure_session); LANG comes from pam_env as with
+# lightdm. Then the session command of ubuntu-touch.desktop, which lightdm's
+# wrapper (ubuntu-touch-lightdm-session) runs directly for Mir sessions.
+set -u
+language=$(timeout 10 gdbus call --system --dest org.freedesktop.Accounts \
+    --object-path "/org/freedesktop/Accounts/User$(id -u)" \
+    --method org.freedesktop.DBus.Properties.Get org.freedesktop.Accounts.User Language \
+    2>/dev/null | cut -d\' -f2)
+if [ -n "$language" ]; then
+    export LANGUAGE="$language" GDM_LANG="$language"
+fi
+exec /usr/bin/ubuntu-touch-session

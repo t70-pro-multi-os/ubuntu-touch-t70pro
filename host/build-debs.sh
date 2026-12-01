@@ -330,7 +330,9 @@ fetch() {
 # install_mir2_dev: this Mir 2's libraries and development packages in the
 # chroot, from this run or from an earlier run's repository. qtmir builds
 # against them: it reads a pen's state through miroil, whose headers and
-# EventInfo this Mir changes, and uses the client buffer pass-through header.
+# EventInfo this Mir changes, and uses the client buffer pass-through header;
+# its system compositor services use the server's internal headers
+# (libmirserver-internal-dev, which needs this Mir's libmirserver exactly).
 install_mir2_dev() {
     [ -d "$work/mir-packaging" ] ||
         fetch mir2-packaging "$mir_packaging_url" "$mir_packaging_rev" "$work/mir-packaging"
@@ -338,7 +340,8 @@ install_mir2_dev() {
     v=$(dpkg-parsechangelog -l "$work/mir-packaging/debian/changelog" -S Version)
     for p in libmircore2t64 libmircommon12 libmirplatform34 libmirserver67 libmiral7 libmiroil9 \
              libmirwayland6 libmirwayland-bin libmircore-dev libmircommon-dev libmirplatform-dev \
-             libmirserver-dev libmiral-dev libmiroil-dev libmirwayland-dev mir-renderer-gl-dev; do
+             libmirserver-dev libmirserver-internal-dev libmiral-dev libmiroil-dev libmirwayland-dev \
+             mir-renderer-gl-dev; do
         f=""
         for d in "$work" "$repo"; do
             for a in arm64 all; do

@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The graphics mode of this boot:
+#   gfx-mode            prints "kms" or "hwc"
+#   gfx-mode is MODE    exit status 0 if this boot runs MODE, 1 otherwise
+#
+# hwc (mode H, the default): mali_kbase and Android's hardware composer;
+#     lightdm starts lomiri-system-compositor (Mir 1, android platform) and
+#     Lomiri runs nested in it (Mir 2, mir:wayland).
+# kms (mode K): panfrost and the mediatek DRM card through KMS; Lomiri's own
+#     Mir 2 server drives the display (mir:gbm-kms, mir:evdev-input) and
+#     qtmir provides lomiri-system-compositor's D-Bus services;
+#     t70-kms-session.service starts the session instead of lightdm.
+#
+# The boot-time mode switch writes the mode to /run/t70pro/gfx-mode: one
+# line, "kms" for mode K, before display-manager.service and
+# t70-kms-session.service start (and before the first user manager, whose
+# environment 65-t70-gfx-mode chooses). Anything else, or no file, is
+# mode H, so a boot without the switch is the boot it was before.
+state=/run/t70pro/gfx-mode
+mode=hwc
+if [ -r "$state" ] && [ "$(head -n 1 "$state" | tr -d '[:space:]')" = kms ]; then
+    mode=kms
+fi
+case "${1:-}" in
+"")
+    echo "$mode" ;;
+is)
+    [ "$mode" = "${2:?gfx-mode is kms|hwc}" ] ;;
+*)
+    echo "usage: gfx-mode [is kms|hwc]" >&2
+    exit 2 ;;
+esac

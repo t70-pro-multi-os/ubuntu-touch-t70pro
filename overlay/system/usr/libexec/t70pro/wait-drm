@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Graphics mode K: wait until the display card and the GPU's render node are
+# there, as udev announced them:
+#   wait-drm [seconds, default 30]
+# Android's init loads the second-stage modules (mediatek_drm_v1, panfrost)
+# in the container. The display card is the DRM card with a connector
+# (card*-DSI-1, the panel); panfrost's card has none, only a render node,
+# which Mir's KMS platforms need for GL (they refuse llvmpipe).
+set -eu
+limit=${1:-30}
+
+have_display_card() {
+    for connector in /sys/class/drm/card[0-9]*-*; do
+        [ -e "$connector" ] && return 0
+    done
+    return 1
+}
+
+have_render_node() {
+    for node in /dev/dri/renderD*; do
+        [ -e "$node" ] && return 0
+    done
+    return 1
+}
+
+tries=$((limit * 5))
+while ! { have_display_card && have_render_node; }; do
+    tries=$((tries - 1))
+    if [ "$tries" -le 0 ]; then
+        echo "no display card with a connector and render node after ${limit}s:" \
+            "$(ls /sys/class/drm 2>&1 | tr '\n' ' ')" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
+# logind hands the devices to the session only once udev has tagged them for
+# seat0.
+udevadm settle --timeout=10 || true
