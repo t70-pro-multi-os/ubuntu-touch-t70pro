@@ -128,6 +128,15 @@ EOF
 else
     mask lxc-android-config.service waydroid-container.service device-hacks.service \
         bluebinder.service
+    # udev's coldplug, which Ubuntu Touch leaves to the container's ueventd:
+    # systemd-udev-trigger.service only checks that the container or
+    # systemd-udev-trigger-real.service ran, and the latter starts only when
+    # the container fails. With the container masked neither runs, the check
+    # fails and nothing is coldplugged: devices that were there before udevd
+    # (first-stage modules) keep the initrd's records, without seat tags.
+    mkdir -p "$early/sysinit.target.wants"
+    ln -sf /usr/lib/systemd/system/systemd-udev-trigger-real.service \
+        "$early/sysinit.target.wants/systemd-udev-trigger-real.service"
 fi
 if [ "$session" = headless ]; then
     mask lightdm.service repowerd.service sleep.target \
