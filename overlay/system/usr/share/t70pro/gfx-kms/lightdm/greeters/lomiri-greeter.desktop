@@ -1,0 +1,12 @@
+# Graphics mode K: /usr/share/lightdm/greeters/lomiri-greeter.desktop as a
+# Wayland session, found first through 50-t70-gfx-kms.conf's
+# greeters-directory. The same greeter (lomiri-greeter-wrapper, Lomiri in
+# greeter mode) with the environment that makes its Mir server drive the
+# display (kms-greeter); mode H's runs nested in lomiri-system-compositor.
+[Desktop Entry]
+Type=Application
+Name=Lomiri Greeter
+Comment=The converged Lomiri shell's Greeter
+Exec=/usr/libexec/t70pro/kms-greeter /usr/bin/lomiri-greeter-wrapper /usr/bin/lomiri --mode=greeter
+X-LightDM-Session-Type=wayland
+X-Lomiri-Touch=true

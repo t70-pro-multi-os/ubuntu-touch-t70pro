@@ -24,8 +24,10 @@
 # - t70pro-gpu-panfrost.service loads gpu-sched and panfrost.
 # - session headless: lightdm (Lomiri), repowerd and the sleep targets are
 #   masked; the tablet stays awake and is reached over USB (adb or ssh).
-#   session lomiri: t70-kms-session.service runs Lomiri's own session on KMS
-#   (lightdm skips itself when gfx-mode is kms).
+#   session lomiri: lightdm starts the session as in mode H, on a local seat
+#   where Lomiri's own Mir server drives the display (KMS): the drop-in
+#   /usr/share/t70pro/gfx-kms/lightdm.service.conf, without the drop-in that
+#   makes lightdm require the container and wait for its composer.
 # - gpu-test run: t70pro-gpu-test.service runs the GPU tests after the load;
 #   run-reboot then restarts the tablet if the next boot is kbase again
 #   (panfrost-once), for an unattended round.
@@ -80,11 +82,18 @@ mask() {
 # and hold multi-user.target.
 mask lxc-android-config.service waydroid-container.service device-hacks.service bluebinder.service
 if [ "$session" = headless ]; then
-    mask lightdm.service t70-kms-session.service repowerd.service sleep.target \
+    mask lightdm.service repowerd.service sleep.target \
         suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+else
+    # lightdm in graphics mode K: mask the port's drop-in that requires the
+    # Android container and waits for its composer (same name, higher
+    # priority), and add the mode K one (its XDG_CONFIG_DIRS selects
+    # /usr/share/t70pro/gfx-kms/xdg/lightdm/lightdm.conf.d).
+    mkdir -p "$early/lightdm.service.d" "$normal/lightdm.service.d"
+    ln -sf /dev/null "$early/lightdm.service.d/20-t70-hwcomposer.conf"
+    ln -sf /usr/share/t70pro/gfx-kms/lightdm.service.conf \
+        "$normal/lightdm.service.d/30-t70-gfx-kms.conf"
 fi
-# session lomiri: lightdm skips itself (lightdm.service.d/10-t70-gfx-mode.conf,
-# gfx-mode kms) and t70-kms-session.service starts Lomiri on KMS.
 
 mkdir -p "$normal/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/t70pro-gpu-panfrost.service \

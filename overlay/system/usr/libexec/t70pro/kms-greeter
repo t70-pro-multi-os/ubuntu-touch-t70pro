@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Graphics mode K: the lightdm greeter's command
+# (/usr/share/t70pro/gfx-kms/lightdm/greeters/lomiri-greeter.desktop):
+#   kms-greeter COMMAND [ARG...]
+#
+# lightdm runs the greeter in the greeter user's seat0 session, not as a
+# systemd user unit, so it does not get the user manager's environment that
+# 65-t70-gfx-mode gives Lomiri in the user session. Export the same
+# variables (/usr/share/t70pro/gfx-mode-kms.env: Mir's KMS display and evdev
+# input platforms, logind as the console, Mesa's EGL) and run COMMAND, the
+# greeter of mode H (lomiri-greeter-wrapper, Lomiri in greeter mode).
+set -eu
+env_file=/usr/share/t70pro/gfx-mode-kms.env
+[ "$#" -gt 0 ] || { echo "usage: kms-greeter COMMAND [ARG...]" >&2; exit 2; }
+# KEY=VALUE lines without quoting, as 65-t70-gfx-mode passes them to systemd.
+vars=$(grep -Ev '^[[:space:]]*(#|$)' "$env_file")
+set -f
+for assignment in $vars; do
+    export "$assignment"
+done
+set +f
+exec "$@"

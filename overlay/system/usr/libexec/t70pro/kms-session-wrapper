@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Graphics mode K: lightdm's session-wrapper
+# (/usr/share/t70pro/gfx-kms/xdg/lightdm/lightdm.conf.d/50-t70-gfx-kms.conf).
+#
+# Mode H's wrapper, ubuntu-touch-lightdm-session, runs the command of a Mir
+# session (MIR_SOCKET or MIR_SERVER_HOST_SOCKET set by lightdm's unity seat)
+# directly and anything else through lightdm-session, an X session's setup
+# (profiles, X resources and keymaps, Xsession.d). The ubuntu-touch session
+# is a Wayland session in mode K only because lightdm's local seat has no Mir
+# session without lomiri-system-compositor, so run it as mode H does.
+[ "$#" -gt 0 ] || { echo "usage: kms-session-wrapper COMMAND [ARG...]" >&2; exit 2; }
+exec "$@"

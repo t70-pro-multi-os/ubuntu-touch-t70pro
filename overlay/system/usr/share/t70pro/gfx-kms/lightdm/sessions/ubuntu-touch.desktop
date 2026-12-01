@@ -1,0 +1,13 @@
+# Graphics mode K: /usr/share/lightdm/sessions/ubuntu-touch.desktop as a
+# Wayland session, found first through 50-t70-gfx-kms.conf's
+# sessions-directory. Mode H's is a Mir session, which lightdm runs inside
+# lomiri-system-compositor; Lomiri itself is a systemd user service in both
+# (ubuntu-touch-session, lomiri-full-greeter.service), and in mode K it
+# drives the display through Mir's KMS platform (65-t70-gfx-mode).
+[Desktop Entry]
+Name=Ubuntu Touch
+Exec=ubuntu-touch-session
+TryExec=ubuntu-touch-session
+Type=Application
+DesktopNames=Lomiri
+X-LightDM-Session-Type=wayland

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Graphics mode K: wait until the display card and the GPU's render node are
-# there, as udev announced them:
+# there, as udev announced them, before lightdm starts
+# (/usr/share/t70pro/gfx-kms/lightdm.service.conf):
 #   wait-drm [seconds, default 30]
 # Android's init loads the second-stage modules (mediatek_drm_v1, panfrost)
 # in the container. The display card is the DRM card with a connector

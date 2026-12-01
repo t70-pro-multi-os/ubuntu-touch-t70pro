@@ -9,14 +9,16 @@
 #     Lomiri runs nested in it (Mir 2, mir:wayland).
 # kms (mode K): panfrost and the mediatek DRM card through KMS; Lomiri's own
 #     Mir 2 server drives the display (mir:gbm-kms, mir:evdev-input) and
-#     qtmir provides lomiri-system-compositor's D-Bus services;
-#     t70-kms-session.service starts the session instead of lightdm.
+#     qtmir provides lomiri-system-compositor's D-Bus services; lightdm
+#     starts the same autologin session or greeter on a local seat, as
+#     Wayland sessions on their own VTs (/usr/share/t70pro/gfx-kms, which the
+#     t70pro-gpu-mode generator gives lightdm in this mode).
 #
 # The boot-time mode switch writes the mode to /run/t70pro/gfx-mode: one
-# line, "kms" for mode K, before display-manager.service and
-# t70-kms-session.service start (and before the first user manager, whose
-# environment 65-t70-gfx-mode chooses). Anything else, or no file, is
-# mode H, so a boot without the switch is the boot it was before.
+# line, "kms" for mode K, before display-manager.service starts (and before
+# the first user manager, whose environment 65-t70-gfx-mode chooses).
+# Anything else, or no file, is mode H, so a boot without the switch is the
+# boot it was before.
 state=/run/t70pro/gfx-mode
 mode=hwc
 if [ -r "$state" ] && [ "$(head -n 1 "$state" | tr -d '[:space:]')" = kms ]; then
