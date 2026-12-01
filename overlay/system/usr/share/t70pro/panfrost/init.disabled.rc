@@ -28,6 +28,15 @@ service vender.mediatek.hardware.pq_aidl-default /vendor/bin/hw/vendor.mediatek.
 # buffers and Waydroid need it. Its vendor definition restarts the composer
 # when it restarts; that reaches the invalid path above and does nothing.
 # An image without ged_ge.ko gets init.disabled.allocator.rc added too.
+#
+# The allocator gives a buffer that only the GPU renders to and reads (a
+# render target that is not for the composer) a compressed layout, AFBC,
+# because /vendor/etc/gralloc/gpu.xml says the GPU reads and writes it: true
+# of the Mali driver kit, which this mode does not run. The vendor's own
+# switch makes every buffer a plain one, which Mesa's panfrost, the display
+# and the CPU all take. It is read when the allocator starts.
+on init
+    setprop ro.vendor.debug.gpud.gralloc.fbc.disable 1
 
 # MediaTek's service for the Mali driver (started only with
 # ro.vendor.mtk.gpu.service=1, which the T70 Pro does not set).

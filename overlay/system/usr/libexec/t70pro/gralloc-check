@@ -14,7 +14,8 @@ tools/dlkm-modules.py and modules/panfrost.vendor_dlkm.add). It shows
   its id, a write and a read of two regions;
 - test allocations through libhybris' libgralloc (Android's libui, the
   allocator service over binder and the vendor mapper in this process), each
-  in a process of its own with a time limit: plain RGBA with a CPU lock, the
+  in a process of its own with a time limit: RGBA with a CPU lock, for the
+  composer and as a GPU-only render target (plain or compressed), the
   formats video decoders ask for, and protected buffers. For each buffer: the
   three files of its handle (the GE file, the dma-buf with the heap it came
   from, the shared metadata), the buffer's GE id as the allocator stored it in
@@ -68,6 +69,8 @@ CASES = (
     ("RGBA_8888, CPU and GPU texture", 256, 256, 1, CPU_READ | CPU_WRITE | GPU_TEXTURE, True, True),
     ("RGBA_8888, GPU render target and composer", 1280, 800, 1,
      GPU_TEXTURE | GPU_RENDER | COMPOSER, False, True),
+    # Not for the composer: the one the allocator may compress (AFBC).
+    ("RGBA_8888, GPU render target only", 1920, 1080, 1, GPU_TEXTURE | GPU_RENDER, False, True),
     ("YV12, CPU", 640, 480, 0x32315659, CPU_READ | CPU_WRITE | GPU_TEXTURE, True, False),
     ("YCbCr_420_888, video decoder", 1920, 1088, 0x23, VIDEO_DECODER | SHOWN, False, False),
     ("YCbCr_420_888, video decoder and CPU", 1920, 1088, 0x23,
@@ -419,6 +422,13 @@ def allocations():
                 else f"the handle's word at 0x108 is {out.get('handle id')}")
         result("OK", f"{name}: heap {files[1]['heap'] or '?'}, gralloc_extra id {out['ged id']}"
                f" ({same})")
+        size = out["fields"].get("bytes")
+        if fmt == 1 and size is not None:
+            # A panfrost boot turns compression off (init.disabled.rc of
+            # /usr/share/t70pro/panfrost); kbase leaves it to the Mali kit.
+            say(f"       {size} bytes: " + ("the plain layout" if size == width * height * 4 else
+                                              f"not the plain {width * height * 4}, a compressed"
+                                              " layout (AFBC)"))
         if lock:
             locked = out.get("lock") == 0 and out.get("memory") and out.get("unlock") == 0
             result("OK" if locked else bad,
