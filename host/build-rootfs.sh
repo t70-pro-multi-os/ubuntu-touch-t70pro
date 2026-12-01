@@ -6,14 +6,14 @@
 #   host/build-rootfs.sh <output directory> <package repository> [debos options...]
 # Writes ubuntu-touch-android9plus-rootfs-arm64.tar.gz there. The package
 # repository is host/build-debs.sh's: the T70's repowerd, libhybris and
-# t70pro-vulkan, which the recipe pins above the UBports repository
-# (local_apt_repo) and installs (extra_packages for t70pro-vulkan, which no
+# hybris-vulkan, which the recipe pins above the UBports repository
+# (local_apt_repo) and installs (extra_packages for hybris-vulkan, which no
 # Ubuntu Touch package pulls in). Extra apt repositories go in as debos
 # -t additional_apt_repos:...
 #
 # Packages nothing in Ubuntu Touch pulls in (extra_packages, installed
 # with --no-install-recommends):
-#   t70pro-vulkan                    the Vulkan loader and Mali wrapper ICD
+#   hybris-vulkan                    the Vulkan loader and Mali wrapper ICD
 #   lomiri-keyboard-dict-ko          Korean word prediction
 #   lomiri-system-settings-extras    System Settings pages (Keyboard, ...)
 #   flatpak, xdg-desktop-portal, xdg-desktop-portal-gtk
@@ -27,16 +27,16 @@
 #                                    read-only; apt cannot install there) nor
 #                                    fwupd (no firmware updates from the OS)
 #   libfuse2t64                      the FUSE 2 library AppImages mount with
-#   t70pro-appimage                  AppImages in the app list
+#   lomiri-appimage                  AppImages in the app list
 #   xdg-utils                        xdg-open and xdg-mime for desktop programs
-#   t70pro-fonts                     the CJK, Nanum and colour emoji fontconfig rules
+#   ubuntu-touch-korean              the CJK, Nanum and colour emoji fontconfig rules,
+#                                    and fcitx5 Hangul for hardware keyboards
 #   wl-clipboard, xclip              the clipboard from the command line
-#   t70pro-input                     fcitx5 Hangul for hardware keyboards
 #   systemd-coredump                 crash dumps (coredumpctl)
 #   deviceinfo-tools                 device-info, which the Waydroid session reads
 #                                    WaydroidNativeRotation with
-#   t70pro-widevine                  Widevine for Firefox (fetched from Google
-#                                    when the user runs t70pro-widevine install)
+#   widevine-arm64                   Widevine for Firefox (fetched from Google
+#                                    when the user runs widevine-arm64 install)
 #   systemd-resolved                 per-link and split DNS: NetworkManager
 #                                    hands DNS to it (overlay
 #                                    etc/NetworkManager/conf.d/90-t70pro-dns-resolved.conf),
@@ -74,12 +74,12 @@ git -C "$work" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$work" fetch -
 git -C "$work" checkout -q --detach "$rev"
 mkdir -p "$out"
 cd "$work"
-extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-extras
+extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-extras
     flatpak xdg-desktop-portal xdg-desktop-portal-gtk
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
-    libfuse2t64 t70pro-appimage xdg-utils
-    t70pro-fonts wl-clipboard xclip t70pro-input
-    systemd-coredump systemd-resolved deviceinfo-tools t70pro-widevine
+    libfuse2t64 lomiri-appimage xdg-utils
+    ubuntu-touch-korean wl-clipboard xclip
+    systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64
     swapspace
     kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools libdrm-tests drm-info
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)

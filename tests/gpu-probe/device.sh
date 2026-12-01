@@ -7,7 +7,7 @@
 # What it shows:
 #  - whether the session has the libhybris TLS setup (libtls-padding preload,
 #    surplus static TLS);
-#  - the Vulkan device the t70pro-vulkan ICD gives (installed, and the
+#  - the Vulkan device the hybris-vulkan ICD gives (installed, and the
 #    candidate in the bundle if there is one), the features Zink checks, and
 #    whether its Wayland and X11 swapchains work (a role-less wl_surface and
 #    an unmapped X window: never shown);
@@ -48,7 +48,7 @@ h "session"
 echo "LD_PRELOAD=$LD_PRELOAD"
 echo "GLIBC_TUNABLES=$GLIBC_TUNABLES"
 echo "LIBGL_KOPPER_DRI2=${LIBGL_KOPPER_DRI2:-(unset)} WAYLAND_DISPLAY=$WAYLAND_DISPLAY DISPLAY=$DISPLAY"
-dpkg-query -W -f='${Package} ${Version}\n' t70pro-vulkan libgl1-mesa-dri libgtk-4-1 libhybris xwayland 2>/dev/null
+dpkg-query -W -f='${Package} ${Version}\n' hybris-vulkan libgl1-mesa-dri libgtk-4-1 libhybris xwayland 2>/dev/null
 
 h "Vulkan: installed ICD"
 run env -u DISPLAY -u WAYLAND_DISPLAY "$B/bin/vulkaninfo" --summary

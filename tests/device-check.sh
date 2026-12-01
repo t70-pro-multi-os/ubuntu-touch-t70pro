@@ -9,7 +9,7 @@ h() { echo; echo "== $*"; }
 h build
 uname -r; cat /proc/version | cut -c1-120
 dpkg-query -W -f='${Package} ${Version}\n' lomiri lomiri-system-settings lomiri-keyboard libmirserver67 \
-    lomiri-app-launch lomiri-url-dispatcher t70pro-input t70pro-appimage systemd-coredump fonts-noto-cjk 2>/dev/null
+    lomiri-app-launch lomiri-url-dispatcher ubuntu-touch-korean lomiri-appimage systemd-coredump fonts-noto-cjk 2>/dev/null
 
 h "kernel: ACLs on /dev (YubiKey access) and Waydroid binder devices"
 zcat /proc/config.gz 2>/dev/null | grep -E "TMPFS_POSIX_ACL|ANDROID_BINDER_DEVICES" || echo "(no /proc/config.gz)"

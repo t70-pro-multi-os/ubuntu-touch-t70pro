@@ -23,8 +23,9 @@
 #                  call only lomiri-system-compositor's overlay planes use);
 #                  the 26.04-1.x archive still serves the 2026-10-13 build,
 #                  with which QtWebEngine falls back to llvmpipe
-#   t70pro-vulkan  lexia/t70pro-vulkan: the Khronos Vulkan loader and the
-#                  Mali wrapper ICD, for X11 programs as well as Wayland ones
+#   hybris-vulkan  t70-pro-multi-os/hybris-vulkan: the Khronos Vulkan loader
+#                  and the libhybris (Mali) wrapper ICD, for X11 programs as
+#                  well as Wayland ones
 #   lomiri-telephony-service
 #                  lexia/t70pro-lomiri-telephony-service: upstream with calls
 #                  routed to the speaker when the sink has no earpiece port;
@@ -135,10 +136,10 @@
 #                  context that earlier provisioning left empty removed, so
 #                  oFono provisions it again. The MMS context had no APN,
 #                  MMSC or proxy, and MMS never downloaded
-#   t70pro-appimage
-#                  lexia/t70pro-appimage: app list entries for AppImages in
+#   lomiri-appimage
+#                  t70-pro-multi-os/Appimage: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
-#                  and t70-appimage-run, which makes them executable
+#                  and lomiri-appimage-run, which makes them executable
 #   filemanager    the File Manager click from t70-pro-multi-os/lomiri-filemanager-app
 #                  (upstream main, Qt 5), in place of the OpenStore's 1.1.4: it
 #                  finds removable media where Ubuntu 26.04's udisks2 mounts
@@ -161,7 +162,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -175,8 +176,8 @@ libhybris_packaging_url=https://github.com/t70-pro-multi-os/libhybris-packaging.
 libhybris_packaging_rev=75f0a5a30353a038f5f8b62b4e8c9047056a9192
 libhybris_url=https://github.com/libhybris/libhybris.git
 libhybris_rev=7079712a42ea2754adf747e70c6cc75764c8596e
-vulkan_url=https://github.com/t70-pro-multi-os/t70pro-vulkan.git
-vulkan_rev=e4851de2911ac9b3f87f0508e0afaf51a086bf78
+vulkan_url=https://github.com/t70-pro-multi-os/hybris-vulkan.git
+vulkan_rev=f20209a7cb050c8527a68797b1da8305f11633b1
 telephony_url=https://github.com/t70-pro-multi-os/lomiri-telephony-service.git
 telephony_rev=9f9a0dfd8296c1ff5d21f97c61ae023cf8f9b361
 padroid_packaging_url=https://github.com/t70-pro-multi-os/pulseaudio-modules-droid-packaging.git
@@ -221,8 +222,6 @@ lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notification
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
 qtmir_rev=087f7faca370835a10943dfd49da975edee39013
-input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
-input_rev=dc2d3ee32e1fe94d515008f01852262f9bda80ad
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
@@ -231,18 +230,18 @@ waydroid_packaging_rev=6cf3fc59917c35603965b930cf16b98e5a3b1991
 # fixed (UBports' 26.04 build is from May 2026), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
 waydroid_sensors_rev=552a532634f523860c82c36d83f4d4ce64ff6333
-widevine_url=https://github.com/t70-pro-multi-os/t70pro-widevine.git
-widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
-fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
-fonts_rev=e433dd33781021b8f80640dd8496ae46b0905bef
+widevine_url=https://github.com/t70-pro-multi-os/widevine-arm64.git
+widevine_rev=02b9fd4c6665b3ae2f8e96edf64afcc4aa7bd9f2
+korean_url=https://github.com/t70-pro-multi-os/ubuntu-touch-korean.git
+korean_rev=c665b5128d97d9c145f8cfe6842bcc36badbb1b9
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=5b1b2e094d852a95477a076c6669040e86b1d632
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=66f6c41307d54197b79d075b3402c96edd27f2e0
 apndb_plugin_url=https://github.com/t70-pro-multi-os/ofono-apndb-plugin.git
 apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
-appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
-appimage_rev=d070b3a58b11089873c6c1349b8a5265eb64a5ed
+appimage_url=https://github.com/t70-pro-multi-os/Appimage.git
+appimage_rev=fd9dd3fd72361bdd910d37fe0468864be21a0526
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
 # packaging plus the input method fixes, client buffer pass-through to
 # lomiri-system-compositor, scaled with its wp_viewporter (4001-4003; off unless
@@ -260,7 +259,7 @@ mir_packaging_rev=9a79ba84c68de678cb1d88c8c928c201a7d9cc80
 mir1_url=https://github.com/canonical/mir.git
 mir1_rev=4da92331904248aae5a940403dfad43711a1df9a
 mir1_packaging_url=https://github.com/t70-pro-multi-os/mir1-packaging.git
-mir1_packaging_rev=5cd4047a1067bf0c1c9ccf7874ec25a19c086845
+mir1_packaging_rev=97201f1875bd2558c344ead1cdee1ce8a10cc2e2
 maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
 maliit_rev=386872f00fdce16a691c49503e8402497f03785f
 lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
@@ -444,12 +443,9 @@ for p in "${packages[@]}"; do
             fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
             install_mir2_dev
             build qtmir nocheck ;;
-        t70pro-fonts)
-            fetch t70pro-fonts "$fonts_url" "$fonts_rev" "$work/t70pro-fonts"
-            build t70pro-fonts ;;
-        t70pro-input)
-            fetch t70pro-input "$input_url" "$input_rev" "$work/t70pro-input"
-            build t70pro-input ;;
+        ubuntu-touch-korean)
+            fetch ubuntu-touch-korean "$korean_url" "$korean_rev" "$work/ubuntu-touch-korean"
+            build ubuntu-touch-korean ;;
         waydroid)
             # Waydroid 1.6.3 (tag) with UBports' packaging and patch 0013:
             # the session tells Android how Lomiri turned the shell.
@@ -459,9 +455,9 @@ for p in "${packages[@]}"; do
             cp -a "$work/waydroid-packaging/debian" "$work/waydroid/"
             (cd "$work/waydroid" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build waydroid ;;
-        t70pro-widevine)
-            fetch t70pro-widevine "$widevine_url" "$widevine_rev" "$work/t70pro-widevine"
-            build t70pro-widevine ;;
+        widevine-arm64)
+            fetch widevine-arm64 "$widevine_url" "$widevine_rev" "$work/widevine-arm64"
+            build widevine-arm64 ;;
         waydroid-sensors)
             fetch waydroid-sensors "$waydroid_sensors_url" "$waydroid_sensors_rev" "$work/waydroid-sensors"
             build waydroid-sensors ;;
@@ -474,11 +470,11 @@ for p in "${packages[@]}"; do
         lomiri-notifications)
             fetch lomiri-notifications "$lomiri_notifications_url" "$lomiri_notifications_rev" "$work/lomiri-notifications"
             build lomiri-notifications ;;
-        t70pro-vulkan)
-            fetch t70pro-vulkan "$vulkan_url" "$vulkan_rev" "$work/t70pro-vulkan"
+        hybris-vulkan)
+            fetch hybris-vulkan "$vulkan_url" "$vulkan_rev" "$work/hybris-vulkan"
             # The loader, its headers and the wrapper's Mesa, pinned as submodules.
-            git -C "$work/t70pro-vulkan" submodule update -q --init --depth 1
-            build t70pro-vulkan ;;
+            git -C "$work/hybris-vulkan" submodule update -q --init --depth 1
+            build hybris-vulkan ;;
         lomiri-telephony-service)
             fetch t70pro-lomiri-telephony-service "$telephony_url" "$telephony_rev" "$work/lomiri-telephony-service"
             build lomiri-telephony-service ;;
@@ -563,9 +559,9 @@ for p in "${packages[@]}"; do
             # Native package: ofono-sailfish-apndb-plugin, which the rootfs
             # installs, and ofono-ubports-apndb-plugin.
             build ofono-apndb-plugin ;;
-        t70pro-appimage)
-            fetch t70pro-appimage "$appimage_url" "$appimage_rev" "$work/t70pro-appimage"
-            build t70pro-appimage ;;
+        lomiri-appimage)
+            fetch lomiri-appimage "$appimage_url" "$appimage_rev" "$work/lomiri-appimage"
+            build lomiri-appimage ;;
         filemanager)
             fetch lomiri-filemanager-app "$filemanager_url" "$filemanager_rev" "$work/filemanager"
             build_click filemanager "$filemanager_build_deps" -DQT_MAJOR_VERSION=5 ;;

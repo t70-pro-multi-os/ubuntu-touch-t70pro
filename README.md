@@ -19,7 +19,7 @@ at run time.
 | `deviceinfo` | Build and boot parameters for the build tools |
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
-| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, t70pro-vulkan, lomiri-telephony-service, pulseaudio-modules-droid, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
+| `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, hybris-vulkan, lomiri-telephony-service, pulseaudio-modules-droid, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
@@ -85,7 +85,7 @@ partitions at run time.
     display shared between surfaceless and default displays; without it
     QtWebEngine falls back to llvmpipe), which the 26.04-1.x archive does not
     ship yet.
-  - t70pro-vulkan: [t70pro-vulkan](https://github.com/t70-pro-multi-os/t70pro-vulkan),
+  - hybris-vulkan: [hybris-vulkan](https://github.com/t70-pro-multi-os/hybris-vulkan),
     the Khronos Vulkan loader diverted in place of libvulkan1-hybris's and the
     Termux Vulkan wrapper ported to libhybris as an ICD for the stock Mali
     driver, so that X11 programs get Vulkan too.
@@ -132,7 +132,7 @@ partitions at run time.
     branch `t70pro`, and [lomiri-system-settings-extras](https://github.com/t70-pro-multi-os/lomiri-system-settings-extras):
     the Settings app with the T70's pages and backends (app permissions,
     sound details, keyboard, battery and location options).
-  - [t70pro-appimage](https://github.com/t70-pro-multi-os/t70pro-appimage): AppImages in
+  - [lomiri-appimage](https://github.com/t70-pro-multi-os/Appimage): AppImages in
     `~/Applications` and `~/Downloads` show in the app list, read without
     running them.
   - File Manager: [lomiri-filemanager-app](https://github.com/t70-pro-multi-os/lomiri-filemanager-app)

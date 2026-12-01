@@ -156,7 +156,7 @@ Waydroid on the tablet: copy the channel to /home/phablet/waydroid-ota, then
 `sudo waydroid init -f -c file:///home/phablet/waydroid-ota/system -v file:///home/phablet/waydroid-ota/vendor -s GAPPS`
 (without `-s GAPPS` for the vanilla build).
 
-Firefox DRM video (Widevine L3): `t70pro-widevine install` on the tablet
+Firefox DRM video (Widevine L3): `widevine-arm64 install` on the tablet
 (package in the image); it fetches the module from Google and checks it.
 
 ## 6. Not in any repository

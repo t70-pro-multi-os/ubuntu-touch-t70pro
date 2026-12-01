@@ -4,7 +4,7 @@
 # tablet's libraries). Use a private copy of the build-debs chroot: this
 # installs the probes' build dependencies into it.
 #
-#   tests/gpu-probe/build.sh <chroot> <bundle dir> [t70pro-vulkan .deb]
+#   tests/gpu-probe/build.sh <chroot> <bundle dir> [hybris-vulkan .deb]
 #
 # The bundle gets the two probes built from this directory, glxinfo and
 # eglinfo (mesa-utils-bin) and vulkaninfo (vulkan-tools) taken out of the
