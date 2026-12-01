@@ -162,7 +162,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -212,6 +212,11 @@ mir_android2_url=https://github.com/t70-pro-multi-os/mir-android2-platform.git
 mir_android2_rev=3591d940efd82cc3954c754289223db5a39d4c76
 schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
 schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
+# Upstream main at the archive's commit (a694cdc) with the component status
+# connections of AsyncLoader and PageWrapper tied to the loader or wrapper
+# (the messaging app crashed at start when its bottom edge went away).
+lut_url=https://github.com/t70-pro-multi-os/lomiri-ui-toolkit.git
+lut_rev=1844a756c8885742d202cfa7b6b73b985407f930
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
 lomiri_rev=4feba056c9a3de35a388373cbe1574d32d684cd9
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
@@ -474,6 +479,12 @@ for p in "${packages[@]}"; do
         waydroid-sensors)
             fetch waydroid-sensors "$waydroid_sensors_url" "$waydroid_sensors_rev" "$work/waydroid-sensors"
             build waydroid-sensors ;;
+        lomiri-ui-toolkit)
+            fetch t70pro-lomiri-ui-toolkit "$lut_url" "$lut_rev" "$work/lomiri-ui-toolkit"
+            # The full suite needs Xvfb and takes long; the AsyncLoader,
+            # PageWrapper, BottomEdge, AdaptivePageLayout, PageStack and
+            # SplitView suites pass, run on their own. No documentation package.
+            build lomiri-ui-toolkit 'nocheck nodoc' 'nocheck nodoc' ;;
         lomiri)
             fetch lomiri "$lomiri_url" "$lomiri_rev" "$work/lomiri"
             # The full QML suite takes hours; the suites the T70 changes
