@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Wait until a Wayland compositor listens on the session's socket:
+#   wait-wayland [seconds, default 60]
+# $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY (wayland-0 when unset, as libwayland
+# does). The socket file alone is not enough: a compositor that exited or
+# crashed can leave it behind, and connect() then fails all the same.
+# /proc/net/unix lists a listening socket (flags 00010000) with its path only
+# while the compositor holds it.
+set -eu
+limit=${1:-60}
+display=${WAYLAND_DISPLAY:-wayland-0}
+case $display in
+/*) socket=$display ;;
+*) socket=${XDG_RUNTIME_DIR:?}/$display ;;
+esac
+
+listening() {
+    awk -v path="$socket" '$4 == "00010000" && $8 == path { found = 1 } END { exit !found }' /proc/net/unix
+}
+
+tries=$((limit * 5))
+while ! listening; do
+    tries=$((tries - 1))
+    if [ "$tries" -le 0 ]; then
+        echo "no Wayland compositor on $socket after ${limit}s" >&2
+        exit 1
+    fi
+    sleep 0.2
+done
