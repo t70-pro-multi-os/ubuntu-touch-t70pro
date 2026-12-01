@@ -71,6 +71,10 @@
 #   llvmpipe, and Mir then picks mir:egl-generic, which cannot draw to a KMS
 #   output (a black screen, "Failed to make EGL context current"). On the
 #   tablet the renderer is panfrost and Mir picks mir:gbm-kms by itself.
+#   And DEVICEINFO_DEVICE_NAME=T70Pro, so that the session and the greeter
+#   read the tablet's deviceinfo file (grid unit, orientation, XwaylandShm);
+#   libdeviceinfo finds it by an Android property of the vendor image, and
+#   without it takes its defaults.
 # - Kernel command line: systempart= names the copy's partition (the test
 #   disk has no super; tests/qemu-recovery.sh and qemu-boot.sh cover that
 #   path), systemd.mask= keeps out the Android container (no vendor hardware
@@ -278,6 +282,9 @@ PY
 # tests/qemu-kms.sh: llvmpipe stands in for the GPU; Mir's gbm-kms rendering
 # platform does not offer itself for it.
 MIR_SERVER_PLATFORM_RENDERING_LIBS=mir:gbm-kms
+# tests/qemu-kms.sh: the tablet's deviceinfo file. libdeviceinfo picks it by
+# an Android property of the vendor image, which QEMU does not have.
+DEVICEINFO_DEVICE_NAME=T70Pro
 EOF
 
     sudo mkdir -p "$root/etc/writable/t70pro" "$root/usr/lib/t70pro-vmtest" \
@@ -392,8 +399,11 @@ PY
 guest() {
     local state="$1"
     shift
-    ssh -q -i "$state/ssh_key" -p "$(cat "$state/ssh_port")" -o IdentitiesOnly=yes -o IdentityAgent=none \
-        -o StrictHostKeyChecking=no \
+    # The test's key only: an agent that holds other keys (it keeps each
+    # run's key where AddKeysToAgent is on) would offer those first, and sshd
+    # ends the connection after six.
+    ssh -q -i "$state/ssh_key" -p "$(cat "$state/ssh_port")" -o StrictHostKeyChecking=no \
+        -o IdentitiesOnly=yes -o IdentityAgent=none -o AddKeysToAgent=no \
         -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1 "$@"
 }
 
@@ -718,8 +728,8 @@ case "$cmd" in
     prepare) prepare "$(realpath -m "${2:?work directory}")" "${3:-}" ;;
     start) start "$(cd "${2:?work directory}" && pwd)" "${3:?state directory}" ;;
     ssh) state="${2:?state directory}"; shift 2; guest "$state" "$@" ;;
-    put) scp -q -i "${2:?state directory}/ssh_key" -P "$(cat "$2/ssh_port")" -o IdentitiesOnly=yes \
-            -o IdentityAgent=none -o StrictHostKeyChecking=no \
+    put) scp -q -i "${2:?state directory}/ssh_key" -P "$(cat "$2/ssh_port")" -o StrictHostKeyChecking=no \
+            -o IdentitiesOnly=yes -o IdentityAgent=none -o AddKeysToAgent=no \
             -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "${3:?file}" "root@127.0.0.1:${4:?guest path}" ;;
     shot) shot "${2:?state directory}" "${3:?PNG file}" ;;
     tap) touch_events "${2:?state directory}" tap "${3:?x}" "${4:?y}" ;;
