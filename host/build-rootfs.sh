@@ -43,9 +43,14 @@
 #                                    so Tailscale and VPN DNS work on the
 #                                    read-only root
 #   kmscube, glmark2-es2-drm, mesa-utils-bin (eglinfo), vulkan-tools
-#   (vulkaninfo), libdrm-tests (modetest), drm-info
+#   (vulkaninfo, vkcube), vkmark, libdrm-tests (modetest), drm-info
 #                                    the panfrost GPU mode's tests
 #                                    (/usr/libexec/t70pro/gpu-panfrost-test)
+#   mesa-vulkan-panvk-v9             PanVK, Vulkan on the Mali-G57 in graphics
+#                                    mode K (host/build-debs.sh); its manifest is
+#                                    outside the loader's search path and only
+#                                    mode K names it
+#                                    (usr/share/t70pro/gfx-mode-kms-vulkan.env)
 #   mir-platform-graphics-gbm-kms, mir-platform-graphics-atomic-kms
 #                                    Mir 2's KMS display platforms
 #                                    (-gbm-kms23, -atomic-kms23) with its
@@ -81,7 +86,8 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     ubuntu-touch-korean wl-clipboard xclip
     systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64
     swapspace
-    kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools libdrm-tests drm-info
+    kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools vkmark libdrm-tests drm-info
+    mesa-vulkan-panvk-v9
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
