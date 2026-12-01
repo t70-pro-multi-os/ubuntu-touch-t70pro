@@ -75,7 +75,10 @@ mask() {
     done
 }
 
-mask lxc-android-config.service waydroid-container.service
+# Units that wait for the container or its properties would never finish
+# (device-hacks polls Android's boot, bluebinder waits for the Bluetooth HAL)
+# and hold multi-user.target.
+mask lxc-android-config.service waydroid-container.service device-hacks.service bluebinder.service
 if [ "$session" = headless ]; then
     mask lightdm.service t70-kms-session.service repowerd.service sleep.target \
         suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

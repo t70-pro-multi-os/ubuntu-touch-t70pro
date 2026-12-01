@@ -4,7 +4,9 @@
 Description=T70 Pro: panfrost GPU tests
 Documentation=file:///usr/libexec/t70pro/gpu-panfrost-test
 Requires=t70pro-gpu-panfrost.service
-After=t70pro-gpu-panfrost.service multi-user.target
+# Not after multi-user.target: with the Android container off, units that
+# wait for it (device-hacks, bluebinder) would hold that target forever.
+After=t70pro-gpu-panfrost.service
 
 [Service]
 Type=oneshot
