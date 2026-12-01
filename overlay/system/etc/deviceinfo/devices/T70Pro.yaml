@@ -33,6 +33,14 @@ T70Pro:
   # curve (pulseaudio-modules-droid patch 3002; off without this argument).
   PulseaudioModulesDroid_ExtraCardArgs: "hw_volume=false rate=48000 output_fast=false config=/usr/share/t70-audio/audio_policy_configuration.xml mtk_gain_table=/vendor/etc/audio_param/PlaybackVolDigi_AudioParam.xml"
   FilesystemEncryption: true
+  # XwaylandShm: Lomiri's Xwayland wrapper (/usr/libexec/Xwayland.lomiri) adds
+  # -shm on a Halium device (one with /system/build.prop) unless this key is
+  # here; with -shm Xwayland has no glamor and no DRI3, and every X11 client,
+  # snaps included, draws with llvmpipe. false: the wrapper adds nothing.
+  # Graphics mode H, where libhybris' EGL cannot serve glamor, asks for -shm
+  # itself (usr/share/t70pro/gfx-mode-hwc.env, MIR_XWAYLAND_OPTION); in mode K
+  # Xwayland runs without it, on Mesa.
+  XwaylandShm: false
   # The rear LED is on flashlights_cp2155 (stock A: only that driver is bound;
   # the lm3643 in the device tree has none). Its flashlight_torch sysfs node
   # wants "type ct part status" and leaves duty and safety timeout unset, so
