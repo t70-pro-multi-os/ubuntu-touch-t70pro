@@ -24,8 +24,8 @@
 # - t70pro-gpu-panfrost.service loads gpu-sched and panfrost.
 # - session headless: lightdm (Lomiri), repowerd and the sleep targets are
 #   masked; the tablet stays awake and is reached over USB (adb or ssh).
-#   session lomiri: lightdm runs, without the drop-in that makes it wait for
-#   Android's composer; what it starts reads /run/t70pro/gfx-mode.
+#   session lomiri: t70-kms-session.service runs Lomiri's own session on KMS
+#   (lightdm skips itself when gfx-mode is kms).
 # - gpu-test run: t70pro-gpu-test.service runs the GPU tests after the load;
 #   run-reboot then restarts the tablet if the next boot is kbase again
 #   (panfrost-once), for an unattended round.
@@ -77,14 +77,11 @@ mask() {
 
 mask lxc-android-config.service waydroid-container.service
 if [ "$session" = headless ]; then
-    mask lightdm.service repowerd.service sleep.target suspend.target \
-        hibernate.target hybrid-sleep.target suspend-then-hibernate.target
-else
-    # The port's drop-in makes lightdm require the Android container and
-    # wait for its composer; mask the drop-in (same name, higher priority).
-    mkdir -p "$early/lightdm.service.d"
-    ln -sf /dev/null "$early/lightdm.service.d/20-t70-hwcomposer.conf"
+    mask lightdm.service t70-kms-session.service repowerd.service sleep.target \
+        suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
 fi
+# session lomiri: lightdm skips itself (lightdm.service.d/10-t70-gfx-mode.conf,
+# gfx-mode kms) and t70-kms-session.service starts Lomiri on KMS.
 
 mkdir -p "$normal/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/t70pro-gpu-panfrost.service \
