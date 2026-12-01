@@ -66,7 +66,8 @@ extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
     libfuse2t64 t70pro-appimage xdg-utils
     t70pro-fonts wl-clipboard xclip t70pro-input
-    systemd-coredump systemd-resolved deviceinfo-tools t70pro-widevine)
+    systemd-coredump systemd-resolved deviceinfo-tools t70pro-widevine
+    swapspace)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
     ubuntu-touch/ubuntu-touch-android9plus-rootfs.yaml)
