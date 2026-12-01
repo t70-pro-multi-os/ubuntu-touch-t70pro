@@ -1,0 +1,24 @@
+# The wired headset (MT6366 ACCDET; on the T70 Pro through the USB-C analog
+# audio switch, accdet tcpc = "type_c_port0" in t70pro.dts) reports plugging
+# as EV_SW switches (SW_HEADPHONE_INSERT, SW_MICROPHONE_INSERT) on the ALSA
+# jack of the mt6789-mt6366 card: an input device named "<card> Headset Jack"
+# with phys "ALSA" (mt6358_accdet_init, sound/core/jack.c). PulseAudio's
+# droid card has no switch class to read (no /sys/class/switch/h2w on the
+# GKI kernel) and falls back to that input device (droid-extevdev.c).
+#
+# PulseAudio runs as the session's user and opens /dev/input/event* one by
+# one until it finds that device; RC8p logged "failed to open
+# /dev/input/event0 for reading" (and event1). Give the user of the active
+# session on the seat (phablet, or lightdm while its greeter runs) access
+# to this one device, as 70-uaccess.rules does for sound devices: a logind
+# ACL that follows the session, whatever group the node gets (65-android.rules
+# sets android_input on "add" only; a "change" event leaves it at
+# 50-udev-default's input). The keypad, power key, touchscreen and pen keep
+# their root:android_input.
+#
+# by-id/t70pro-headset-jack is a fixed path to this device, for the droid
+# card's evdev_device argument once it is confirmed on the device (then
+# PulseAudio would open it alone instead of trying every input device).
+#
+# Before 71-seat.rules and 73-seat-late.rules, which act on TAG uaccess.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{phys}=="ALSA", ATTRS{name}=="*Headset Jack", TAG+="uaccess", SYMLINK+="input/by-id/t70pro-headset-jack"
