@@ -1,0 +1,106 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The panfrost GPU tests (GPU mode panfrost, after t70pro-gpu-panfrost.service
+# has loaded the driver). Run by t70pro-gpu-test.service when
+# /etc/writable/t70pro/gpu-test is "run" or "run-reboot", or by hand as root
+# (with Lomiri not running: kmscube and glmark2 need the DRM master).
+#
+# Each step's output goes to the boot's log directory
+# (/var/log/t70pro-gpu/latest) and is synced before the next step; result.txt
+# has one line per step. Every step has a time limit, and the kernel's
+# panfrost lines after each step go to its log, so a GPU fault or job
+# timeout shows which step caused it.
+#
+# Packages (extra_packages): kmscube, glmark2-es2-drm, mesa-utils-bin
+# (eglinfo), vulkan-tools (vulkaninfo), libdrm-tests (modetest), drm-info.
+# Mesa itself (mesa-libgallium: panfrost, and kmsro for the "mediatek" KMS
+# driver; libegl-mesa0, libgbm1) is in the rootfs already.
+#
+# With "run-reboot" the tablet restarts at the end, but only if the next boot
+# is kbase (panfrost-once): never into a loop of panfrost boots.
+set -u
+log=$(cat /run/t70pro/gpu-log 2> /dev/null)
+[ -n "$log" ] && [ -d "$log" ] || log=/var/log/t70pro-gpu/manual-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$log"
+result=$log/result.txt
+save() { sync -f "$result" 2> /dev/null || sync; }
+note() { echo "$*" | tee -a "$result"; echo "t70pro-gpu-test: $*" > /dev/kmsg 2> /dev/null; save; }
+
+grep -q '^panfrost ' /proc/modules || { note "FAIL panfrost not loaded"; exit 1; }
+
+# Mesa only: no libhybris paths, Mesa's EGL vendor, the GBM DRI backend.
+unset LD_LIBRARY_PATH LD_PRELOAD HYBRIS_LD_LIBRARY_PATH EGL_PLATFORM LIBGL_KOPPER_DRI2
+export XDG_RUNTIME_DIR=/run/t70pro/gpu-test-xdg
+mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+export GBM_BACKEND=dri
+mesa_json=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+[ -f "$mesa_json" ] && export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_json"
+
+# The KMS card is the one panfrost does not drive (MediaTek's "mediatek").
+kms=
+render=
+for c in /sys/class/drm/card[0-9]*; do
+    case "${c##*/}" in *-*) continue ;; esac
+    drv=$(basename "$(readlink "$c/device/driver")")
+    if [ "$drv" = panfrost ]; then
+        for r in "$c"/device/drm/renderD*; do render=/dev/dri/${r##*/}; done
+    elif [ -z "$kms" ]; then
+        kms=/dev/dri/${c##*/}
+    fi
+done
+note "KMS device ${kms:-none}, panfrost render node ${render:-none}"
+
+step() {
+    name=$1 limit=$2
+    shift 2
+    command -v "$1" > /dev/null || { note "SKIP $name: $1 not installed"; return; }
+    dmesg > "$log/.dmesg-before"
+    timeout -k 5 "$limit" "$@" > "$log/$name.txt" 2>&1
+    rc=$?
+    dmesg | grep -vxF -f "$log/.dmesg-before" | grep -iE "panfrost|13000000\.gpu|mfg|pd-?chk" \
+        > "$log/$name.kernel.txt"
+    faults=$(grep -ciE "fault|timeout|timed out|error" "$log/$name.kernel.txt")
+    case $rc in
+    0) note "OK   $name (kernel lines with faults or timeouts: $faults)" ;;
+    124|137) note "FAIL $name: no exit within ${limit}s (kernel: $faults)" ;;
+    *) note "FAIL $name: exit $rc (kernel: $faults)" ;;
+    esac
+}
+
+temps() {
+    for z in /sys/class/thermal/thermal_zone*; do
+        [ -r "$z/temp" ] && printf '%s=%s ' "$(cat "$z/type")" "$(cat "$z/temp")"
+    done
+    echo
+}
+note "temperatures before: $(temps)"
+step modetest 20 modetest -M mediatek -c
+step drm_info 20 drm_info
+step eglinfo 60 eglinfo -B
+step vulkaninfo 60 vulkaninfo --summary
+if [ -n "$kms" ]; then
+    count=
+    kmscube --help 2>&1 | grep -q -- '--count' && count="-c 600"
+    step kmscube 60 kmscube -D "$kms" $count
+    step glmark2-validate 600 glmark2-es2-drm --validate
+    step glmark2 1200 glmark2-es2-drm
+    grep -h "glmark2 Score" "$log/glmark2.txt" 2> /dev/null | tee -a "$result"
+else
+    note "SKIP kmscube, glmark2: no KMS device"
+fi
+note "temperatures after: $(temps)"
+rm -f "$log/.dmesg-before"
+dmesg > "$log/dmesg-after-tests.txt" 2>&1
+save
+
+if [ "$(cat /run/t70pro/gpu-test 2> /dev/null)" = run-reboot ]; then
+    if [ "$(head -n 1 /etc/writable/t70pro/gpu 2> /dev/null)" = kbase ]; then
+        note "tests done; restarting into kbase"
+        sleep 2
+        systemctl reboot
+    else
+        note "run-reboot ignored: the next boot is not kbase (use panfrost-once)"
+    fi
+fi
+exit 0

@@ -1,0 +1,5 @@
+# The panfrost GPU mode's modules (t70pro-gpu-mode), in load order: GKI
+# modules from CONFIG_DRM_PANFROST=m, installed by tools/dlkm-modules.py in
+# /usr/lib/t70pro/panfrost and loaded only by /usr/libexec/t70pro/gpu-panfrost.
+gpu-sched.ko
+panfrost.ko

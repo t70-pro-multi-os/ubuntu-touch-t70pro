@@ -1,0 +1,13 @@
+# Loads panfrost when the GPU mode is panfrost. Not enabled: the
+# t70pro-gpu-mode generator pulls it in for such boots only.
+[Unit]
+Description=T70 Pro: load panfrost (GPU mode panfrost)
+Documentation=file:///usr/libexec/t70pro/gpu-panfrost
+Requires=t70pro-gpu-mode.service
+After=t70pro-gpu-mode.service local-fs.target systemd-udev-trigger.service
+Before=lightdm.service display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/t70pro/gpu-panfrost

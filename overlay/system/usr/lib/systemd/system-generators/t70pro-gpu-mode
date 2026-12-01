@@ -1,0 +1,96 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# systemd generator: picks this boot's GPU stack before any unit starts.
+#
+#   /etc/writable/t70pro/gpu          kbase (default) | panfrost | panfrost-once
+#   /etc/writable/t70pro/gpu-session  headless (default) | lomiri   (panfrost only)
+#   /etc/writable/t70pro/gpu-test     off (default) | run | run-reboot
+#
+# Written with t70pro-gpu-mode (/usr/bin). /etc/writable is bind-mounted by
+# the initramfs (writable-paths, "synced"), so it is there when generators
+# run; the /var/lib writable paths come later, from fstab. A missing or
+# unknown value means kbase: the stock MediaTek stack, unchanged.
+#
+# kbase: nothing changes. The Android container's vendor init loads kbase,
+# mtk_gpufreq and ged from vendor_dlkm, Lomiri draws through Android's
+# composer (hwc).
+#
+# panfrost: Mesa's panfrost on the DRM/KMS devices (kms).
+# - lxc-android-config.service (the Android container) is masked: its vendor
+#   init would load mali_kbase_mt6789_a16w_jm, mtk_gpufreq_mt6789 and ged,
+#   and mtk_gpufreq switches the MFG power domains, MFGPLL and the GPU rails
+#   by hand, under panfrost. Waydroid (a second Android) is masked with it.
+# - t70pro-gpu-panfrost.service loads gpu-sched and panfrost.
+# - session headless: lightdm (Lomiri), repowerd and the sleep targets are
+#   masked; the tablet stays awake and is reached over USB (adb or ssh).
+#   session lomiri: lightdm runs, without the drop-in that makes it wait for
+#   Android's composer; what it starts reads /run/t70pro/gfx-mode.
+# - gpu-test run: t70pro-gpu-test.service runs the GPU tests after the load;
+#   run-reboot then restarts the tablet if the next boot is kbase again
+#   (panfrost-once), for an unattended round.
+#
+# t70pro-gpu-mode.service gets the decision as environment and publishes it
+# in /run/t70pro (gfx-mode: hwc or kms), and turns panfrost-once back into
+# kbase for the next boot.
+set -u
+normal=${1:?} early=${2:?}
+conf=/etc/writable/t70pro
+
+word() {
+    w=$(head -n 1 "$1" 2> /dev/null) || w=
+    set -- $w
+    printf '%s' "${1:-}"
+}
+
+mode=$(word "$conf/gpu")
+case "$mode" in
+panfrost|panfrost-once) ;;
+*) mode=kbase ;;
+esac
+session=$(word "$conf/gpu-session")
+case "$session" in
+lomiri) ;;
+*) session=headless ;;
+esac
+tests=$(word "$conf/gpu-test")
+case "$tests" in
+run|run-reboot) ;;
+*) tests=off ;;
+esac
+[ "$mode" = kbase ] && session=lomiri tests=off
+
+mkdir -p "$normal/t70pro-gpu-mode.service.d"
+cat > "$normal/t70pro-gpu-mode.service.d/50-generator.conf" << EOF
+# Written by the t70pro-gpu-mode generator from $conf.
+[Service]
+Environment=T70PRO_GPU_MODE=$mode T70PRO_GPU_SESSION=$session T70PRO_GPU_TEST=$tests
+EOF
+
+[ "$mode" = kbase ] && exit 0
+
+mask() {
+    for unit in "$@"; do
+        ln -sf /dev/null "$early/$unit"
+    done
+}
+
+mask lxc-android-config.service waydroid-container.service
+if [ "$session" = headless ]; then
+    mask lightdm.service repowerd.service sleep.target suspend.target \
+        hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+else
+    # The port's drop-in makes lightdm require the Android container and
+    # wait for its composer; mask the drop-in (same name, higher priority).
+    mkdir -p "$early/lightdm.service.d"
+    ln -sf /dev/null "$early/lightdm.service.d/20-t70-hwcomposer.conf"
+fi
+
+mkdir -p "$normal/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/t70pro-gpu-panfrost.service \
+    "$normal/multi-user.target.wants/t70pro-gpu-panfrost.service"
+if [ "$tests" != off ]; then
+    ln -sf /usr/lib/systemd/system/t70pro-gpu-test.service \
+        "$normal/multi-user.target.wants/t70pro-gpu-test.service"
+fi
+exit 0

@@ -33,8 +33,11 @@ if compgen -G "$here/vendor-ramdisk-overlay/lib/modules/*.ko" > /dev/null; then
 fi
 
 # The second stage modules: system_dlkm and vendor_dlkm as on stock, in the
-# Halium overlay store, for the Android container's init.insmod.sh.
-python3 -I "$here/tools/dlkm-modules.py" "$dist" "$here/overlay/system/usr/share/halium-overlay"
+# Halium overlay store, for the Android container's init.insmod.sh; and
+# gpu-sched and panfrost for the panfrost GPU mode (t70pro-gpu-mode), outside
+# both, loaded only by /usr/libexec/t70pro/gpu-panfrost.
+python3 -I "$here/tools/dlkm-modules.py" "$dist" "$here/overlay/system/usr/share/halium-overlay" \
+    "$here/overlay/system/usr/lib/t70pro/panfrost"
 
 # uMTP-Responder serves MTP for usb-moded's mtp modes (overlay
 # etc/usb-moded); the Volla ports ship a binary of it, this port builds it.

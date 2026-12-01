@@ -1,0 +1,63 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Chooses the GPU stack of the next boots (the t70pro-gpu-mode generator
+# reads it at boot):
+#
+#   t70pro-gpu-mode                      show this boot's mode and the next one's
+#   t70pro-gpu-mode kbase                stock MediaTek stack, Lomiri on Android's
+#                                        composer (the default)
+#   t70pro-gpu-mode panfrost             panfrost on every boot from now on
+#   t70pro-gpu-mode panfrost-once        panfrost on the next boot only; the boot
+#                                        after it is kbase again, whatever happens
+#   t70pro-gpu-mode session headless|lomiri
+#                                        panfrost boots without Lomiri (default)
+#                                        or with it (Lomiri on KMS)
+#   t70pro-gpu-mode test off|run|run-reboot
+#                                        run the GPU tests after panfrost loads;
+#                                        run-reboot restarts into kbase after them
+#                                        (with panfrost-once)
+#   t70pro-gpu-mode rpm auto|on          on: the GPU stays powered while panfrost
+#                                        is bound (no runtime PM)
+#
+# Way back from a panfrost boot: "t70pro-gpu-mode kbase" and restart (adb or
+# ssh over USB). panfrost-once needs nothing: any restart, also a forced one
+# (hold the power key), comes back in kbase.
+set -eu
+conf=/etc/writable/t70pro
+
+usage() { sed -n '4,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+show() {
+    echo "this boot: $(cat /run/t70pro/gpu-mode 2> /dev/null || echo kbase)" \
+        "(gfx-mode $(cat /run/t70pro/gfx-mode 2> /dev/null || echo hwc))," \
+        "session $(cat /run/t70pro/gpu-session 2> /dev/null || echo lomiri)"
+    echo "next boot: $(head -n 1 "$conf/gpu" 2> /dev/null || echo kbase)," \
+        "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo headless)," \
+        "tests $(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)," \
+        "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)"
+    [ -e /var/log/t70pro-gpu/latest ] && echo "last panfrost log: $(readlink /var/log/t70pro-gpu/latest)"
+    return 0
+}
+
+put() {
+    mkdir -p "$conf"
+    printf '%s\n' "$2" > "$conf/.$1" && sync "$conf/.$1"
+    mv -f "$conf/.$1" "$conf/$1" && sync "$conf/$1"
+    show
+}
+
+if [ -n "${1:-}" ] && [ "$(id -u)" != 0 ]; then
+    exec sudo "$0" "$@"
+fi
+case "${1:-}" in
+"") show ;;
+kbase|panfrost|panfrost-once) put gpu "$1" ;;
+session)
+    case "${2:-}" in headless|lomiri) put gpu-session "$2" ;; *) usage ;; esac ;;
+test)
+    case "${2:-}" in off|run|run-reboot) put gpu-test "$2" ;; *) usage ;; esac ;;
+rpm)
+    case "${2:-}" in auto|on) put gpu-rpm "$2" ;; *) usage ;; esac ;;
+*) usage ;;
+esac

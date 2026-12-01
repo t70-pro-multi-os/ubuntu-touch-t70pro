@@ -3,7 +3,7 @@
 """The second stage modules, from the Kleaf dist, laid out as on the stock
 system_dlkm and vendor_dlkm partitions, in the rootfs's Halium overlay store.
 
-  tools/dlkm-modules.py <Kleaf dist> <overlay store>
+  tools/dlkm-modules.py <Kleaf dist> <overlay store> [<panfrost directory>]
 
 For each partition, modules/<partition>.modules.load (the stock order) and
 modules/<partition>.modules (what it carries besides) name the modules. They
@@ -21,6 +21,13 @@ first stage lists, then system_dlkm), that the whole set resolves its
 symbols against the kernel's System.map, and that unsigned modules use only
 kernel symbols of the KMI symbol list (abi_symbollist.raw, when the dist has
 it): the GKI kernel refuses them the others as protected symbols.
+
+With a third argument, also the panfrost GPU mode's modules
+(modules/panfrost.modules.load: gpu-sched, panfrost) go there with only
+their modules.load, which /usr/libexec/t70pro/gpu-panfrost reads: no
+modules.dep or modules.alias, so neither udev nor Android's ueventd ever
+loads them by device match (the kbase mode). They must be the GKI
+kernel's signed builds, as their imports are outside the KMI list.
 """
 import os
 import platform
@@ -94,11 +101,13 @@ def kmi_violations(modules, dist):
 
 def main():
     dist, store = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    gpu_dir = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
+    panfrost = names(PORT / "modules/panfrost.modules.load") if gpu_dir else []
     first = (set(names(PORT / "vendor-ramdisk-overlay/lib/modules/modules.load"))
              | set(names(PORT / "vendor-ramdisk-overlay/lib/modules/modules.load.recovery")))
     sets = {p: names(PORT / f"modules/{p}.modules.load") + names(PORT / f"modules/{p}.modules")
             for p in PARTITIONS}
-    everything = sorted(first.union(*sets.values()))
+    everything = sorted(first.union(*sets.values(), panfrost))
     missing = [m for m in everything if not (dist / m).is_file()]
     if missing:
         sys.exit(f"dlkm-modules: not in {dist}: {' '.join(missing)}")
@@ -154,6 +163,26 @@ def main():
         loaded |= own
         print(f"T70_DLKM {partition}: {len(own)} modules, "
               f"{len(names(PORT / f'modules/{partition}.modules.load'))} in modules.load")
+
+    if gpu_dir:
+        own = set(panfrost)
+        bad = [f"{m} needs {d}" for m in panfrost for d in deps.get(m, [])
+               if d not in own and d not in loaded]
+        if bad:
+            sys.exit("dlkm-modules: panfrost: no earlier stage loads these dependencies:\n"
+                     + "\n".join(bad))
+        unsigned = [m for m in panfrost if not (dist / m).read_bytes().endswith(SIGNATURE)]
+        if unsigned:
+            sys.exit("dlkm-modules: panfrost: not signed by the GKI build: " + " ".join(unsigned))
+        if gpu_dir.exists():
+            shutil.rmtree(gpu_dir)
+        gpu_dir.mkdir(parents=True)
+        for name in panfrost:
+            shutil.copyfile(dist / name, gpu_dir / name)
+            (gpu_dir / name).chmod(0o644)
+        (gpu_dir / "modules.load").write_text("".join(m + "\n" for m in panfrost))
+        (gpu_dir / "modules.load").chmod(0o644)
+        print(f"T70_DLKM panfrost: {' '.join(panfrost)} in {gpu_dir}")
 
 
 if __name__ == "__main__":

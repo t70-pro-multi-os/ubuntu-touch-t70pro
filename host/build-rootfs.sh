@@ -42,6 +42,10 @@
 #                                    etc/NetworkManager/conf.d/90-t70pro-dns-resolved.conf),
 #                                    so Tailscale and VPN DNS work on the
 #                                    read-only root
+#   kmscube, glmark2-es2-drm, mesa-utils-bin (eglinfo), vulkan-tools
+#   (vulkaninfo), libdrm-tests (modetest), drm-info
+#                                    the panfrost GPU mode's tests
+#                                    (/usr/libexec/t70pro/gpu-panfrost-test)
 #
 # The recipe adds the locales whose Lomiri translation is at least 70% done;
 # T70_EXTRA_LOCALES (comma separated, default ko_KR) adds more whatever
@@ -67,7 +71,8 @@ extra_packages=(t70pro-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     libfuse2t64 t70pro-appimage xdg-utils
     t70pro-fonts wl-clipboard xclip t70pro-input
     systemd-coredump systemd-resolved deviceinfo-tools t70pro-widevine
-    swapspace)
+    swapspace
+    kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools libdrm-tests drm-info)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
     ubuntu-touch/ubuntu-touch-android9plus-rootfs.yaml)

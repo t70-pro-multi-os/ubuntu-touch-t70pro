@@ -1,0 +1,19 @@
+# This boot's GPU stack, as the t70pro-gpu-mode generator chose it from
+# /etc/writable/t70pro/gpu: publishes it in /run/t70pro (gfx-mode "hwc" for
+# kbase, "kms" for panfrost) before the Android container and Lomiri start,
+# and turns a panfrost-once request back into kbase for the next boot.
+[Unit]
+Description=T70 Pro: GPU mode of this boot (kbase/hwc or panfrost/kms)
+Documentation=file:///usr/libexec/t70pro/gpu-mode
+DefaultDependencies=no
+Before=sysinit.target lxc-android-config.service lightdm.service waydroid-container.service t70pro-gpu-panfrost.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Defaults if the generator did not run; its drop-in overrides them.
+Environment=T70PRO_GPU_MODE=kbase T70PRO_GPU_SESSION=lomiri T70PRO_GPU_TEST=off
+ExecStart=/usr/libexec/t70pro/gpu-mode
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,45 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# t70pro-gpu-mode.service: publishes this boot's GPU stack, as the
+# t70pro-gpu-mode generator chose it (T70PRO_GPU_* from its drop-in), in
+# /run/t70pro for whatever starts later:
+#   gfx-mode     hwc  kbase: Lomiri through Android's composer (libhybris)
+#                kms  panfrost: Mesa on the DRM/KMS devices
+#   gpu-mode     kbase | panfrost
+#   gpu-session  lomiri | headless
+#   gpu-test     off | run | run-reboot
+# Readers take a missing gfx-mode as hwc.
+#
+# A panfrost-once request is turned back into kbase here, before panfrost is
+# loaded, so the next boot is the normal one whatever happens in this one
+# (hang, panic, forced restart).
+set -u
+mode=${T70PRO_GPU_MODE:-kbase}
+session=${T70PRO_GPU_SESSION:-lomiri}
+tests=${T70PRO_GPU_TEST:-off}
+case "$mode" in
+panfrost|panfrost-once) gpu=panfrost gfx=kms ;;
+*) gpu=kbase gfx=hwc session=lomiri tests=off ;;
+esac
+
+mkdir -p /run/t70pro
+put() {
+    printf '%s\n' "$2" > "/run/t70pro/.$1" && mv -f "/run/t70pro/.$1" "/run/t70pro/$1"
+}
+put gpu-session "$session"
+put gpu-test "$tests"
+put gpu-mode "$gpu"
+put gfx-mode "$gfx"
+echo "GPU mode: $gpu (gfx-mode $gfx), session $session, tests $tests"
+
+if [ "$mode" = panfrost-once ]; then
+    conf=/etc/writable/t70pro/gpu
+    if printf 'kbase\n' > "$conf.new" && sync "$conf.new" && mv -f "$conf.new" "$conf" \
+            && sync "$conf"; then
+        echo "panfrost for this boot only: $conf says kbase again for the next one"
+    else
+        echo "could not reset $conf to kbase; the next boot is panfrost again" >&2
+    fi
+fi
+exit 0

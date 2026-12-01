@@ -1,0 +1,12 @@
+# The panfrost GPU tests, when /etc/writable/t70pro/gpu-test asks for them.
+# Not enabled: the t70pro-gpu-mode generator pulls it in.
+[Unit]
+Description=T70 Pro: panfrost GPU tests
+Documentation=file:///usr/libexec/t70pro/gpu-panfrost-test
+Requires=t70pro-gpu-panfrost.service
+After=t70pro-gpu-panfrost.service multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/gpu-panfrost-test
+TimeoutStartSec=40min

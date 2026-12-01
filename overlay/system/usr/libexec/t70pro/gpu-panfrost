@@ -1,0 +1,136 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# t70pro-gpu-panfrost.service, GPU mode panfrost: loads gpu-sched and
+# panfrost (signed GKI modules in /usr/lib/t70pro/panfrost, outside every
+# modules.alias, so nothing loads them by device match in the kbase mode)
+# after checking that it is safe, and records the GPU's power state before
+# and after in /var/log/t70pro-gpu/<time>-<boot id>/ (also
+# /var/log/t70pro-gpu/latest). Every step is synced to disk before the next:
+# a restart drops the last seconds of writes on this tablet.
+#
+# Refuses to load panfrost when:
+# - any of the kbase stack is loaded (mali_kbase*, mali_mgm*,
+#   mali_prot_alloc*, ged, mtk_gpufreq*, mtk_gpu_hal, mtk_gpu_qos,
+#   mtk_gpu_power_throttling): mtk_gpufreq switches the MFG power domains,
+#   MFGPLL and the rails by hand;
+# - the rails break the stock rule. panfrost runs no devfreq here and
+#   changes neither voltage; the GPU runs at 390 MHz (device tree), the
+#   stock table's lowest point, which needs vgpu >= 675 mV. Required:
+#   675 mV <= vgpu <= 900 mV (the stock range), vsram_gpu >= 750 mV and
+#   0 <= vsram_gpu - vgpu <= 200 mV.
+#
+# /etc/writable/t70pro/gpu-rpm "on" keeps the GPU powered while panfrost is
+# bound (runtime PM forbidden before the probe); default: runtime PM.
+set -u
+dir=/usr/lib/t70pro/panfrost
+dev=/sys/bus/platform/devices/13000000.gpu
+bound=/sys/bus/platform/drivers/panfrost/13000000.gpu
+
+[ "$(cat /run/t70pro/gpu-mode 2> /dev/null)" = panfrost ] || {
+    echo "GPU mode is not panfrost; nothing to do"
+    exit 0
+}
+
+boot=$(cut -c1-8 /proc/sys/kernel/random/boot_id)
+log=/var/log/t70pro-gpu/$(date +%Y%m%d-%H%M%S)-$boot
+mkdir -p "$log"
+ln -sfn "$log" /var/log/t70pro-gpu/latest
+echo "$log" > /run/t70pro/gpu-log
+
+say() {
+    echo "$*"
+    echo "$*" >> "$log/panfrost.txt"
+    echo "t70pro-gpu: $*" > /dev/kmsg 2> /dev/null
+}
+save() { sync -f "$log/panfrost.txt" 2> /dev/null || sync; }
+fail() {
+    say "FAIL: $*"
+    echo "FAIL" > "$log/load-result"
+    save
+    exit 1
+}
+
+regulator() {
+    for r in /sys/class/regulator/regulator.*; do
+        [ "$(cat "$r/name" 2> /dev/null)" = "$1" ] && { echo "$r"; return; }
+    done
+}
+microvolts() { cat "$1/microvolts" 2> /dev/null || echo 0; }
+
+state() {
+    echo "== $1 ($(date -Is))"
+    grep -q " /sys/kernel/debug " /proc/mounts || mount -t debugfs debugfs /sys/kernel/debug
+    for r in "$vgpu" "$vsram"; do
+        [ -n "$r" ] && echo "$(cat "$r/name"): $(microvolts "$r") uV," \
+            "state $(cat "$r/state" 2> /dev/null), users $(cat "$r/num_users" 2> /dev/null)"
+    done
+    echo "-- clocks"
+    grep -E "mfg|bg3d" /sys/kernel/debug/clk/clk_summary 2> /dev/null
+    echo "-- power domains"
+    grep -E "^mfg|^ *mfg" /sys/kernel/debug/pm_genpd/pm_genpd_summary 2> /dev/null
+    echo "-- $dev"
+    echo "driver: $(basename "$(readlink "$dev/driver" 2> /dev/null)" 2> /dev/null)"
+    echo "runtime: $(cat "$dev/power/runtime_status" 2> /dev/null)," \
+        "control $(cat "$dev/power/control" 2> /dev/null)"
+    echo "-- DRM"
+    for c in /sys/class/drm/card[0-9]* /sys/class/drm/renderD*; do
+        [ -e "$c/device" ] || continue
+        echo "${c##*/}: $(basename "$(readlink "$c/device/driver")")"
+    done
+}
+
+vgpu=$(regulator vgpu)
+vsram=$(regulator vsram_gpu)
+say "GPU mode panfrost, kernel $(uname -r), log $log"
+state before > "$log/state-before.txt" 2>&1
+save
+
+busy=$(grep -oE '^(mali_kbase[a-z0-9_]*|mali_mgm[a-z0-9_]*|mali_prot_alloc[a-z0-9_]*|ged|mtk_gpufreq[a-z0-9_]*|mtk_gpu_hal|mtk_gpu_qos|mtk_gpu_power_throttling) ' \
+    /proc/modules | tr -d ' ' | tr '\n' ' ')
+[ -z "$busy" ] || fail "the kbase stack is loaded ($busy); not loading panfrost"
+if grep -q '^panfrost ' /proc/modules; then
+    say "panfrost is already loaded"
+    exit 0
+fi
+[ -d "$dev" ] || fail "no $dev: the device tree has no panfrost GPU node"
+[ -f "$dir/modules.load" ] || fail "no $dir/modules.load"
+
+[ -n "$vgpu" ] && [ -n "$vsram" ] || fail "regulators vgpu/vsram_gpu not found"
+v=$(microvolts "$vgpu")
+s=$(microvolts "$vsram")
+d=$((s - v))
+say "rails: vgpu $v uV, vsram_gpu $s uV, difference $d uV"
+[ "$v" -ge 675000 ] && [ "$v" -le 900000 ] || fail "vgpu $v uV outside 675000..900000"
+[ "$s" -ge 750000 ] || fail "vsram_gpu $s uV below 750000"
+[ "$d" -ge 0 ] && [ "$d" -le 200000 ] || fail "vsram_gpu - vgpu = $d uV outside 0..200000"
+
+if [ "$(cat /run/t70pro/gpu-session 2> /dev/null)" = headless ] && [ -w /sys/power/wake_lock ]; then
+    echo t70pro-gpu > /sys/power/wake_lock && say "headless: wake lock t70pro-gpu held"
+fi
+if [ "$(head -n 1 /etc/writable/t70pro/gpu-rpm 2> /dev/null)" = on ]; then
+    echo on > "$dev/power/control" && say "runtime PM forbidden: the GPU stays powered while bound"
+fi
+
+say "loading $(grep -v '^#' "$dir/modules.load" | tr '\n' ' ')"
+save
+sleep 1
+for m in $(grep -v '^#' "$dir/modules.load"); do
+    out=$(insmod "$dir/$m" 2>&1) || fail "insmod $m: $out"
+done
+
+i=0
+while [ ! -e "$bound" ] && [ "$i" -lt 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+dmesg > "$log/dmesg-after-load.txt" 2>&1
+state after > "$log/state-after.txt" 2>&1
+grep -iE "panfrost|13000000\.gpu|scpsys|pd-?chk|mfg|vgpu|vsram" "$log/dmesg-after-load.txt" \
+    > "$log/dmesg-gpu.txt"
+[ -e "$bound" ] || fail "panfrost did not bind 13000000.gpu (dmesg-gpu.txt)"
+say "panfrost bound 13000000.gpu: $(grep -m 1 -oE 'mali-[a-z0-9]+ id 0x[0-9a-f]+.*' "$log/dmesg-gpu.txt")"
+say "clock: $(grep -m 1 -oE 'clock rate = [0-9]+' "$log/dmesg-gpu.txt")"
+echo "OK" > "$log/load-result"
+save
+exit 0
