@@ -2,6 +2,12 @@
 Description=T70 Pro: stock MediaTek CPU scheduling values after the Android container starts
 Documentation=file:///usr/libexec/t70pro/cpu-tune
 After=lxc-android-config.service android-set-boot-completion-property.service
+# The script waits for the container (up to a few minutes); without default
+# dependencies multi-user.target does not wait for it in turn.
+DefaultDependencies=no
+After=sysinit.target basic.target
+Conflicts=shutdown.target
+Before=shutdown.target
 
 # No RemainAfterExit: the unit goes back to inactive when the script ends, so
 # every start of lxc-android-config.service (a restart is a stop and a start)

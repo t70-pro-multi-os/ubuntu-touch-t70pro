@@ -45,6 +45,18 @@ wait_prop() { # name value seconds
 wait_prop sys.boot_completed 1 120 || echo "cpu-tune: sys.boot_completed is not 1, going on"
 wait_prop init.svc.vendor.mtkpower-service.mediatek running 20 ||
     echo "cpu-tune: the MediaTek power HAL is not running"
+# After a container restart both properties can still be there from the
+# last run while the new init has not reached early-init (which puts the
+# boot floor back) yet: give the container 30 s from its start.
+started=$(systemctl show -p ActiveEnterTimestampMonotonic --value lxc-android-config.service 2>/dev/null)
+case "$started" in
+'' | *[!0-9]*) started=0 ;;
+esac
+if [ "$started" -gt 0 ]; then
+    now=$(cut -d. -f1 /proc/uptime)
+    left=$((started / 1000000 + 30 - now))
+    [ "$left" -gt 0 ] && sleep "$left"
+fi
 sleep 2
 
 for policy in "$cpufreq"/policy*; do
