@@ -225,7 +225,7 @@ waydroid_packaging_rev=6cf3fc59917c35603965b930cf16b98e5a3b1991
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build is from May 2026), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
-waydroid_sensors_rev=039ee6acce522f86ea9e29bacc21d09bd734625d
+waydroid_sensors_rev=552a532634f523860c82c36d83f4d4ce64ff6333
 widevine_url=https://github.com/t70-pro-multi-os/t70pro-widevine.git
 widevine_rev=af325cf53cd0312c6b4194f2f753d262313fd9e2
 fonts_url=https://github.com/t70-pro-multi-os/t70pro-fonts.git
