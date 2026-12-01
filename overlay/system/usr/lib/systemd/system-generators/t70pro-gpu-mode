@@ -122,7 +122,9 @@ Requisite=lxc-android-config.service
 After=lxc-android-config.service
 EOF
     done
-    mask waydroid-container.service
+    # Waydroid runs in this mode too: its session picks the Mesa vendor
+    # image by itself when there is no vendor GPU node (waydroid.cfg
+    # graphics = auto: mesa with the MediaTek allocator, mesa-gbm without).
 else
     mask lxc-android-config.service waydroid-container.service device-hacks.service \
         bluebinder.service
