@@ -1,0 +1,23 @@
+Sound: volumes, outputs and an app mixer; Developer options
+
+Sound has what lomiri-system-settings-extras' Sound details page had:
+the volume of media, calls, ringtones and notifications, and alarms in
+Android's 15 steps (module-stream-restore role entries), where media
+plays, and now the apps playing sound, each with a volume and a mute
+button (PulseAudio through libpulse with the GLib main loop and a
+subscription). With the sound menu keeping apps' own volumes
+(org.ayatana.indicator.sound app-volumes), an app's slider is its share
+of its kind of sound and stays for its next sounds. The ringer volume
+slider is gone: the ringtone and notification volume replaces it.
+
+Developer options is a new page, in the list once the build number in
+System information is tapped seven times, as on Android
+(developer-options-enabled). It has Developer Mode (USB debugging) and
+Restart to Recovery in the power dialog, from System information's
+Developer mode page, which is gone, and kernel messages in the system
+log: journald's ReadKMsg in a drop-in that a helper run with pkexec
+writes (polkit action com.lomiri.system-settings.kernel-messages; the
+drop-in is a link into /etc/writable, as Ubuntu Touch keeps the files
+of /etc that change).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

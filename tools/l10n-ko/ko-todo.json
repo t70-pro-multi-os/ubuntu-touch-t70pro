@@ -1,0 +1,672 @@
+[
+{
+"id": "System information",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Enable dark mode for the environment",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Enable dark mode for apps",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Available devices:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Example Text",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Side stage width:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "App permissions",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Apps that you have granted access to:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Apps that have requested access to your location",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Microphone",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Apps that have requested access to your microphone",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Apps may also request access to online accounts.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "PIN or password",
+"ctx": null,
+"plural": null
+},
+{
+"id": "• Encryption protects against access to phone data when the phone is connected to a PC or other device.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Encrypt device",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Encryption is enabled.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Let the device detect your location:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Uses Wi-Fi and GPS to detect your rough location. Turning off location detection saves battery.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Uses Wi-Fi (currently off) and GPS to detect your rough location. Turning off location detection saves battery.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Uses Wi-Fi, cell tower locations, and GPS to detect your rough location. Turning off location detection saves battery.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Uses Wi-Fi, cell tower locations (no current cellular connection), and GPS to detect your rough location. Turning off location detection saves battery.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Uses Wi-Fi (currently off), cell tower locations, and GPS to detect your rough location. Turning off location detection saves battery.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Uses Wi-Fi (currently off), cell tower locations (no current cellular connection), and GPS to detect your rough location. Turning off location detection saves battery.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Let apps access this location:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "None requested",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Unlock the device using:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Passcode...",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Passphrase...",
+"ctx": null,
+"plural": null
+},
+{
+"id": "When locked:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Allow Launcher",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Allow quick settings",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Turn on lock security to restrict access when the device is locked.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Digits passcode",
+"ctx": null,
+"plural": null
+},
+{
+"id": "No more attempts allowed",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Unlocked",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Locked",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Unlock…",
+"ctx": null,
+"plural": null
+},
+{
+"id": "When a SIM PIN is set, it must be entered to access cellular services after restarting the device or swapping the SIM.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Calendar sound",
+"ctx": null,
+"plural": null
+},
+{
+"id": "System sounds",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Custom sounds",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Show in indicator:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Charging only",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Connect to %1",
+"ctx": "%1 will be filled with the SSID of the wifi network",
+"plural": null
+},
+{
+"id": "WPA3 Personal",
+"ctx": null,
+"plural": null
+},
+{
+"id": "system",
+"ctx": null,
+"plural": null
+},
+{
+"id": "background",
+"ctx": null,
+"plural": null
+},
+{
+"id": "gestures",
+"ctx": null,
+"plural": null
+},
+{
+"id": "hotspot",
+"ctx": null,
+"plural": null
+},
+{
+"id": "launcher",
+"ctx": null,
+"plural": null
+},
+{
+"id": "mouse",
+"ctx": null,
+"plural": null
+},
+{
+"id": "touchpad",
+"ctx": null,
+"plural": null
+},
+{
+"id": "tap",
+"ctx": null,
+"plural": null
+},
+{
+"id": "touch",
+"ctx": null,
+"plural": null
+},
+{
+"id": "communication",
+"ctx": null,
+"plural": null
+},
+{
+"id": "alerts",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Rotation Lock",
+"ctx": null,
+"plural": null
+},
+{
+"id": "printer",
+"ctx": null,
+"plural": null
+},
+{
+"id": "printers",
+"ctx": null,
+"plural": null
+},
+{
+"id": "printing",
+"ctx": null,
+"plural": null
+},
+{
+"id": "ppd",
+"ctx": null,
+"plural": null
+},
+{
+"id": "copies",
+"ctx": null,
+"plural": null
+},
+{
+"id": "colormodel",
+"ctx": null,
+"plural": null
+},
+{
+"id": "ink",
+"ctx": null,
+"plural": null
+},
+{
+"id": "mtp",
+"ctx": null,
+"plural": null
+},
+{
+"id": "charging",
+"ctx": null,
+"plural": null
+},
+{
+"id": "vpn",
+"ctx": null,
+"plural": null
+},
+{
+"id": "routing",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Press to show",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Screenshot editor",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Allow editing screenshots when pressing Vol+ & Vol-.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "On desktop mode:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Indicator menu width:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Apps:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Online Accounts…",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Encryption (Experimental)",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Setup failed, please try again later.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Storage is low. Please make available space by removing unnecessary files and try again.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Encryption failed. Please try again later.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Migration failed. Please make available space by removing old files and try again.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Disabling autologin failed. Please report this incident to the developers.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Cleanup failed. This might indicate that migration has succeeded. Please reboot the device.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Ending phase failed. Please reboot the device manually.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Error",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Encrypting device, please don't close this window.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Please enter your PIN or password to continue",
+"ctx": null,
+"plural": null
+},
+{
+"id": "About encryption on your device:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "• Encryption requires a PIN or passphrase to be set. Please set a PIN or passphrase before continuing.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "• This device generation doesn't support encryption and container technologies with user data access at the same time. ",
+"ctx": null,
+"plural": null
+},
+{
+"id": "• Data will be migrated to encrypted storage. The device needs some free space for this migration. ",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Using GPS only (less accurate)",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Using GPS",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Using GPS, anonymized Wi-Fi and cellular network info.<br>By selecting this option you accept the <a href='%1'>Nokia HERE terms and conditions</a>.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Using GPS and anonymized Wi-Fi info.<br>By selecting this option you accept the <a href='%1'>Nokia HERE terms and conditions</a>.",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Not at all",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Keyboard prompt",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Default keyboard input",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Circle pattern",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Click or swipe on digits to unlock",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Select pin code prompt:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Locking and unlocking",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Fingerprint",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Fingerprint can only be used with passcode or password unlock method",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Hide notifications content",
+"ctx": null,
+"plural": null
+},
+{
+"id": "edit",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Nokia HERE",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Calendar reminder sound:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Use the \\\"+\\\" button to import new sound",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Date & Time",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Calendar",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Show week numbers",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Events",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Include alarms",
+"ctx": null,
+"plural": null
+},
+{
+"id": "USB",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Use USB for:",
+"ctx": null,
+"plural": null
+},
+{
+"id": "File transfer",
+"ctx": null,
+"plural": null
+},
+{
+"id": "USB tethering",
+"ctx": null,
+"plural": null
+},
+{
+"id": "Netmask",
+"ctx": null,
+"plural": null
+},
+{
+"id": "theme",
+"ctx": null,
+"plural": null
+},
+{
+"id": "dark",
+"ctx": null,
+"plural": null
+},
+{
+"id": "tethering",
+"ctx": null,
+"plural": null
+},
+{
+"id": "input",
+"ctx": null,
+"plural": null
+},
+{
+"id": "nfc",
+"ctx": null,
+"plural": null
+},
+{
+"id": "near",
+"ctx": null,
+"plural": null
+},
+{
+"id": "field",
+"ctx": null,
+"plural": null
+},
+{
+"id": "pdf",
+"ctx": null,
+"plural": null
+},
+{
+"id": "collate",
+"ctx": null,
+"plural": null
+},
+{
+"id": "greyscale",
+"ctx": null,
+"plural": null
+},
+{
+"id": "color",
+"ctx": null,
+"plural": null
+},
+{
+"id": "laser",
+"ctx": null,
+"plural": null
+},
+{
+"id": "usb",
+"ctx": null,
+"plural": null
+},
+{
+"id": "adb",
+"ctx": null,
+"plural": null
+},
+{
+"id": "rndis",
+"ctx": null,
+"plural": null
+},
+{
+"id": "openvpn",
+"ctx": null,
+"plural": null
+}
+]

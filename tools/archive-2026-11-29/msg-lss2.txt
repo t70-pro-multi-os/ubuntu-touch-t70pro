@@ -1,0 +1,6 @@
+Sound: no call streams in the app mixer
+
+The call volume is the Calls volume; the sound menu leaves call streams
+alone, so a slider for one would not hold.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

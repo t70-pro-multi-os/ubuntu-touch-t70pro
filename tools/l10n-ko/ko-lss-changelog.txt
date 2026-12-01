@@ -1,0 +1,16 @@
+lomiri-system-settings (1.5.0+0~20261129041658.511+ubports26.04.1~1.gbp9ef036+t70pro8) unstable; urgency=medium
+
+  * Korean: every string translated. The 68 fuzzy entries, which the build
+    leaves out (so their English showed), and the 66 untranslated ones get
+    Korean in Android's terms; about 240 wrong translations corrected
+    (the microphone shown as "phone", location and online-account
+    requests that named the microphone, a stray backslash, opacity as
+    transparency, Do Not Disturb for Silent Mode, model as modem, passcode
+    and passphrase as PIN and password, as Android names them). Obsolete
+    entries removed.
+  * po/POTFILES.in: the printing setup dialog, Biometrics and the Wi-Fi
+    advanced settings were missing, so their strings reached no
+    translation; added, with Korean, and the Developer options keywords.
+
+ -- lexia lim <limlexia@gmail.com>  Sun, 29 Nov 2026 23:20:00 +0900
+

@@ -1,0 +1,15 @@
+App permissions: notifications and everything an app can use; Sound details moved
+
+An app's page has its notification settings (show notifications,
+sound, vibration, bubbles, list) in com.lomiri.notifications.settings
+at /com/lomiri/NotificationSettings/<package>/<app>/, which
+lomiri-push-service follows, in place of a link to the Notifications
+page that did not open. It also lists everything the app can use: a
+click app's AppArmor policy groups and extra paths, a snap's plugs
+(each one can be connected or disconnected), a Flatpak app's sandbox
+permissions, with names in Korean.
+
+The Sound details page and T70.Sound are gone: System Settings' Sound
+page has them, with the apps playing sound.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
