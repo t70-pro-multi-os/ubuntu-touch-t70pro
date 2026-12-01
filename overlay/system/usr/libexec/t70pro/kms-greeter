@@ -20,4 +20,17 @@ for assignment in $vars; do
     export "$assignment"
 done
 set +f
+# The static TLS that libhybris' linker needs, which the user session gets
+# from /etc/profile.d through ubuntu-touch-session and
+# lomiri-system-compositor from lsc-wrapper; lightdm reads neither for the
+# greeter. In this mode Mesa's libraries are loaded first and take glibc's
+# small surplus, the linker (Lomiri reads Android properties through it) then
+# fails with "cannot allocate memory in static TLS block", and libhybris
+# ends the process: the greeter exits a second after it starts and lightdm
+# gives up after five tries, with nothing on the screen.
+set +u
+for profile in /etc/profile.d/hybris-static-tls.sh /etc/profile.d/ld_preload_tls_padding.sh; do
+    [ -r "$profile" ] && . "$profile"
+done
+set -u
 exec "$@"
