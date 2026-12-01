@@ -9,7 +9,12 @@
 #   repowerd       lexia/t70pro-repowerd: upstream repowerd with the binder
 #                  booster driving the AIDL power HAL (the T70's
 #                  android.hardware.power.IPower), which upstream's build
-#                  never reaches without deviceinfo configuration
+#                  never reaches without deviceinfo configuration; the
+#                  screen state as Android sends it (INTERACTIVE while on,
+#                  DISPLAY_INACTIVE while off), INTERACTION and LAUNCH
+#                  boosts, and uclamp.min for Lomiri, its compositor, the
+#                  keyboard and the foreground app (deviceinfo
+#                  RepowerdAppPerformance)
 #   libhybris      t70-pro-multi-os/libhybris-packaging: UBports' packaging
 #                  at a commit with debian/patches/0025 ("egl: share the
 #                  loaded ws display for surfaceless and default displays"),
@@ -165,7 +170,7 @@ ubports_repo=http://repo.ubports.com/
 ubports_archive=26.04-1.x
 
 repowerd_url=https://github.com/t70-pro-multi-os/repowerd.git
-repowerd_rev=250a38212e92cd6e2e145d6384fb30ecc858c0a5
+repowerd_rev=fc56553eedce5e2154a6c1911327e5a3d6662140
 libhybris_packaging_url=https://github.com/t70-pro-multi-os/libhybris-packaging.git
 libhybris_packaging_rev=75f0a5a30353a038f5f8b62b4e8c9047056a9192
 libhybris_url=https://github.com/libhybris/libhybris.git
