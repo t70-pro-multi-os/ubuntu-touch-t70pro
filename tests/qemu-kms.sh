@@ -41,6 +41,9 @@
 # - <tree>, if given, is a port tree whose overlay/system is newer than the
 #   image: the files it changed, added or removed since the image's build
 #   (out/device_t70pro.tar.build) are changed, added or removed in the copy.
+#   The image's commit is taken to be <tree>'s newest one before that build;
+#   T70_QEMU_IMAGE_COMMIT names it when <tree> has older commits the image
+#   was not built from.
 # - T70_QEMU_FILES, if set, is a directory laid over the copy's root: files
 #   of packages newer than the image's (a rebuilt library, for a fix that is
 #   not in an image yet).
@@ -130,7 +133,7 @@ lay_tree() {
     local tree="$1" root="$2" stamp base status path
     stamp="$(cat "$images/out/device_t70pro.tar.build")"
     stamp="${stamp:0:4}-${stamp:4:2}-${stamp:6:2}T${stamp:9:2}:${stamp:11:2}:${stamp:13:2}Z"
-    base="$(git -C "$tree" rev-list -1 --before="$stamp" HEAD)"
+    base="${T70_QEMU_IMAGE_COMMIT:-$(git -C "$tree" rev-list -1 --before="$stamp" HEAD)}"
     echo "overlay of $tree ($(git -C "$tree" rev-parse --short HEAD)) over the image's ($(git -C "$tree" rev-parse --short "$base"), built $stamp):"
     git -C "$tree" diff --no-renames --name-status "$base" HEAD -- overlay/system |
         while read -r status path; do
