@@ -1,0 +1,16 @@
+[Unit]
+Description=T70 Pro: maximum performance mode (CPU, GPU and DRAM at their top frequency)
+Documentation=file:///usr/libexec/t70pro/perf-max
+# Not enabled by default: "systemctl start" for a while, "systemctl enable"
+# to keep it across restarts. It refuses to start without the vendor's
+# thermal daemon and a CPU TTJ, which come with the Android container.
+After=t70-cpu-tune.service lxc-android-config.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/t70pro/perf-max on
+ExecStop=/usr/libexec/t70pro/perf-max off
+
+[Install]
+WantedBy=multi-user.target

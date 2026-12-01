@@ -1,0 +1,113 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Maximum performance mode, for t70-perf-max.service (installed, not enabled):
+#   perf-max on    both CPU clusters, the GPU and the DRAM held at their top
+#                  frequency (the floors stock Android puts on an app launch,
+#                  /vendor/etc/powerscntbl.xml LAUNCH, kept for as long as the
+#                  mode is on)
+#   perf-max off   the defaults again: no CPU floor, GED's own GPU floor, no
+#                  DRAM request
+# "on" refuses to start unless the thermal protection is up: the CPU zones
+# have only a 113.5 C shutdown trip in the device tree, and the throttling
+# below that is MCUPM's (CATM), driven by the TTJ that the vendor's
+# thermal_core (in the Android container) writes to /sys/kernel/thermal/ttj.
+# The GPU and DRAM nodes are optional (GED belongs to the Mali driver; a
+# panfrost GPU is a devfreq device instead).
+set -u
+
+state=/run/t70pro/perf-max
+cpufreq=/sys/devices/system/cpu/cpufreq
+ged=/sys/kernel/ged/hal/custom_boost_gpu_freq
+dvfsrc=/sys/class/devfreq/mtk-dvfsrc-devfreq
+
+w() { # node value
+    printf '%s\n' "$2" 2>/dev/null > "$1" || echo "perf-max: writing $2 to $1 failed"
+}
+
+highest() { # file with a list of frequencies
+    tr ' ' '\n' < "$1" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -n 1
+}
+
+panfrost_devfreqs() {
+    for d in /sys/class/devfreq/*; do
+        [ -e "$d/device/driver" ] || continue
+        [ "$(basename "$(readlink -f "$d/device/driver")")" = panfrost ] && echo "$d"
+    done
+}
+
+thermal_ready() {
+    if ! pgrep -x thermal_core > /dev/null 2>&1 &&
+       [ "$(getprop init.svc.thermal_core 2>/dev/null)" != running ]; then
+        echo "perf-max: the thermal daemon (thermal_core) is not running"
+        return 1
+    fi
+    # "cpu, gpu, apu" in millidegrees; zero (or garbage) until thermal_core
+    # sets it.
+    ttj=$(cut -d, -f1 /sys/kernel/thermal/ttj 2>/dev/null | tr -d ' \n')
+    case "$ttj" in
+    '' | *[!0-9]*)
+        echo "perf-max: no CPU TTJ in /sys/kernel/thermal/ttj"
+        return 1 ;;
+    esac
+    if [ "$ttj" -lt 50000 ] || [ "$ttj" -gt 125000 ]; then
+        echo "perf-max: the CPU TTJ is not set (${ttj})"
+        return 1
+    fi
+    echo "perf-max: thermal_core running, CPU TTJ $ttj"
+}
+
+on() {
+    thermal_ready || exit 1
+    mkdir -p "${state%/*}"
+    : > "$state"
+
+    for policy in "$cpufreq"/policy*; do
+        [ -d "$policy" ] || continue
+        max=$(cat "$policy/cpuinfo_max_freq" 2>/dev/null) || continue
+        w "$policy/scaling_min_freq" "$max"
+        echo "perf-max: ${policy##*/} floor $max"
+    done
+
+    # GED: the lowest OPP index the GPU may use, 0 = the top frequency.
+    if [ -e "$ged" ]; then
+        w "$ged" 0
+        echo "perf-max: GPU (GED) floor at OPP 0"
+    fi
+    for d in $(panfrost_devfreqs); do
+        max=$(highest "$d/available_frequencies")
+        [ -n "$max" ] && w "$d/min_freq" "$max" && echo "perf-max: GPU ${d##*/} floor $max"
+    done
+
+    # DRAM: the userspace governor's request is a floor (stock early-init
+    # holds it at the top until boot completes).
+    if [ -e "$dvfsrc/userspace/set_freq" ]; then
+        max=$(highest "$dvfsrc/available_frequencies")
+        if [ -n "$max" ]; then
+            w "$dvfsrc/userspace/set_freq" "$max"
+            echo "perf-max: DRAM floor $max"
+        fi
+    fi
+}
+
+off() {
+    rm -f "$state"
+    for policy in "$cpufreq"/policy*; do
+        [ -d "$policy" ] && w "$policy/scaling_min_freq" 0
+    done
+    # GED clamps a level past its table to the lowest OPP: its default.
+    [ -e "$ged" ] && w "$ged" 999
+    for d in $(panfrost_devfreqs); do
+        w "$d/min_freq" 0
+    done
+    [ -e "$dvfsrc/userspace/set_freq" ] && w "$dvfsrc/userspace/set_freq" 0
+    echo "perf-max: off"
+}
+
+case "${1:-}" in
+on) on ;;
+off) off ;;
+*)
+    echo "usage: $0 on|off" >&2
+    exit 2 ;;
+esac
+exit 0
