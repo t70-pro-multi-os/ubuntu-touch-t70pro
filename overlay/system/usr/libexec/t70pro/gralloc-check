@@ -1,0 +1,499 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Android's graphics buffer allocator, checked from the Ubuntu side.
+
+  sudo /usr/libexec/t70pro/gralloc-check [--no-alloc]
+
+For both GPU modes: kbase (ged serves /proc/ged) and panfrost (ged_ge does,
+tools/dlkm-modules.py and modules/panfrost.vendor_dlkm.add). It shows
+
+- the GPU mode, which of ged and ged_ge is loaded, the dma-buf heaps and the
+  state of the allocator service (vendor.gralloc-v2) and of the services a
+  panfrost boot keeps off;
+- /proc/ged's per-buffer data (gralloc_extra, "GE") used directly: a GE file,
+  its id, a write and a read of two regions;
+- test allocations through libhybris' libgralloc (Android's libui, the
+  allocator service over binder and the vendor mapper in this process), each
+  in a process of its own with a time limit: plain RGBA with a CPU lock, the
+  formats video decoders ask for, and protected buffers. For each buffer: the
+  three files of its handle (the GE file, the dma-buf with the heap it came
+  from, the shared metadata), the buffer's GE id as the allocator stored it in
+  the handle against the id /proc/ged gives this process for the same file,
+  and a read of the buffer's GE data;
+- what the allocator, the mapper, libged and the kernel logged.
+
+One line per check starts with OK, FAIL or INFO; the last line counts them.
+Everything printed also goes to /var/log/t70pro-gpu/gralloc-check-<time>.txt,
+synced as it is written. Nothing is changed and nothing is drawn; the test
+buffers are freed. --no-alloc leaves the allocations out.
+"""
+import ctypes
+import datetime
+import errno
+import fcntl
+import glob
+import json
+import os
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+# What libhybris needs in a process: the session has these from
+# /etc/profile.d and /etc/environment.d, a root shell or a unit may not.
+PRELOAD = "/usr/lib/aarch64-linux-gnu/libtls-padding.so"
+STATIC_TLS = "glibc.rtld.optional_static_tls=4096"
+HYBRIS_PATH = "/etc/environment.d/hybris-ld-path.conf"
+LOG_DIR = "/var/log/t70pro-gpu"
+
+# /proc/ged as libged calls it: ioctl(fd, id, package), id = _IOWR('g', n, 40).
+GE_ALLOC = 0xC0286764
+GE_GET = 0xC0286765
+GE_SET = 0xC0286766
+GE_INFO = 0xC0286769
+# libgralloc_extra's regions of a buffer's data, in bytes.
+GE_REGIONS = (4, 272, 64, 24, 60, 224, 8, 16, 64, 16, 2572,
+              4, 60, 4, 96, 1024, 120, 64, 4, 4, 8, 428)
+
+# gralloc usage bits (android.hardware.graphics.common BufferUsage).
+CPU_READ, CPU_WRITE = 0x3, 0x30
+GPU_TEXTURE, GPU_RENDER, COMPOSER = 0x100, 0x200, 0x800
+PROTECTED, VIDEO_ENCODER, VIDEO_DECODER = 0x4000, 0x10000, 0x400000
+SHOWN = GPU_TEXTURE | COMPOSER
+
+# name, width, height, format, usage, lock for the CPU, must work
+CASES = (
+    ("RGBA_8888, CPU and GPU texture", 256, 256, 1, CPU_READ | CPU_WRITE | GPU_TEXTURE, True, True),
+    ("RGBA_8888, GPU render target and composer", 1280, 800, 1,
+     GPU_TEXTURE | GPU_RENDER | COMPOSER, False, True),
+    ("YV12, CPU", 640, 480, 0x32315659, CPU_READ | CPU_WRITE | GPU_TEXTURE, True, False),
+    ("YCbCr_420_888, video decoder", 1920, 1088, 0x23, VIDEO_DECODER | SHOWN, False, False),
+    ("YCbCr_420_888, video decoder and CPU", 1920, 1088, 0x23,
+     VIDEO_DECODER | SHOWN | CPU_READ, True, False),
+    ("IMPLEMENTATION_DEFINED, video decoder", 1920, 1088, 0x22, VIDEO_DECODER | SHOWN, False, False),
+    ("YCbCr_P010, video decoder", 1920, 1088, 0x36, VIDEO_DECODER | SHOWN, False, False),
+    ("NV12 block (MediaTek 0x7f000001), video decoder", 1920, 1088, 0x7F000001,
+     VIDEO_DECODER | SHOWN, False, False),
+    ("YCbCr_420_888, video encoder", 1280, 720, 0x23, VIDEO_ENCODER | GPU_TEXTURE, False, False),
+    ("RGBA_8888, protected", 1280, 720, 1, PROTECTED | SHOWN, False, False),
+    ("YCbCr_420_888, protected video decoder", 1920, 1088, 0x23,
+     PROTECTED | VIDEO_DECODER | SHOWN, False, False),
+)
+
+counts = {"OK": 0, "FAIL": 0, "INFO": 0}
+log_file = None
+
+
+def say(text=""):
+    print(text, flush=True)
+    if log_file:
+        log_file.write(text + "\n")
+        log_file.flush()
+        os.fsync(log_file.fileno())
+
+
+def result(kind, text):
+    counts[kind] += 1
+    say(f"{kind:4} {text}")
+
+
+def read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def run(args, limit=20):
+    # Not with this process' preload: Android's programs cannot load it.
+    env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, timeout=limit, errors="replace",
+                              env=env)
+        return done.returncode, (done.stdout + done.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return -1, str(e)
+
+
+class Package(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_uint32), ("size", ctypes.c_int32),
+                ("request", ctypes.c_void_p), ("request_size", ctypes.c_int32),
+                ("reply", ctypes.c_void_p), ("reply_size", ctypes.c_int32)]
+
+
+def bridge(fd, command, request, reply_size):
+    """One /proc/ged call; (0, reply bytes) or (errno, None)."""
+    req = ctypes.create_string_buffer(request, len(request))
+    reply = ctypes.create_string_buffer(reply_size)
+    package = Package(command, ctypes.sizeof(Package), ctypes.addressof(req), len(request),
+                      ctypes.addressof(reply), reply_size)
+    try:
+        fcntl.ioctl(fd, command, package)
+    except OSError as e:
+        return e.errno, None
+    return 0, reply.raw
+
+
+def ge_info(ged, ge_fd):
+    """The id of a GE file, or None."""
+    err, reply = bridge(ged, GE_INFO, struct.pack("<i", ge_fd), 16)
+    if err or struct.unpack_from("<i", reply, 8)[0]:
+        return None
+    return struct.unpack_from("<Q", reply)[0]
+
+
+def ge_get(ged, ge_fd, region, words):
+    """Words of a region of a GE file, or None."""
+    err, reply = bridge(ged, GE_GET, struct.pack("<4i", ge_fd, region, 0, words), 4 + 4 * words)
+    if err or struct.unpack_from("<i", reply)[0]:
+        return None
+    return reply[4:]
+
+
+def ge_set(ged, ge_fd, region, data):
+    err, reply = bridge(ged, GE_SET, struct.pack("<4i", ge_fd, region, 0, len(data) // 4) + data, 4)
+    return not err and struct.unpack("<i", reply)[0] == 0
+
+
+def link(fd):
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError as e:
+        return f"({e.strerror})"
+
+
+def fdinfo(fd):
+    fields = {}
+    for line in read(f"/proc/self/fdinfo/{fd}").splitlines():
+        key, _, value = line.partition(":")
+        fields[key.strip()] = value.strip()
+    return fields
+
+
+def system_state():
+    say(f"== system ({datetime.datetime.now().isoformat(timespec='seconds')})")
+    say(f"kernel {os.uname().release}, GPU mode {read('/run/t70pro/gpu-mode', '(none recorded)')},"
+        f" graphics {read('/run/t70pro/gfx-mode', '(none recorded)')}")
+    loaded = {line.split()[0] for line in read("/proc/modules").splitlines() if line}
+    shown = sorted(m for m in loaded if m in ("ged", "ged_ge", "panfrost", "system_heap",
+                                               "mtk_sec_heap", "trusted_mem", "mtk_gpu_hal")
+                   or m.startswith(("mali_", "mtk_gpufreq")))
+    say("modules: " + " ".join(shown))
+    if "ged" in loaded and "ged_ge" in loaded:
+        result("FAIL", "ged and ged_ge are both loaded")
+    elif "ged" in loaded or "ged_ge" in loaded:
+        result("OK", f"/proc/ged is served by {'ged' if 'ged' in loaded else 'ged_ge'}")
+    else:
+        result("FAIL", "neither ged nor ged_ge is loaded: no /proc/ged")
+    heaps = sorted(os.path.basename(p) for p in glob.glob("/dev/dma_heap/*"))
+    say("dma-buf heaps: " + " ".join(heaps))
+    for heap, why in (("mtk_mm", "plain buffers"), ("mtk_svp_region-aligned", "protected video")):
+        result("OK" if heap in heaps else "FAIL" if heap == "mtk_mm" else "INFO",
+               f"heap {heap} ({why}) {'is there' if heap in heaps else 'is missing'}")
+
+    say("== Android services")
+    for service, wanted in (("vendor.gralloc-v2", "running"), ("vendor.hwcomposer", None),
+                            ("vender.mediatek.hardware.pq_aidl-default", None),
+                            ("android-hardware-media-c2-hal", None)):
+        rc, state = run(["getprop", f"init.svc.{service}"])
+        state = state if rc == 0 and state else "(no state)"
+        if wanted:
+            result("OK" if state == wanted else "FAIL", f"{service}: {state}")
+        else:
+            say(f"     {service}: {state}")
+    for prop in ("ro.board.platform", "ro.hardware", "ro.vendor.mtk_sec_video_path_support",
+                 "ro.vendor.debug.gpud.gralloc.fbc.disable"):
+        say(f"     {prop} = {run(['getprop', prop])[1] or '(unset)'}")
+    # In a process of its own: gbinder starts a thread, and this one forks.
+    rc, names = run([sys.executable, "-c", "import gbinder\n"
+                     "print('\\n'.join(gbinder.ServiceManager('/dev/binder').list_sync()))"])
+    if rc == 0:
+        allocator = [n for n in names.splitlines() if "graphics.allocator" in n]
+        result("OK" if allocator else "FAIL",
+               "binder: " + (" ".join(allocator) if allocator else "no allocator service registered"))
+    else:
+        result("INFO", f"binder services not listed: {names.splitlines()[-1] if names else rc}")
+
+
+def ged_direct():
+    """/proc/ged without the Android libraries."""
+    say("== /proc/ged, gralloc_extra")
+    try:
+        ged = os.open("/proc/ged", os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as e:
+        result("FAIL", f"open /proc/ged: {e.strerror}")
+        return None
+    err, reply = bridge(ged, GE_ALLOC, struct.pack("<23I", 22, *GE_REGIONS), 8)
+    ge = struct.unpack_from("<i", reply)[0] if not err else -1
+    if err or ge < 0:
+        result("FAIL", f"GE_ALLOC: {os.strerror(err) if err else 'no file'}")
+        return ged
+    result("OK" if link(ge) == "anon_inode:gralloc_extra" else "FAIL",
+           f"GE_ALLOC gave fd {ge}: {link(ge)}")
+    ident = ge_info(ged, ge)
+    result("OK" if ident is not None else "FAIL", f"GE_INFO: id {ident}")
+    for region in (3, 10):
+        words = GE_REGIONS[region] // 4
+        data = bytes((region + i) & 0xFF for i in range(4 * words))
+        before = ge_get(ged, ge, region, words)
+        ok = (before == bytes(4 * words) and ge_set(ged, ge, region, data)
+              and ge_get(ged, ge, region, words) == data)
+        result("OK" if ok else "FAIL",
+               f"region {region} ({4 * words} bytes): zero at first, then reads back what was written")
+    result("OK" if ge_get(ged, ge, 22, 1) is None else "FAIL", "region 22 is refused")
+    os.close(ge)
+    return ged
+
+
+def child(case, pipe):
+    """Allocates one buffer; writes one JSON object to the pipe."""
+    name, width, height, fmt, usage, lock, _ = case
+    out = {"steps": []}
+
+    def step(text):
+        out["steps"].append(text)
+        os.lseek(pipe, 0, os.SEEK_SET)
+        os.ftruncate(pipe, 0)
+        os.write(pipe, json.dumps(out).encode())
+
+    try:
+        step("load libgralloc")
+        lib = ctypes.CDLL("libgralloc.so.1")
+        lib.hybris_gralloc_initialize.argtypes = [ctypes.c_int]
+        lib.hybris_gralloc_initialize.restype = None
+        lib.hybris_gralloc_allocate.argtypes = [ctypes.c_int] * 4 + [
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32)]
+        lib.hybris_gralloc_lock.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 5 + [
+            ctypes.POINTER(ctypes.c_void_p)]
+        lib.hybris_gralloc_unlock.argtypes = [ctypes.c_void_p]
+        lib.hybris_gralloc_release.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        step("initialize")
+        lib.hybris_gralloc_initialize(0)
+        handle = ctypes.c_void_p()
+        stride = ctypes.c_uint32()
+        step("allocate")
+        fmt_arg = fmt - (1 << 32) if fmt & 0x80000000 else fmt
+        out["allocate"] = lib.hybris_gralloc_allocate(width, height, fmt_arg, usage,
+                                                       ctypes.byref(handle), ctypes.byref(stride))
+        out["stride"] = stride.value
+        if out["allocate"] != 0 or not handle.value:
+            out["handle"] = bool(handle.value)
+            step("allocation failed")
+            return
+        step("read the handle")
+        version, fds, ints = struct.unpack("<3i", ctypes.string_at(handle.value, 12))
+        out.update(version=version, fds=fds, ints=ints)
+        if version != 12 or not 0 <= fds <= 16 or not 0 <= ints <= 256:
+            step("not a native_handle")
+            return
+        raw = ctypes.string_at(handle.value, 12 + 4 * (fds + ints))
+        words = struct.unpack(f"<{fds + ints}i", raw[12:])
+        out["files"] = []
+        for fd in words[:fds]:
+            info = fdinfo(fd) if fd >= 0 else {}
+            out["files"].append({"fd": fd, "link": link(fd) if fd >= 0 else "(none)",
+                                 "heap": info.get("exp_name", ""), "name": info.get("name", ""),
+                                 "size": info.get("size", "")})
+
+        def field(offset, kind):
+            size = struct.calcsize(kind)
+            return struct.unpack_from(kind, raw, offset)[0] if len(raw) >= offset + size else None
+
+        # MediaTek's handle: what libgralloc_extra reads straight from it.
+        out["fields"] = {"width": field(0x1C, "<i"), "height": field(0x20, "<i"),
+                         "format": field(0x24, "<i"), "stride": field(0x28, "<i"),
+                         "bytes": field(0x38, "<i"), "consumer usage": field(0x40, "<Q"),
+                         "producer usage": field(0x48, "<Q")}
+        out["handle id"] = field(0x108, "<Q")
+        if fds >= 1 and words[0] >= 0:
+            step("ask /proc/ged")
+            try:
+                ged = os.open("/proc/ged", os.O_RDONLY | os.O_CLOEXEC)
+                out["ged id"] = ge_info(ged, words[0])
+                data = ge_get(ged, words[0], 2, GE_REGIONS[2] // 4)
+                out["ge data read"] = data is not None
+                os.close(ged)
+            except OSError as e:
+                out["ged error"] = e.strerror
+        if lock:
+            step("lock")
+            address = ctypes.c_void_p()
+            out["lock"] = lib.hybris_gralloc_lock(handle, CPU_READ | CPU_WRITE, 0, 0, width, height,
+                                                  ctypes.byref(address))
+            if out["lock"] == 0 and address.value:
+                step("write and read")
+                pattern = bytes(range(64))
+                ctypes.memmove(address.value, pattern, len(pattern))
+                out["memory"] = ctypes.string_at(address.value, len(pattern)) == pattern
+                step("unlock")
+                out["unlock"] = lib.hybris_gralloc_unlock(handle)
+        step("release")
+        out["release"] = lib.hybris_gralloc_release(handle, 1)
+        step("done")
+    except Exception as e:  # pylint: disable=broad-except
+        out["error"] = f"{type(e).__name__}: {e}"
+        step("error")
+
+
+def allocate(case):
+    """Runs child(case) in a process of its own; its report, however it ended."""
+    limit = int(os.environ.get("T70_GRALLOC_CHECK_LIMIT", "40"))
+    pipe = os.memfd_create("gralloc-check")
+    pid = os.fork()
+    if pid == 0:
+        try:
+            child(case, pipe)
+        finally:
+            os._exit(0)
+    deadline = time.monotonic() + limit
+    status = None
+    while time.monotonic() < deadline:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            break
+        status = None
+        select.select([], [], [], 0.05)
+    if status is None:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    os.lseek(pipe, 0, os.SEEK_SET)
+    text = os.read(pipe, 1 << 20).decode(errors="replace")
+    os.close(pipe)
+    try:
+        out = json.loads(text) if text else {"steps": []}
+    except ValueError:
+        out = {"steps": [], "error": "unreadable report"}
+    if status is None:
+        out["ended"] = f"no end within {limit} s"
+    elif os.WIFSIGNALED(status):
+        out["ended"] = f"killed by signal {os.WTERMSIG(status)}"
+    return out
+
+
+def allocations():
+    say("== test allocations (libhybris libgralloc: libui, the allocator service, the mapper)")
+    if not os.path.exists(PRELOAD):
+        result("INFO", f"no {PRELOAD}: libhybris may not load in this process")
+    say(f"     HYBRIS_LD_LIBRARY_PATH={os.environ.get('HYBRIS_LD_LIBRARY_PATH', '(unset)')}")
+    for case in CASES:
+        name, width, height, fmt, usage, lock, required = case
+        bad = "FAIL" if required else "INFO"
+        title = f"{name}: {width}x{height} format {fmt:#x} usage {usage:#x}"
+        out = allocate(case)
+        last = out["steps"][-1] if out.get("steps") else "start"
+        if "ended" in out or "error" in out:
+            result("FAIL", f"{title}: {out.get('ended') or out.get('error')} at \"{last}\"")
+            continue
+        if out.get("allocate") != 0 or "files" not in out:
+            result(bad, f"{title}: not allocated (error {out.get('allocate')}, \"{last}\")")
+            continue
+        files = out["files"]
+        say(f"     {title}")
+        say(f"       handle: {out['fds']} files, {out['ints']} ints, stride {out['stride']};"
+            + "".join(f" {k} {v:#x}" if "usage" in k or k == "format" else f" {k} {v}"
+                      for k, v in out["fields"].items() if v is not None))
+        for i, f in enumerate(files):
+            say(f"       file {i}: fd {f['fd']} {f['link']}"
+                + (f", heap {f['heap']}" if f["heap"] else "")
+                + (f", name {f['name']}" if f["name"] else "")
+                + (f", {f['size']} bytes" if f["size"] else ""))
+        # The buffer's data in /proc/ged, which every buffer must have.
+        problems = []
+        if not files or files[0]["link"] != "anon_inode:gralloc_extra":
+            problems.append("the handle's first file is not a gralloc_extra file")
+        elif out.get("ged id") is None:
+            problems.append("/proc/ged gives no id for the handle's gralloc_extra file")
+        elif not out.get("ge data read"):
+            problems.append("the buffer's gralloc_extra data cannot be read")
+        if len(files) < 2 or not files[1]["link"].startswith("/dmabuf"):
+            problems.append("the handle's second file is not a dma-buf")
+        if out.get("release") != 0:
+            problems.append(f"release {out.get('release')}")
+        if problems:
+            result("FAIL", f"{name}: " + "; ".join(problems))
+            continue
+        same = ("the handle carries the same" if out.get("handle id") == out["ged id"]
+                else f"the handle's word at 0x108 is {out.get('handle id')}")
+        result("OK", f"{name}: heap {files[1]['heap'] or '?'}, gralloc_extra id {out['ged id']}"
+               f" ({same})")
+        if lock:
+            locked = out.get("lock") == 0 and out.get("memory") and out.get("unlock") == 0
+            result("OK" if locked else bad,
+                   f"{name}: CPU lock {out.get('lock')}, written and read back: {out.get('memory')},"
+                   f" unlock {out.get('unlock')}")
+
+
+def logs(root):
+    say("== logs")
+    rc, text = run(["dmesg"])
+    lines = [l for l in text.splitlines()
+             if any(w in l for w in ("ged_ge", "GPU/GED", "gralloc", "duplicate symbol", "dma_heap"))]
+    if rc != 0:
+        say(f"kernel: log not read ({text[-200:]})")
+    else:
+        say("kernel:" + ("" if lines else " nothing from ged, ged_ge or the heaps"))
+    for line in lines[-25:]:
+        say("  " + line)
+    if not root:
+        say("Android log: not root, left out")
+        return
+    rc, text = run(["lxc-attach", "-n", "android", "--", "/system/bin/logcat", "-d", "-b", "main",
+                    "-b", "system", "-b", "crash"], 30)
+    words = ("mali_gralloc", "GrallocExtra", " GED ", "gralloc", "allocator-V2", "Gralloc", "libged")
+    # This check's own clients make libbinder warn about the service's name.
+    lines = [l for l in text.splitlines()
+             if any(w in l for w in words) and "BackendUnifiedServiceManager" not in l]
+    # Each message once, with how often it came (the text after the time,
+    # process and thread).
+    seen = {}
+    for line in lines:
+        fields = line.split(None, 5)
+        message = " ".join(fields[4:]) if len(fields) > 5 else line
+        seen[message] = seen.get(message, 0) + 1
+    say(f"Android log: {len(lines)} lines from the allocator, the mapper and libged,"
+        f" {len(seen)} different" + ("" if rc == 0 else f" (logcat: {text[-200:]})"))
+    for message, count in list(seen.items())[-40:]:
+        say(f"  {count:4}x {message[:260]}")
+
+
+def main():
+    global log_file  # pylint: disable=global-statement
+    if os.environ.get("T70_GRALLOC_CHECK") != "1":
+        # libhybris needs these from the start of the process.
+        env = dict(os.environ, T70_GRALLOC_CHECK="1")
+        if os.path.exists(PRELOAD) and PRELOAD not in env.get("LD_PRELOAD", ""):
+            env["LD_PRELOAD"] = ":".join(filter(None, (PRELOAD, env.get("LD_PRELOAD"))))
+        if "optional_static_tls" not in env.get("GLIBC_TUNABLES", ""):
+            env["GLIBC_TUNABLES"] = ":".join(filter(None, (env.get("GLIBC_TUNABLES"), STATIC_TLS)))
+        if "HYBRIS_LD_LIBRARY_PATH" not in env:
+            # Where the vendor's mapper is, among others.
+            for line in read(HYBRIS_PATH).splitlines():
+                if line.startswith("HYBRIS_LD_LIBRARY_PATH="):
+                    env["HYBRIS_LD_LIBRARY_PATH"] = line.partition("=")[2]
+        os.execve(sys.executable, [sys.executable] + sys.argv, env)
+    root = os.geteuid() == 0
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        path = f"{LOG_DIR}/gralloc-check-{datetime.datetime.now():%Y%m%d-%H%M%S}.txt"
+        log_file = open(path, "w")  # pylint: disable=consider-using-with
+    except OSError as e:
+        path = f"(not written: {e.strerror})"
+    say(f"gralloc-check, log {path}")
+    system_state()
+    ged = ged_direct()
+    if ged is not None:
+        os.close(ged)
+    if "--no-alloc" in sys.argv[1:]:
+        say("== test allocations: left out (--no-alloc)")
+    else:
+        allocations()
+    logs(root)
+    say(f"gralloc-check: {counts['OK']} OK, {counts['FAIL']} FAIL, {counts['INFO']} INFO")
+    return 1 if counts["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
