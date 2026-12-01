@@ -1,0 +1,95 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The stock MediaTek CPU scheduling values, set from Ubuntu once the Android
+# container is up, so they hold whatever the container's init and power HAL
+# did or did not write (stock V1.08 vendor):
+# - /vendor/etc/init/hw/init.cgroup.rc: sugov_ext on both clusters,
+#   sched_util_clamp_min_rt_default 0 (without it every real-time thread,
+#   threaded IRQs and the display kthreads included, takes its cluster to the
+#   top frequency), sched_pelt_multiplier 4; its early-init floor
+#   (scaling_min_freq = maximum) is only released by sys.boot_completed=1,
+#   which a restarted container may never see again, so it is released here.
+# - /vendor/etc/powercontable.xml (power HAL InitWrite): sugov_ext rate limits
+#   1000 us; touch_boost.ko on, 1.8 GHz (A55) / 2.0 GHz (A76) for 200 ms from
+#   every finger down (the module ignores values at or above the maximum).
+# Every node is optional (a boot without the MediaTek modules, Mali or GED
+# has fewer of them); missing ones are listed, nothing fails.
+set -u
+
+cpufreq=/sys/devices/system/cpu/cpufreq
+missing=""
+
+w() { # node value
+    if [ -e "$1" ]; then
+        printf '%s\n' "$2" 2>/dev/null > "$1" ||
+            echo "cpu-tune: writing $2 to $1 failed"
+    else
+        missing="$missing ${1#/}"
+    fi
+}
+
+# Android's boot_completed trigger releases the boot floor itself; let it
+# and the power HAL's InitWrite run first. getprop (libhybris) reads the
+# container's properties; without it or the container, carry on after the
+# wait.
+wait_prop() { # name value seconds
+    command -v getprop > /dev/null 2>&1 || return 1
+    i=0
+    while [ "$i" -lt "$3" ]; do
+        [ "$(getprop "$1" 2>/dev/null)" = "$2" ] && return 0
+        sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+wait_prop sys.boot_completed 1 120 || echo "cpu-tune: sys.boot_completed is not 1, going on"
+wait_prop init.svc.vendor.mtkpower-service.mediatek running 20 ||
+    echo "cpu-tune: the MediaTek power HAL is not running"
+sleep 2
+
+for policy in "$cpufreq"/policy*; do
+    [ -d "$policy" ] || continue
+    governors=$(cat "$policy/scaling_available_governors" 2>/dev/null)
+    case " $governors " in
+    *" sugov_ext "*)
+        w "$policy/scaling_governor" sugov_ext
+        w "$policy/sugov_ext/up_rate_limit_us" 1000
+        w "$policy/sugov_ext/down_rate_limit_us" 1000 ;;
+    *" schedutil "*)
+        w "$policy/scaling_governor" schedutil
+        w "$policy/schedutil/rate_limit_us" 1000 ;;
+    esac
+    # t70-perf-max.service holds the floor at the maximum while it is on
+    # (and a restarted container's boot_completed trigger would drop it).
+    if [ -e /run/t70pro/perf-max ]; then
+        w "$policy/scaling_min_freq" "$(cat "$policy/cpuinfo_max_freq" 2>/dev/null)"
+    else
+        w "$policy/scaling_min_freq" 0
+    fi
+done
+
+w /proc/sys/kernel/sched_util_clamp_min_rt_default 0
+w /proc/sys/kernel/sched_pelt_multiplier 4
+
+if [ -d /proc/touch_boost ]; then
+    w /proc/touch_boost/boost_cluster_0 1800000
+    w /proc/touch_boost/boost_cluster_1 2000000
+    w /proc/touch_boost/boost_duration 200
+    w /proc/touch_boost/boost_down 1
+    w /proc/touch_boost/boost_up 0
+    w /proc/touch_boost/enable 1
+else
+    missing="$missing proc/touch_boost"
+fi
+
+for policy in "$cpufreq"/policy*; do
+    [ -d "$policy" ] || continue
+    echo "cpu-tune: ${policy##*/} $(cat "$policy/scaling_governor" 2>/dev/null)" \
+        "min $(cat "$policy/scaling_min_freq" 2>/dev/null)" \
+        "max $(cat "$policy/scaling_max_freq" 2>/dev/null)"
+done
+echo "cpu-tune: rt uclamp.min $(cat /proc/sys/kernel/sched_util_clamp_min_rt_default 2>/dev/null)," \
+    "pelt x$(cat /proc/sys/kernel/sched_pelt_multiplier 2>/dev/null)," \
+    "touch boost $(cat /proc/touch_boost/boost_cluster_0 /proc/touch_boost/boost_cluster_1 2>/dev/null | tr '\n' ' ')"
+[ -z "$missing" ] || echo "cpu-tune: not present:$missing"
+exit 0

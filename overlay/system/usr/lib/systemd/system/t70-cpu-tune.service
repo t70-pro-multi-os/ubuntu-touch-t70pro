@@ -1,0 +1,19 @@
+[Unit]
+Description=T70 Pro: stock MediaTek CPU scheduling values after the Android container starts
+Documentation=file:///usr/libexec/t70pro/cpu-tune
+After=lxc-android-config.service android-set-boot-completion-property.service
+
+# No RemainAfterExit: the unit goes back to inactive when the script ends, so
+# every start of lxc-android-config.service (a restart is a stop and a start)
+# pulls it in again through the Wants= below and the script runs again; the
+# restarted container's early-init has put the boot floor back by then. With
+# RemainAfterExit=yes the unit would stay active and that start would do
+# nothing (PartOf= would only pass on an explicit stop or restart of the
+# container service, not a start after the container died).
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/t70pro/cpu-tune
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target lxc-android-config.service
