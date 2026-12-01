@@ -13,9 +13,21 @@
 # timeout shows which step caused it.
 #
 # Packages (extra_packages): kmscube, glmark2-es2-drm, mesa-utils-bin
-# (eglinfo), vulkan-tools (vulkaninfo), libdrm-tests (modetest), drm-info.
-# Mesa itself (mesa-libgallium: panfrost, and kmsro for the "mediatek" KMS
-# driver; libegl-mesa0, libgbm1) is in the rootfs already.
+# (eglinfo), vulkan-tools (vulkaninfo, vkcube), vkmark, libdrm-tests
+# (modetest), drm-info, mesa-vulkan-panvk-v9 (PanVK). Mesa itself
+# (mesa-libgallium: panfrost, and kmsro for the "mediatek" KMS driver;
+# libegl-mesa0, libgbm1) is in the rootfs already.
+#
+# Vulkan runs on PanVK only, with the environment mode K's session gets
+# (/usr/libexec/t70pro/kms-vulkan): vulkaninfo with the loader's driver
+# messages, then after the GL tests (so that a Vulkan GPU fault cannot cost
+# their results) vkmark offscreen, vkcube and vkmark on the display, and the
+# PanVK device test bundle when one is on the tablet: a directory with an
+# executable run.sh, /userdata/panvk-device-tests or the path in
+# /etc/writable/t70pro/gpu-vk-bundle. run.sh OUT runs as root with PanVK's
+# environment and no display server (the DRM card is free), writes its
+# results under OUT (here panvk-device-tests/), exits 0 when it ran (its own
+# failures go in its files), and has an hour.
 #
 # With "run-reboot" the tablet restarts at the end, but only if the next boot
 # is kbase (panfrost-once): never into a loop of panfrost boots.
@@ -51,6 +63,15 @@ for c in /sys/class/drm/card[0-9]*; do
 done
 note "KMS device ${kms:-none}, panfrost render node ${render:-none}"
 
+# Vulkan: PanVK only (no libhybris ICD, no Ubuntu Mesa Vulkan driver).
+kvk=/usr/libexec/t70pro/kms-vulkan
+vk_env=$("$kvk" env 2> /dev/null)
+if [ -n "$vk_env" ]; then
+    note "Vulkan environment: $(echo $vk_env)"
+else
+    note "Vulkan: no PanVK environment (graphics mode not K, or mesa-vulkan-panvk-v9 missing)"
+fi
+
 step() {
     name=$1 limit=$2
     shift 2
@@ -68,6 +89,20 @@ step() {
     esac
 }
 
+# vkstep NAME LIMIT [VAR=value...] TOOL ARGS...: a step with PanVK's
+# environment (and the given variables).
+vkstep() {
+    name=$1 limit=$2
+    shift 2
+    [ -n "$vk_env" ] || { note "SKIP $name: no PanVK"; return; }
+    tool=
+    for a in "$@"; do
+        case $a in *=*) ;; *) tool=$a; break ;; esac
+    done
+    command -v "$tool" > /dev/null || { note "SKIP $name: $tool not installed"; return; }
+    step "$name" "$limit" "$kvk" run env "$@"
+}
+
 temps() {
     for z in /sys/class/thermal/thermal_zone*; do
         [ -r "$z/temp" ] && printf '%s=%s ' "$(cat "$z/type")" "$(cat "$z/temp")"
@@ -78,7 +113,10 @@ note "temperatures before: $(temps)"
 step modetest 20 modetest -M mediatek -c
 step drm_info 20 drm_info
 step eglinfo 60 eglinfo -B
-step vulkaninfo 60 vulkaninfo --summary
+# Which manifests the loader read and why a driver was not used, then the
+# full report (features, limits, formats) to compare with the Mali blob's.
+vkstep vulkaninfo-summary 60 VK_LOADER_DEBUG=error,warn,driver vulkaninfo --summary
+vkstep vulkaninfo 120 vulkaninfo
 if [ -n "$kms" ]; then
     count=
     kmscube --help 2>&1 | grep -q -- '--count' && count="-c 600"
@@ -88,6 +126,28 @@ if [ -n "$kms" ]; then
     grep -h "glmark2 Score" "$log/glmark2.txt" 2> /dev/null | tee -a "$result"
 else
     note "SKIP kmscube, glmark2: no KMS device"
+fi
+
+# Vulkan rendering. vkmark's headless window system draws offscreen
+# (VK_EXT_headless_surface); vkcube's display WSI (VK_KHR_display) and
+# vkmark's kms one (GBM buffers on the KMS card imported as dma-bufs) show
+# on the panel.
+vkstep vkmark-headless 600 vkmark --winsys headless
+grep -h "vkmark Score" "$log/vkmark-headless.txt" 2> /dev/null | sed 's/^/headless /' | tee -a "$result"
+if [ -n "$kms" ]; then
+    vkstep vkcube-display 60 vkcube --wsi display --c 300
+    vkstep vkmark-kms 600 vkmark --winsys kms
+    grep -h "vkmark Score" "$log/vkmark-kms.txt" 2> /dev/null | sed 's/^/kms /' | tee -a "$result"
+else
+    note "SKIP vkcube-display, vkmark-kms: no KMS device"
+fi
+bundle=$(head -n 1 /etc/writable/t70pro/gpu-vk-bundle 2> /dev/null)
+bundle=${bundle:-/userdata/panvk-device-tests}
+if [ -x "$bundle/run.sh" ]; then
+    mkdir -p "$log/panvk-device-tests"
+    vkstep panvk-device-tests 3600 "$bundle/run.sh" "$log/panvk-device-tests"
+else
+    note "SKIP panvk-device-tests: no $bundle/run.sh"
 fi
 note "temperatures after: $(temps)"
 rm -f "$log/.dmesg-before"

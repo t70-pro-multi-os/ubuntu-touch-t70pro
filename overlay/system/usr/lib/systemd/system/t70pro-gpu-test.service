@@ -11,4 +11,4 @@ After=t70pro-gpu-panfrost.service
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/t70pro/gpu-panfrost-test
-TimeoutStartSec=40min
+TimeoutStartSec=120min
