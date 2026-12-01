@@ -215,7 +215,7 @@ lomiri_rev=4feba056c9a3de35a388373cbe1574d32d684cd9
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
-qtmir_rev=bc20f068087364d4ec9a035413539c7d55540bb9
+qtmir_rev=21983c654e602ed192549135c8d8eee7f7734ffc
 input_url=https://github.com/t70-pro-multi-os/t70pro-input.git
 input_rev=dc2d3ee32e1fe94d515008f01852262f9bda80ad
 waydroid_url=https://github.com/waydroid/waydroid.git
@@ -249,7 +249,7 @@ appimage_rev=d070b3a58b11089873c6c1349b8a5265eb64a5ed
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=678ea6c479864b1d7855f4d8a1a642e190a81ff5
+mir_packaging_rev=9a79ba84c68de678cb1d88c8c928c201a7d9cc80
 # Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
 # with the mir1 packaging fork.
 mir1_url=https://github.com/canonical/mir.git
