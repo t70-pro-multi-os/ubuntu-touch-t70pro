@@ -80,6 +80,14 @@
 #                  device's address to copy, subnets, DNS, exit node, LAN
 #                  access, through System Settings' operator helper), "VPN
 #                  settings" always, a lock in the panel while a VPN is up
+#   lomiri-indicator-location
+#                  t70-pro-multi-os/lomiri-indicator-location: upstream at
+#                  the archive's commit (060da71) with Android's location
+#                  modes in the location menu: high accuracy (GPS and network
+#                  location), battery saving (network location, GPS off), GPS
+#                  only; greyed out while location is off, the GPS choice set
+#                  again when lomiri-location-service restarts (it always
+#                  starts with GPS on), Korean strings
 #   lomiri-system-compositor
 #                  lexia/t70pro-lomiri-system-compositor: upstream at the
 #                  archive's commit with the mouse and touchpad settings
@@ -111,6 +119,17 @@
 #                  then no profile in /etc/apparmor.d loaded at boot
 #                  and the polkit actions directory synced in writable-paths
 #                  (snapd adds the polkit actions of snaps there)
+#   ofono-apndb-plugin
+#                  t70-pro-multi-os/ofono-apndb-plugin: UBports' apndb
+#                  provisioning plugin at the archive's commit (8585296) with
+#                  the MMS context provisioned from an APN of combined types
+#                  ("default,mms,supl,..."), the only kind LineageOS's
+#                  apns-conf.xml has for SKT, KT and LG U+ (and about 110
+#                  MCC/MNC pairs in all), unless the carrier has an APN of
+#                  type mms; and, once when ofonod starts, a SIM's stored MMS
+#                  context that earlier provisioning left empty removed, so
+#                  oFono provisions it again. The MMS context had no APN,
+#                  MMSC or proxy, and MMS never downloaded
 #   t70pro-appimage
 #                  lexia/t70pro-appimage: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
@@ -137,7 +156,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config waydroid waydroid-sensors t70pro-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri lomiri-notifications t70pro-input t70pro-fonts t70pro-widevine t70pro-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors t70pro-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -183,6 +202,8 @@ url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=4b50f75583b99d843ef225b4979caf64c9987542
 lin_url=https://github.com/t70-pro-multi-os/lomiri-indicator-network.git
 lin_rev=416cb83000311490d8e56b6d666be3c7606836e0
+lil_url=https://github.com/t70-pro-multi-os/lomiri-indicator-location.git
+lil_rev=bdf136bf50f9f097271eb167d71ab23565ce4646
 lsc_url=https://github.com/t70-pro-multi-os/lomiri-system-compositor.git
 lsc_rev=5603ce22c0a018a3f59eb41f3ef1e433e04399e6
 mir_android2_url=https://github.com/t70-pro-multi-os/mir-android2-platform.git
@@ -213,6 +234,8 @@ lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=5b1b2e094d852a95477a076c6669040e86b1d632
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=d4a28d048552d3c152aa06737f3d1a31859a1c16
+apndb_plugin_url=https://github.com/t70-pro-multi-os/ofono-apndb-plugin.git
+apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
 appimage_url=https://github.com/t70-pro-multi-os/t70pro-appimage.git
 appimage_rev=563c93e1d0361d5e8066c92639a71421b033b45a
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
@@ -503,6 +526,9 @@ for p in "${packages[@]}"; do
         lomiri-indicator-network)
             fetch t70pro-lomiri-indicator-network "$lin_url" "$lin_rev" "$work/lomiri-indicator-network"
             build lomiri-indicator-network nocheck ;;
+        lomiri-indicator-location)
+            fetch t70pro-lomiri-indicator-location "$lil_url" "$lil_rev" "$work/lomiri-indicator-location"
+            build lomiri-indicator-location ;;
         lomiri-system-compositor)
             fetch t70pro-lomiri-system-compositor "$lsc_url" "$lsc_rev" "$work/lomiri-system-compositor"
             build lomiri-system-compositor ;;
@@ -524,6 +550,11 @@ for p in "${packages[@]}"; do
         lxc-android-config)
             fetch t70pro-lxc-android-config "$lxc_android_config_url" "$lxc_android_config_rev" "$work/lxc-android-config"
             build lxc-android-config ;;
+        ofono-apndb-plugin)
+            fetch t70pro-ofono-apndb-plugin "$apndb_plugin_url" "$apndb_plugin_rev" "$work/ofono-apndb-plugin"
+            # Native package: ofono-sailfish-apndb-plugin, which the rootfs
+            # installs, and ofono-ubports-apndb-plugin.
+            build ofono-apndb-plugin ;;
         t70pro-appimage)
             fetch t70pro-appimage "$appimage_url" "$appimage_rev" "$work/t70pro-appimage"
             build t70pro-appimage ;;
