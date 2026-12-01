@@ -26,6 +26,15 @@
 #   hybris-vulkan  t70-pro-multi-os/ubuntu-touch-apps hybris-vulkan/: the Khronos Vulkan loader
 #                  and the libhybris (Mali) wrapper ICD, for X11 programs as
 #                  well as Wayland ones
+#   mesa-vulkan-panvk-v9
+#                  t70-pro-multi-os/ubuntu-touch-apps mesa-vulkan-panvk-v9/
+#                  (packaging only) over t70-pro-multi-os/mesa at
+#                  panvk_mesa_rev: PanVK, Mesa's Vulkan driver, with the
+#                  Valhall v9 series (Mali-G57 on the panfrost kernel
+#                  driver), for graphics mode K. Only the driver; Ubuntu's
+#                  Mesa keeps GL. Its manifest is outside the loader's search
+#                  path, so mode H never loads it; mode K names it
+#                  (usr/share/t70pro/gfx-mode-kms-vulkan.env)
 #   lomiri-telephony-service
 #                  lexia/t70pro-lomiri-telephony-service: upstream with calls
 #                  routed to the speaker when the sink has no earpiece port;
@@ -162,7 +171,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -233,9 +242,16 @@ waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
 waydroid_sensors_rev=552a532634f523860c82c36d83f4d4ce64ff6333
 korean_url=https://github.com/t70-pro-multi-os/ubuntu-touch-korean.git
 korean_rev=158fca2af52a312b899c078542104d40047fe711
-# Our own packages by area, one directory each: lomiri-appimage, widevine-arm64, hybris-vulkan.
+# Our own packages by area, one directory each: lomiri-appimage, widevine-arm64,
+# hybris-vulkan, mesa-vulkan-panvk-v9 (packaging only).
 apps_url=https://github.com/t70-pro-multi-os/ubuntu-touch-apps.git
-apps_rev=b73303f453792539965627e6013a5163ad473952
+apps_rev=a492fce1aca89f0f549c75ea7bfb77e70660120c
+# PanVK's Mesa for mesa-vulkan-panvk-v9: t70-pro-multi-os/mesa panvk-v9, the
+# Valhall v9 job-manager series on upstream main (2e12ccf). The packaging
+# takes any Mesa tree: PANVK_MESA_URL and PANVK_MESA_REV in the environment
+# build another commit (a later series branch) without editing this file.
+panvk_mesa_url=${PANVK_MESA_URL:-https://github.com/t70-pro-multi-os/mesa.git}
+panvk_mesa_rev=${PANVK_MESA_REV:-f68fa3c5aefd791743c06e18b7531103e35ec935}
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=453f45c1502082cd2a1141ae454a39d9bb6e9127
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
@@ -498,6 +514,16 @@ for p in "${packages[@]}"; do
             # The loader, its headers and the wrapper's Mesa, pinned as submodules.
             fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" hybris-vulkan "$work/hybris-vulkan" submodules
             build hybris-vulkan ;;
+        mesa-vulkan-panvk-v9)
+            # The Mesa tree at panvk_mesa_rev with the packaging's debian/
+            # laid over it; set-version names the build after the Mesa
+            # commit. The build fetches wayland-protocols 1.50 and Kraid's
+            # Rust crates through Mesa's wraps (hash-checked).
+            fetch mesa "$panvk_mesa_url" "$panvk_mesa_rev" "$work/mesa-vulkan-panvk-v9"
+            fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" mesa-vulkan-panvk-v9 "$work/mesa-vulkan-panvk-v9-packaging"
+            cp -a "$work/mesa-vulkan-panvk-v9-packaging/debian" "$work/mesa-vulkan-panvk-v9/"
+            (cd "$work/mesa-vulkan-panvk-v9" && debian/set-version)
+            build mesa-vulkan-panvk-v9 ;;
         lomiri-telephony-service)
             fetch t70pro-lomiri-telephony-service "$telephony_url" "$telephony_rev" "$work/lomiri-telephony-service"
             build lomiri-telephony-service ;;
