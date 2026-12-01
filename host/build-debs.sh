@@ -23,7 +23,7 @@
 #                  call only lomiri-system-compositor's overlay planes use);
 #                  the 26.04-1.x archive still serves the 2026-10-13 build,
 #                  with which QtWebEngine falls back to llvmpipe
-#   hybris-vulkan  t70-pro-multi-os/hybris-vulkan: the Khronos Vulkan loader
+#   hybris-vulkan  t70-pro-multi-os/ubuntu-touch-apps hybris-vulkan/: the Khronos Vulkan loader
 #                  and the libhybris (Mali) wrapper ICD, for X11 programs as
 #                  well as Wayland ones
 #   lomiri-telephony-service
@@ -62,7 +62,7 @@
 #                  commit, reading a language's prediction database from a
 #                  dictionary module in /usr/share/lomiri-keyboard/dictionaries
 #   lomiri-keyboard-dict-ko
-#                  lexia/lomiri-keyboard-dict-ko: Korean word prediction from
+#                  t70-pro-multi-os/ubuntu-touch-korean lomiri-keyboard-dict-ko/: Korean word prediction from
 #                  the OpenSubtitles2018 subtitles (fetched and checked by its
 #                  tools/fetch-corpus.sh), in place of the Korean plugin's
 #                  database of one short story
@@ -137,7 +137,7 @@
 #                  oFono provisions it again. The MMS context had no APN,
 #                  MMSC or proxy, and MMS never downloaded
 #   lomiri-appimage
-#                  t70-pro-multi-os/Appimage: app list entries for AppImages in
+#                  t70-pro-multi-os/ubuntu-touch-apps lomiri-appimage/: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
 #                  and lomiri-appimage-run, which makes them executable
 #   filemanager    the File Manager click from t70-pro-multi-os/lomiri-filemanager-app
@@ -176,8 +176,6 @@ libhybris_packaging_url=https://github.com/t70-pro-multi-os/libhybris-packaging.
 libhybris_packaging_rev=75f0a5a30353a038f5f8b62b4e8c9047056a9192
 libhybris_url=https://github.com/libhybris/libhybris.git
 libhybris_rev=7079712a42ea2754adf747e70c6cc75764c8596e
-vulkan_url=https://github.com/t70-pro-multi-os/hybris-vulkan.git
-vulkan_rev=f20209a7cb050c8527a68797b1da8305f11633b1
 telephony_url=https://github.com/t70-pro-multi-os/lomiri-telephony-service.git
 telephony_rev=9f9a0dfd8296c1ff5d21f97c61ae023cf8f9b361
 padroid_packaging_url=https://github.com/t70-pro-multi-os/pulseaudio-modules-droid-packaging.git
@@ -196,10 +194,8 @@ libertine_url=https://github.com/t70-pro-multi-os/libertine.git
 libertine_rev=e1e7861f3dfff6e07c5937c75a928c11aaedd9f6
 keyboard_url=https://github.com/t70-pro-multi-os/lomiri-keyboard.git
 keyboard_rev=933b05ef357a94312ef0075577dd49b2409b6b2c
-keyboard_dict_ko_url=https://github.com/t70-pro-multi-os/lomiri-keyboard-dict-ko.git
-keyboard_dict_ko_rev=b4926be52a272d10716695b118a9dfc026986a4a
 settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
-settings_extras_rev=c3818b472bde83b50fb370520282d59c2de5c7f2
+settings_extras_rev=0112b961788c2ab1fea2aa68e0de64e5d78d979d
 lss_phone_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-phone.git
 lss_phone_rev=76e85697ce47070bda861f8bb5609557250b58bd
 lss_cell_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-cellular.git
@@ -219,29 +215,28 @@ schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
 lomiri_rev=4feba056c9a3de35a388373cbe1574d32d684cd9
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
-lomiri_notifications_rev=97bbd2be179b81e024e8469f5c7601d2373511d8
+lomiri_notifications_rev=c84034aee0865787e165a084cc25d107539f772b
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
 qtmir_rev=087f7faca370835a10943dfd49da975edee39013
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
-waydroid_packaging_rev=6cf3fc59917c35603965b930cf16b98e5a3b1991
+waydroid_packaging_rev=660b856b0617204193e9c605a7f3b403754a1347
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build is from May 2026), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
 waydroid_sensors_rev=552a532634f523860c82c36d83f4d4ce64ff6333
-widevine_url=https://github.com/t70-pro-multi-os/widevine-arm64.git
-widevine_rev=02b9fd4c6665b3ae2f8e96edf64afcc4aa7bd9f2
 korean_url=https://github.com/t70-pro-multi-os/ubuntu-touch-korean.git
-korean_rev=c665b5128d97d9c145f8cfe6842bcc36badbb1b9
+korean_rev=158fca2af52a312b899c078542104d40047fe711
+# Our own packages by area, one directory each: lomiri-appimage, widevine-arm64, hybris-vulkan.
+apps_url=https://github.com/t70-pro-multi-os/ubuntu-touch-apps.git
+apps_rev=b73303f453792539965627e6013a5163ad473952
 lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
-lss_rev=5b1b2e094d852a95477a076c6669040e86b1d632
+lss_rev=453f45c1502082cd2a1141ae454a39d9bb6e9127
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=66f6c41307d54197b79d075b3402c96edd27f2e0
 apndb_plugin_url=https://github.com/t70-pro-multi-os/ofono-apndb-plugin.git
 apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
-appimage_url=https://github.com/t70-pro-multi-os/Appimage.git
-appimage_rev=fd9dd3fd72361bdd910d37fe0468864be21a0526
 # Mir 2.28.0, the release UBports' 26.04-1.x packages, with UBports'
 # packaging plus the input method fixes, client buffer pass-through to
 # lomiri-system-compositor, scaled with its wp_viewporter (4001-4003; off unless
@@ -324,6 +319,24 @@ fetch() {
     git init -q "$dir"
     git -C "$dir" fetch -q --depth 1 "$url" "$rev"
     git -C "$dir" checkout -q FETCH_HEAD
+}
+
+# fetch_subdir <name> <url> <rev> <subdir> <dir> [submodules]: one package
+# directory of a repository that holds several, each with its own debian/
+# (ubuntu-touch-korean, ubuntu-touch-apps). The repository is fetched once
+# per run into $work/repos/<name>; with "submodules", the submodules under
+# <subdir> are checked out first.
+fetch_subdir() {
+    local name="$1" url="$2" rev="$3" subdir="$4" dir="$5" src="$work/repos/$1"
+    if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$rev" ]; then
+        mkdir -p "$work/repos"
+        fetch "$name" "$url" "$rev" "$src"
+    fi
+    if [ "${6:-}" = submodules ]; then
+        git -C "$src" submodule update -q --init --depth 1 -- "$subdir"
+    fi
+    rm -rf "$dir"
+    cp -a "$src/$subdir" "$dir"
 }
 
 # install_mir2_dev: this Mir 2's libraries and development packages in the
@@ -444,7 +457,7 @@ for p in "${packages[@]}"; do
             install_mir2_dev
             build qtmir nocheck ;;
         ubuntu-touch-korean)
-            fetch ubuntu-touch-korean "$korean_url" "$korean_rev" "$work/ubuntu-touch-korean"
+            fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" ubuntu-touch-korean "$work/ubuntu-touch-korean"
             build ubuntu-touch-korean ;;
         waydroid)
             # Waydroid 1.6.3 (tag) with UBports' packaging and patch 0013:
@@ -456,7 +469,7 @@ for p in "${packages[@]}"; do
             (cd "$work/waydroid" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build waydroid ;;
         widevine-arm64)
-            fetch widevine-arm64 "$widevine_url" "$widevine_rev" "$work/widevine-arm64"
+            fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" widevine-arm64 "$work/widevine-arm64"
             build widevine-arm64 ;;
         waydroid-sensors)
             fetch waydroid-sensors "$waydroid_sensors_url" "$waydroid_sensors_rev" "$work/waydroid-sensors"
@@ -471,9 +484,8 @@ for p in "${packages[@]}"; do
             fetch lomiri-notifications "$lomiri_notifications_url" "$lomiri_notifications_rev" "$work/lomiri-notifications"
             build lomiri-notifications ;;
         hybris-vulkan)
-            fetch hybris-vulkan "$vulkan_url" "$vulkan_rev" "$work/hybris-vulkan"
             # The loader, its headers and the wrapper's Mesa, pinned as submodules.
-            git -C "$work/hybris-vulkan" submodule update -q --init --depth 1
+            fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" hybris-vulkan "$work/hybris-vulkan" submodules
             build hybris-vulkan ;;
         lomiri-telephony-service)
             fetch t70pro-lomiri-telephony-service "$telephony_url" "$telephony_rev" "$work/lomiri-telephony-service"
@@ -509,7 +521,7 @@ for p in "${packages[@]}"; do
             fetch t70pro-lomiri-keyboard "$keyboard_url" "$keyboard_rev" "$work/lomiri-keyboard"
             build lomiri-keyboard ;;
         lomiri-keyboard-dict-ko)
-            fetch lomiri-keyboard-dict-ko "$keyboard_dict_ko_url" "$keyboard_dict_ko_rev" "$work/lomiri-keyboard-dict-ko"
+            fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" lomiri-keyboard-dict-ko "$work/lomiri-keyboard-dict-ko"
             (cd "$work/lomiri-keyboard-dict-ko" && tools/fetch-corpus.sh)
             build lomiri-keyboard-dict-ko ;;
         lomiri-system-settings-extras)
@@ -560,7 +572,7 @@ for p in "${packages[@]}"; do
             # installs, and ofono-ubports-apndb-plugin.
             build ofono-apndb-plugin ;;
         lomiri-appimage)
-            fetch lomiri-appimage "$appimage_url" "$appimage_rev" "$work/lomiri-appimage"
+            fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" lomiri-appimage "$work/lomiri-appimage"
             build lomiri-appimage ;;
         filemanager)
             fetch lomiri-filemanager-app "$filemanager_url" "$filemanager_rev" "$work/filemanager"
