@@ -15,7 +15,9 @@
 #   mtk_gpu_power_throttling): mtk_gpufreq switches the MFG power domains,
 #   MFGPLL and the rails by hand. Not mtk_gpu_hal: function pointers only,
 #   nothing at init, and the Android container of this mode loads it
-#   (thermal_interface and others use it; modules/panfrost.vendor_dlkm.exclude);
+#   (thermal_interface and others use it; modules/panfrost.vendor_dlkm.exclude).
+#   Nor ged_ge, which that container loads in ged's place: /proc/ged for the
+#   buffer allocator, none of ged's GPU engine, no hardware access;
 # - the rails break the stock rule. panfrost runs no devfreq here and
 #   changes neither voltage; the GPU runs at 390 MHz (device tree), the
 #   stock table's lowest point, which needs vgpu >= 675 mV. Required:

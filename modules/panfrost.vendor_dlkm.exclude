@@ -14,6 +14,8 @@
 # mtk_gpu_power_throttling cannot even resolve their symbols. mtk_gpu_hal
 # stays: function pointers only, nothing at init; thermal_interface (with
 # kernel_device_modules 6c9eaa1), mtk_perf_common and trace_mmstat use it.
+# In ged's place the container loads ged_ge (panfrost.vendor_dlkm.add): the
+# part of /proc/ged Android's buffer allocator needs, without the engine.
 mtk_gpufreq_wrapper_legacy.ko
 mtk_gpufreq_mt6789.ko
 ged.ko

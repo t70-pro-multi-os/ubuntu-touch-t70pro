@@ -21,16 +21,13 @@ service vender.mediatek.hardware.pq_aidl-default /vendor/bin/hw/vendor.mediatek.
     oneshot
     override
 
-# The Mali driver kit's buffer allocator (libmtk_mali_user, libged): part of
-# the stock GPU stack, and the buffer data it keeps through /proc/ged needs
-# ged, which this mode does not load. Its restarts would restart the
-# composer too. Android's camera and codecs allocate through it; what the
-# Ubuntu side shows of them goes through libhybris' EGL, which this mode
-# hides.
-service vendor.gralloc-v2 /vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek_PANFROST_DISABLED
-    disabled
-    oneshot
-    override
+# Android's buffer allocator (vendor.gralloc-v2) is not here: it runs. It
+# allocates from the dma-buf heaps and keeps each buffer's data in the kernel
+# through /proc/ged, which ged_ge serves in this mode
+# (modules/panfrost.vendor_dlkm.add); the hardware video codecs, protected
+# buffers and Waydroid need it. Its vendor definition restarts the composer
+# when it restarts; that reaches the invalid path above and does nothing.
+# An image without ged_ge.ko gets init.disabled.allocator.rc added too.
 
 # MediaTek's service for the Mali driver (started only with
 # ro.vendor.mtk.gpu.service=1, which the T70 Pro does not set).

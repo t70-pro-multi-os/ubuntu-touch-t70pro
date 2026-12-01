@@ -1,0 +1,19 @@
+# The panfrost GPU mode (t70pro-gpu-mode): vendor_dlkm modules only that
+# mode's Android container loads, each with the excluded module
+# (panfrost.vendor_dlkm.exclude) whose place in modules.load it takes.
+# tools/dlkm-modules.py puts them in the vendor_dlkm store as files none of
+# the store's lists names (so the kbase mode never loads them) and into the
+# panfrost lists of /usr/lib/t70pro/panfrost/vendor_dlkm.
+#
+# <module> <the excluded module it loads in place of>
+#
+# ged_ge: /proc/ged with the gralloc_extra bridge alone (kernel_device_modules
+# drivers/gpu/mediatek/ged/src/ged_ge_only.c). Android's buffer allocator
+# (vendor.gralloc-v2) gets a "gralloc_extra" file from it for every buffer,
+# the first descriptor of the buffer handle, and the mapper in every buffer
+# user reads and writes the buffer's data through it (GE_ALLOC, GE_GET,
+# GE_SET, GE_INFO); hardware video decoding, protected buffers and Waydroid
+# allocate that way. It has none of ged's GPU engine, touches no hardware and
+# needs only system_heap. The kernel never has it loaded together with ged:
+# both export ged_get_segment_id.
+ged_ge.ko ged.ko

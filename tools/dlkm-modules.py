@@ -39,7 +39,17 @@ Every other vendor_dlkm module must load without the excluded ones; when one
 needs them (thermal_interface and mtk_peak_power_budget link the GPU-DVFS
 wrapper in a kernel_device_modules before 6c9eaa1 and 3ac5d42) the lists
 are not written, with a warning, and a panfrost boot keeps the container off
-as before. The store itself (the kbase mode) is the same either way.
+as before.
+
+modules/panfrost.vendor_dlkm.add names modules only that mode loads, each
+with the excluded module whose place in modules.load it takes (ged_ge.ko for
+ged.ko: /proc/ged with the buffer data of Android's allocator and nothing of
+the GPU engine). Such a module goes to the vendor_dlkm store as a file no
+list of the store names, and into the panfrost lists only; "added" there
+has their file names. It must load with what that mode loads, and no module
+outside this list may need it. One the dist does not have is left out with a
+warning (gpu-panfrost-android then keeps the allocator off). The store's
+lists and its other files (the kbase mode) are the same either way.
 """
 import os
 import platform
@@ -116,7 +126,18 @@ def kmi_violations(modules, dist):
             if symbol in kernel and symbol not in exported and symbol not in kmi]
 
 
-def panfrost_android(gpu_dir, store, vendor, deps):
+def panfrost_added():
+    """modules/panfrost.vendor_dlkm.add: {module: the excluded module it stands in for}."""
+    added = {}
+    for line in names(PORT / "modules/panfrost.vendor_dlkm.add"):
+        fields = line.split()
+        if len(fields) != 2 or fields[0] in added:
+            sys.exit(f"dlkm-modules: modules/panfrost.vendor_dlkm.add: {line}")
+        added[fields[0]] = fields[1]
+    return added
+
+
+def panfrost_android(gpu_dir, store, vendor, deps, dist, added, absent, loaded):
     """The panfrost mode's vendor_dlkm lists for the Android container."""
     exclude = names(PORT / "modules/panfrost.vendor_dlkm.exclude")
     stray = [m for m in exclude if m not in vendor]
@@ -133,8 +154,28 @@ def panfrost_android(gpu_dir, store, vendor, deps):
               " wrapper: kernel_device_modules before 6c9eaa1 and 3ac5d42?):\n  "
               + "\n  ".join(needs))
         return
+    for m in absent:
+        print(f"T70_DLKM panfrost: WARNING: {m} of modules/panfrost.vendor_dlkm.add is not in"
+              " the dist (an older kernel_device_modules?); the Android container's lists go"
+              " without it" + ("; a panfrost boot then keeps Android's buffer allocator off"
+                               if m == "ged_ge.ko" else ""))
     blocked_names = {module_name(m) for m in blocked}
     src = store / "vendor_dlkm/lib/modules"
+    prefix = "/vendor_dlkm/lib/modules/"
+    stock_load = names(PORT / "modules/vendor_dlkm.modules.load")
+
+    # The modules of this mode only, by the excluded module each replaces.
+    place = {}
+    for m, old in added.items():
+        if old not in blocked or old not in stock_load or old in place:
+            sys.exit(f"dlkm-modules: panfrost: {m} is to load in place of {old}, which is"
+                     " not an excluded module of vendor_dlkm's modules.load of its own")
+        bad = [d for d in deps.get(m, [])
+               if d in blocked or (d not in loaded and d not in added)]
+        if bad:
+            sys.exit(f"dlkm-modules: panfrost: {m} needs {' '.join(bad)}, which this mode"
+                     " does not load")
+        place[old] = m
 
     dep_lines = []
     for line in (src / "modules.dep").read_text().splitlines():
@@ -147,25 +188,48 @@ def panfrost_android(gpu_dir, store, vendor, deps):
     alias_lines = [line for line in (src / "modules.alias").read_text().splitlines()
                    if not (line.startswith("alias ") and line.split()[-1] in blocked_names)]
     softdep_lines = []
-    for line in (src / "modules.softdep").read_text().splitlines():
-        fields = line.split()
-        if fields[:1] == ["softdep"]:
-            if module_name(fields[1]) in blocked_names:
+
+    def softdeps(lines, every):
+        for line in lines:
+            fields = line.split()
+            if fields[:1] == ["softdep"]:
+                if module_name(fields[1]) in blocked_names:
+                    continue
+                if any(module_name(f) in blocked_names for f in fields[2:]
+                       if not f.endswith(":")):
+                    sys.exit(f"dlkm-modules: panfrost: modules.softdep: {line}")
+            elif not every:
                 continue
-            if any(module_name(f) in blocked_names for f in fields[2:] if not f.endswith(":")):
-                sys.exit(f"dlkm-modules: panfrost: modules.softdep: {line}")
-        softdep_lines.append(line)
-    load = [m for m in names(PORT / "modules/vendor_dlkm.modules.load") if m not in blocked]
+            softdep_lines.append(line)
+
+    softdeps((src / "modules.softdep").read_text().splitlines(), True)
+    if added:
+        # As the store's modules: stripped copies, their aliases and soft
+        # dependencies; modules.dep lines with the partition's own modules.
+        root, _, _ = depmod(sorted(added), dist)
+        flat = root / "lib/modules/0.0"
+        for m in sorted(added):
+            shutil.copyfile(flat / m, src / m)
+            (src / m).chmod(0o644)
+            dep_lines.append(prefix + m + ":" + "".join(
+                " " + prefix + d for d in deps.get(m, [])
+                if d in added or (d in vendor and d not in blocked)))
+        alias_lines += [line for line in (flat / "modules.alias").read_text().splitlines()
+                        if line.startswith("alias ")]
+        softdeps((flat / "modules.softdep").read_text().splitlines(), False)
+        shutil.rmtree(root)
+    load = [place.get(m, m) for m in stock_load if m in place or m not in blocked]
 
     out = gpu_dir / "vendor_dlkm"
     out.mkdir(parents=True)
     for name, lines in (("modules.load", load), ("modules.dep", dep_lines),
                         ("modules.alias", alias_lines), ("modules.softdep", softdep_lines),
-                        ("blocked", exclude)):
+                        ("blocked", exclude), ("added", sorted(added))):
         (out / name).write_text("".join(line + "\n" for line in lines))
         (out / name).chmod(0o644)
     print(f"T70_DLKM panfrost: Android container vendor_dlkm: {len(load)} in modules.load,"
-          f" {len(exclude)} blocked")
+          f" {len(exclude)} blocked, {len(added)} of this mode only"
+          + (f" ({' '.join(sorted(added))})" if added else ""))
 
 
 def main():
@@ -176,10 +240,19 @@ def main():
              | set(names(PORT / "vendor-ramdisk-overlay/lib/modules/modules.load.recovery")))
     sets = {p: names(PORT / f"modules/{p}.modules.load") + names(PORT / f"modules/{p}.modules")
             for p in PARTITIONS}
-    everything = sorted(first.union(*sets.values(), panfrost))
-    missing = [m for m in everything if not (dist / m).is_file()]
+    known = first.union(*sets.values(), panfrost)
+    missing = sorted(m for m in known if not (dist / m).is_file())
     if missing:
         sys.exit(f"dlkm-modules: not in {dist}: {' '.join(missing)}")
+    # Modules the panfrost mode's Android container loads and nothing else.
+    added = panfrost_added() if gpu_dir else {}
+    clash = sorted(m for m in added if m in known)
+    if clash:
+        sys.exit("dlkm-modules: modules/panfrost.vendor_dlkm.add: in another list too: "
+                 + " ".join(clash))
+    absent = sorted(m for m in added if not (dist / m).is_file())
+    added = {m: old for m, old in added.items() if m not in absent}
+    everything = sorted(known | set(added))
 
     # The device's whole module set: dependencies and unresolved symbols.
     root, deps, warnings = depmod(everything, dist, dist / "System.map")
@@ -194,6 +267,11 @@ def main():
                      + "\n".join(protected))
     else:
         print("dlkm-modules: no abi_symbollist.raw in the dist, KMI symbols not checked")
+    users = [f"{m} needs {d}" for m in everything if m not in added
+             for d in deps.get(m, []) if d in added]
+    if users:
+        sys.exit("dlkm-modules: modules/panfrost.vendor_dlkm.add: modules of the other"
+                 " lists would load a module of the panfrost mode:\n" + "\n".join(users))
     loaded = set(first)
     for m in first:
         loaded.update(deps.get(m, []))
@@ -252,7 +330,8 @@ def main():
         (gpu_dir / "modules.load").write_text("".join(m + "\n" for m in panfrost))
         (gpu_dir / "modules.load").chmod(0o644)
         print(f"T70_DLKM panfrost: {' '.join(panfrost)} in {gpu_dir}")
-        panfrost_android(gpu_dir, store, set(sets["vendor_dlkm"]), deps)
+        panfrost_android(gpu_dir, store, set(sets["vendor_dlkm"]), deps, dist, added, absent,
+                         loaded)
 
 
 if __name__ == "__main__":
