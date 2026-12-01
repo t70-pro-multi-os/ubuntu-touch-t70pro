@@ -55,6 +55,15 @@ if [ ! -x "$here/overlay/system/usr/bin/umtprd" ]; then
     install -D -m 0755 "$umtprd_src/umtprd" "$here/overlay/system/usr/bin/umtprd"
 fi
 
+# The kernel's static user-mode helper (CONFIG_STATIC_USERMODEHELPER_PATH in
+# the kernel's t70pro-halium.config): runs systemd-coredump for crash dumps
+# and refuses every other helper call, from tools/usermode-helper.
+umh_cc=gcc
+[ "$(uname -m)" = aarch64 ] || umh_cc=aarch64-linux-gnu-gcc
+mkdir -p "$here/overlay/system/usr/libexec/t70pro"
+"$umh_cc" -O2 -Wall -Wextra -Werror -static -o "$here/overlay/system/usr/libexec/t70pro/usermode-helper" \
+    "$here/tools/usermode-helper/usermode-helper.c"
+
 # The UBports recovery built on Halium 16 (bootable/recovery from the
 # halium-16.0 port of halium_bootable_recovery, target recoveryramdisk of
 # halium_arm64), in place of the Halium 14 one the build tools download.

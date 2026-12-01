@@ -4,6 +4,7 @@
 /build/
 /kleaf/
 /overlay/system/usr/bin/umtprd
+/overlay/system/usr/libexec/t70pro/usermode-helper
 /overlay/system/usr/share/halium-overlay/system_dlkm/
 /overlay/system/usr/share/halium-overlay/vendor_dlkm/
 /overlay/system/usr/lib/t70pro/panfrost/
