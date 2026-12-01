@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The user manager's Vulkan in graphics mode K: PanVK only
+# (/usr/libexec/t70pro/kms-vulkan). After the environment.d files and
+# 65-t70-gfx-mode, so its variables win; nothing in mode H.
+/usr/libexec/t70pro/kms-vulkan env
+exit 0

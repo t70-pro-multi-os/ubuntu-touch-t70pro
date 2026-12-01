@@ -1,5 +1,8 @@
 # GTK 4 apps draw with GTK's Vulkan renderer on the T70 Pro, on the Mali
-# through the hybris-vulkan wrapper ICD. Runs after
+# through the hybris-vulkan wrapper ICD: in graphics mode H, the only one
+# that has it (gfx-mode). Mode K picks GTK's renderer in
+# /usr/share/t70pro/gfx-mode-kms-vulkan.env (t70pro-kms-vulkan.sh, which runs
+# before this file). Runs after
 # ubuntu-touch-wayland-gles.sh, which forces GSK_RENDERER=opengl: with that,
 # GNOME Software ran with no window (RC6), so cairo was forced until a GPU
 # renderer was shown to work.
@@ -22,4 +25,6 @@
 # of libtls-padding.so: without the padding, glibc keeps its ctype table
 # pointer at thread pointer + 24, bionic's TLS_SLOT_OPENGL, which the Mali
 # driver overwrites on eglMakeCurrent.
-export GSK_RENDERER=vulkan
+if /usr/libexec/t70pro/gfx-mode is hwc; then
+    export GSK_RENDERER=vulkan
+fi

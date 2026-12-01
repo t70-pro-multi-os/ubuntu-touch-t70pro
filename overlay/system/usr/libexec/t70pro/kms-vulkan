@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Vulkan in graphics mode K: PanVK (mesa-vulkan-panvk-v9), whose manifest is
+# outside the Vulkan loader's search path so that mode H never loads it.
+#
+#   kms-vulkan env          mode K's Vulkan environment, VAR=value lines from
+#                           /usr/share/t70pro/gfx-mode-kms-vulkan.env; nothing
+#                           in mode H or when PanVK is not installed
+#   kms-vulkan run CMD...   CMD with that environment (mode K only)
+#
+# For the user manager (66-t70-kms-vulkan), login shells
+# (/etc/profile.d/t70pro-kms-vulkan.sh) and the GPU tests
+# (gpu-panfrost-test); by hand, e.g. kms-vulkan run vkcube --wsi wayland.
+set -u
+envfile=/usr/share/t70pro/gfx-mode-kms-vulkan.env
+
+lines() {
+    /usr/libexec/t70pro/gfx-mode is kms || return 0
+    manifest=$(sed -n 's/^VK_DRIVER_FILES=//p' "$envfile")
+    [ -n "$manifest" ] && [ -f "$manifest" ] || return 0
+    grep -Ev '^[[:space:]]*(#|$)' "$envfile"
+}
+
+case "${1:-}" in
+env)
+    lines ;;
+run)
+    shift
+    [ $# -gt 0 ] || { echo "usage: kms-vulkan run CMD..." >&2; exit 2; }
+    vars=$(lines)
+    [ -n "$vars" ] || {
+        echo "kms-vulkan: not graphics mode K, or mesa-vulkan-panvk-v9 is not installed" >&2
+        exit 1
+    }
+    for v in $vars; do
+        export "$v"
+    done
+    exec "$@" ;;
+*)
+    echo "usage: kms-vulkan env | run CMD..." >&2
+    exit 2 ;;
+esac
