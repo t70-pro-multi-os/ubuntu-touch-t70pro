@@ -226,7 +226,7 @@ appimage_rev=563c93e1d0361d5e8066c92639a71421b033b45a
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=9ac6a74b2e3ca5c9f9b5439283ae0a59e601466e
+mir_packaging_rev=678ea6c479864b1d7855f4d8a1a642e190a81ff5
 # Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
 # with the mir1 packaging fork.
 mir1_url=https://github.com/canonical/mir.git
