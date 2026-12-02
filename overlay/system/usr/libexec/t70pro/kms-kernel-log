@@ -4,11 +4,9 @@
 # directory (t70pro-kms-kernel-log.service).
 #
 # The kernel's log buffer is 2 MiB and this kernel fills it in minutes, so
-# what panfrost, the display driver and the regulators said during a mode K
-# boot was gone by the time someone could run dmesg (first boots of this
-# mode, 2026-12-02: the driver's messages around the display going off and on
-# were only in a copy made by hand, with sudo, a few minutes in). journald
-# does not read the kernel log here (lxc-android-config sets ReadKMsg=no).
+# what panfrost, the display driver and the regulators say during a mode K
+# boot is gone by the time someone can run dmesg. journald does not read the
+# kernel log here (lxc-android-config sets ReadKMsg=no).
 #
 #   /var/log/t70pro-gpu/latest/kernel.log
 #

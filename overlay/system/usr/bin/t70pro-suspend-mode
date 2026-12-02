@@ -16,15 +16,11 @@
 # /sys/power/state whenever no wake lock is held, and again after a failure,
 # up to once a minute.
 #
-# Why awake is the default: no suspend has succeeded on this port yet, so
-# nothing is known about what comes after one (the resume, what wakes the
-# tablet). Until 2026-12-02 every attempt was given up while user space was
-# being frozen, because of the Bluetooth driver's wakeup source ("PM: Pending
-# Wakeup Sources: bt_drv", 67 of 67 in one boot), but not before the kernel's
-# Bluetooth core had disconnected every device for the suspend: with the
-# screen off, keyboards and mice were dropped once a minute. hci_vhci's
-# suspend_notifier=0 (bluebinder.service.d/80-t70-vhci.conf) takes that
-# disconnect away, which also means that the attempts would now go through.
+# Why awake is the default: resume from a system suspend is not supported on
+# this port yet (what wakes the tablet, and whether every driver comes back).
+# An attempt that fails is not harmless either: the kernel's Bluetooth core
+# disconnects every device when a suspend is prepared, unless hci_vhci is
+# loaded with suspend_notifier=0 (bluebinder.service.d/80-t70-vhci.conf).
 #
 # What awake does: it holds a kernel wake lock (/sys/power/wake_lock, name
 # t70pro-stay-awake). The suspend service waits in its read of

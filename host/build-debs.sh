@@ -397,9 +397,8 @@ install_mir2_dev() {
 # The rootfs has the port's build of the toolkit (lut_rev), and what links
 # against it has to be built against it: the toolkit's packages declare
 # "this version or later" to their users (dh_makeshlibs -V), so a package
-# built the day the archive moved ahead of lut_rev depends on a toolkit the
-# rootfs does not have (2026-12-02: lomiri built against the archive's
-# ...369 could not be installed next to the port's ...368+t70pro1).
+# built while the archive is ahead of lut_rev depends on a toolkit the rootfs
+# does not have.
 use_lut_fork() {
     [ "$1" != lomiri-ui-toolkit ] || return 0
     local installed v p d a f found=()
