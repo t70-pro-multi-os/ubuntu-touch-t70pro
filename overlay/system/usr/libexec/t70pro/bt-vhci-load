@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Loads hci_vhci for bluebinder (bluebinder.service.d/80-t70-vhci.conf), with
+# suspend_notifier=0 when the module has that option.
+#
+# bluebinder gives BlueZ the Android Bluetooth HAL's controller through
+# /dev/vhci. The kernel's Bluetooth core treats it like any controller: when
+# a system suspend is prepared it disconnects every device ("remote device
+# powered off"), stops scanning and, vhci having no wakeup, arms nothing to
+# wake the host. Under Android the core is not in the path and the chip keeps
+# its connections. suspend_notifier=0 (this port's kernel, hci_vhci.c) makes
+# the controllers created through /dev/vhci be left alone the same way.
+#
+# The option is read when a controller is created, so setting it on a module
+# that is already loaded is as good, as long as it is before bluebinder opens
+# /dev/vhci: this runs as its ExecStartPre.
+ko=/android/system_dlkm/lib/modules/hci_vhci.ko
+param=/sys/module/hci_vhci/parameters/suspend_notifier
+
+if ! grep -q "^hci_vhci " /proc/modules; then
+    if modinfo -F parm "$ko" 2> /dev/null | grep -q "^suspend_notifier:"; then
+        insmod "$ko" suspend_notifier=0 || exit 1
+    else
+        # A kernel from before the option: as it always was.
+        echo "bt-vhci-load: $ko has no suspend_notifier option" >&2
+        insmod "$ko" || exit 1
+    fi
+fi
+if [ -e "$param" ]; then
+    echo N > "$param" || exit 1
+fi
+exit 0

@@ -1,0 +1,109 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Whether the tablet goes to sleep (system suspend) by itself.
+#
+#   t70pro-suspend-mode          the setting, and what the kernel counted
+#   t70pro-suspend-mode awake    never suspend (the default)
+#   t70pro-suspend-mode allow    suspend when the screen is off, as Android does
+#   t70pro-suspend-mode apply    what t70pro-stay-awake.service runs at boot
+#
+# The setting is /etc/writable/t70pro/suspend ("awake" or "allow"; awake when
+# the file is missing) and is kept across updates. awake, allow and apply need
+# root.
+#
+# Who suspends: with the screen off, repowerd lets Android's suspend service
+# (android.system.suspend-service in the container) write "mem" to
+# /sys/power/state whenever no wake lock is held, and again after a failure,
+# up to once a minute.
+#
+# Why awake is the default: no suspend has succeeded on this port yet, so
+# nothing is known about what comes after one (the resume, what wakes the
+# tablet). Until 2026-12-02 every attempt was given up while user space was
+# being frozen, because of the Bluetooth driver's wakeup source ("PM: Pending
+# Wakeup Sources: bt_drv", 67 of 67 in one boot), but not before the kernel's
+# Bluetooth core had disconnected every device for the suspend: with the
+# screen off, keyboards and mice were dropped once a minute. hci_vhci's
+# suspend_notifier=0 (bluebinder.service.d/80-t70-vhci.conf) takes that
+# disconnect away, which also means that the attempts would now go through.
+#
+# What awake does: it holds a kernel wake lock (/sys/power/wake_lock, name
+# t70pro-stay-awake). The suspend service waits in its read of
+# /sys/power/wakeup_count for as long as a wakeup source is active, and so
+# does not try at all. Nothing else changes: the screen goes off as before,
+# the processors idle as before.
+#
+# To try a real suspend, with someone watching the tablet:
+#   sudo t70pro-suspend-mode allow     then switch the screen off and wait
+#   t70pro-suspend-mode                success= and fail= count the attempts
+#   sudo t70pro-suspend-mode awake
+# If the tablet does not come back, hold the power key until it restarts; the
+# setting is kept, so set it back to awake after that.
+set -u
+conf=/etc/writable/t70pro/suspend
+name=t70pro-stay-awake
+stats=/sys/power/suspend_stats
+
+setting() {
+    case "$(cat "$conf" 2> /dev/null)" in
+    allow) echo allow ;;
+    *) echo awake ;;
+    esac
+}
+
+held() {
+    # The file lists the names of the wake locks user space holds.
+    tr ' ' '\n' < /sys/power/wake_lock 2> /dev/null | grep -q -x "$name"
+}
+
+need_root() {
+    [ "$(id -u)" = 0 ] || { echo "t70pro-suspend-mode: $1 needs root (sudo)" >&2; exit 1; }
+}
+
+apply() {
+    [ -e /sys/power/wake_lock ] || {
+        echo "t70pro-suspend-mode: this kernel has no /sys/power/wake_lock" >&2
+        exit 1
+    }
+    if [ "$(setting)" = allow ]; then
+        if held; then
+            echo "$name" > /sys/power/wake_unlock || exit 1
+        fi
+        echo "t70pro-suspend-mode: suspend allowed" > /dev/kmsg 2> /dev/null
+    else
+        if ! held; then
+            echo "$name" > /sys/power/wake_lock || exit 1
+        fi
+        echo "t70pro-suspend-mode: staying awake (wake lock $name)" > /dev/kmsg 2> /dev/null
+    fi
+}
+
+set_mode() {
+    need_root "$1"
+    mkdir -p "$(dirname "$conf")" || exit 1
+    echo "$1" > "$conf.new" && mv -f "$conf.new" "$conf" || exit 1
+    sync -f "$conf" 2> /dev/null || sync
+    apply
+    show
+}
+
+show() {
+    echo "setting: $(setting)  ($conf)"
+    if [ -r /sys/power/wake_lock ]; then
+        if held; then echo "wake lock $name: held"; else echo "wake lock $name: not held"; fi
+    else
+        echo "wake lock $name: /sys/power/wake_lock cannot be read (try with sudo)"
+    fi
+    for f in success fail failed_freeze failed_prepare failed_suspend failed_suspend_late \
+             failed_suspend_noirq failed_resume failed_resume_early failed_resume_noirq \
+             last_failed_dev last_failed_errno last_failed_step; do
+        [ -r "$stats/$f" ] && echo "$f=$(cat "$stats/$f" 2> /dev/null)"
+    done
+    return 0
+}
+
+case "${1:-show}" in
+show) show ;;
+awake | allow) set_mode "$1" ;;
+apply) need_root apply; apply ;;
+*) sed -n '3,9p' "$0" >&2; exit 2 ;;
+esac

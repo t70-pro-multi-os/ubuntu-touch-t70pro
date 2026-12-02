@@ -1,0 +1,18 @@
+# Holds a wake lock unless /etc/writable/t70pro/suspend says "allow", so that
+# Android's suspend service does not suspend the tablet (and does not try):
+# see /usr/bin/t70pro-suspend-mode for the why and for how to try a suspend.
+[Unit]
+Description=T70 Pro: stay awake unless suspend is allowed (t70pro-suspend-mode)
+Documentation=file:///usr/bin/t70pro-suspend-mode
+ConditionPathExists=/sys/power/wake_lock
+# Before the Android container, whose suspend service makes the attempts.
+After=local-fs.target
+Before=lxc-android-config.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/t70pro-suspend-mode apply
+
+[Install]
+WantedBy=multi-user.target
