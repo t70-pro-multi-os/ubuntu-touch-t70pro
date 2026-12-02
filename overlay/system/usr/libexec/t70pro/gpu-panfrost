@@ -18,14 +18,20 @@
 #   (thermal_interface and others use it; modules/panfrost.vendor_dlkm.exclude).
 #   Nor ged_ge, which that container loads in ged's place: /proc/ged for the
 #   buffer allocator, none of ged's GPU engine, no hardware access;
-# - the rails break the stock rule. panfrost runs no devfreq here and
-#   changes neither voltage; the GPU runs at 390 MHz (device tree), the
-#   stock table's lowest point, which needs vgpu >= 675 mV. Required:
+# - the rails break the stock rule. panfrost starts at 390 MHz (device
+#   tree), the stock table's lowest point, which needs vgpu >= 675 mV, and
+#   moves both rails itself from where it finds them. Required:
 #   675 mV <= vgpu <= 900 mV (the stock range), vsram_gpu >= 750 mV and
 #   0 <= vsram_gpu - vgpu <= 200 mV.
 #
 # /etc/writable/t70pro/gpu-rpm "on" keeps the GPU powered while panfrost is
 # bound (runtime PM forbidden before the probe); default: runtime PM.
+#
+# /etc/writable/t70pro/gpu-max (t70pro-gpu-mode gpu-max) is the highest GPU
+# frequency: safe (default, 921 MHz), full, off (390 MHz, no scaling) or a
+# number of MHz. panfrost gets it as devfreq_max_mhz with the insmod, so
+# that its frequency scaling never runs without it; a kernel whose panfrost
+# has no such parameter says so in its log and loads all the same.
 set -u
 dir=/usr/lib/t70pro/panfrost
 dev=/sys/bus/platform/devices/13000000.gpu
@@ -116,11 +122,16 @@ if [ "$(head -n 1 /etc/writable/t70pro/gpu-rpm 2> /dev/null)" = on ]; then
     echo on > "$dev/power/control" && say "runtime PM forbidden: the GPU stays powered while bound"
 fi
 
+max=$(/usr/libexec/t70pro/gpu-max) || max=0
+say "gpu-max $(head -n 1 /etc/writable/t70pro/gpu-max 2> /dev/null || echo safe): devfreq_max_mhz=$max"
 say "loading $(grep -v '^#' "$dir/modules.load" | tr '\n' ' ')"
 save
 sleep 1
 for m in $(grep -v '^#' "$dir/modules.load"); do
-    out=$(insmod "$dir/$m" 2>&1) || fail "insmod $m: $out"
+    args=
+    # 0 is the parameter's default: nothing to pass
+    [ "$m" = panfrost.ko ] && [ "$max" != 0 ] && args="devfreq_max_mhz=$max"
+    out=$(insmod "$dir/$m" $args 2>&1) || fail "insmod $m $args: $out"
 done
 
 i=0
@@ -135,6 +146,13 @@ grep -iE "panfrost|13000000\.gpu|scpsys|pd-?chk|mfg|vgpu|vsram" "$log/dmesg-afte
 [ -e "$bound" ] || fail "panfrost did not bind 13000000.gpu (dmesg-gpu.txt)"
 say "panfrost bound 13000000.gpu: $(grep -m 1 -oE 'mali-[a-z0-9]+ id 0x[0-9a-f]+.*' "$log/dmesg-gpu.txt")"
 say "clock: $(grep -m 1 -oE 'clock rate = [0-9]+' "$log/dmesg-gpu.txt")"
+df=/sys/class/devfreq/13000000.gpu
+if [ -r "$df/max_freq" ]; then
+    say "frequency scaling: $(cat "$df/governor"), now $(cat "$df/cur_freq") Hz," \
+        "up to $(cat "$df/max_freq") Hz of $(cat "$df/available_frequencies")"
+else
+    say "no frequency scaling ($df): the GPU stays at the clock above"
+fi
 echo "OK" > "$log/load-result"
 save
 exit 0

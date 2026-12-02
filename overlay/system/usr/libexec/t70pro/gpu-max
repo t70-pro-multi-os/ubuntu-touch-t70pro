@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The panfrost GPU's highest frequency (t70pro-gpu-mode gpu-max) as the value
+# of the kernel module's parameter panfrost.devfreq_max_mhz:
+#
+#   gpu-max          the value for the setting in /etc/writable/t70pro/gpu-max
+#   gpu-max WORD     the value for that word; exit status 2 if it is none
+#
+#   safe   0: the driver's own limit. On this tablet 921 MHz, the fastest
+#          point below 954 MHz, where the GPU's PLL changes its post divider.
+#          Up to there a change of the frequency is a frequency hop and
+#          nothing else. The default, also for a setting that is no word of
+#          this list.
+#   full   9999: at or above the top of the table, so all of it: 1003 MHz, and
+#          1100 MHz on an MT6789T.
+#   off    1: below the lowest point, which the driver takes for the lowest
+#          point: 390 MHz and no scaling at all.
+#   <MHz>  a number from 1 to 9999: the points up to that frequency.
+set -u
+
+word=${1:-$(head -n 1 /etc/writable/t70pro/gpu-max 2> /dev/null)}
+case "$word" in
+safe) echo 0 ;;
+full) echo 9999 ;;
+off) echo 1 ;;
+'' | *[!0-9]* | 0* | ?????*)
+    # no number of 1..9999: an error for a word that was given, safe for the file
+    [ -n "${1:-}" ] && exit 2
+    echo 0 ;;
+*) echo "$word" ;;
+esac

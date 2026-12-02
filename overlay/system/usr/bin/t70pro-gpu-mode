@@ -19,14 +19,28 @@
 #                                        (with panfrost-once)
 #   t70pro-gpu-mode rpm auto|on          on: the GPU stays powered while panfrost
 #                                        is bound (no runtime PM)
+#   t70pro-gpu-mode gpu-max safe|full|off|<MHz>
+#                                        panfrost: the highest GPU frequency.
+#                                        safe (the default): 921 MHz, the
+#                                        fastest point below the GPU PLL's
+#                                        divider change at 954 MHz; full: the
+#                                        whole table (1003 MHz, 1100 MHz on an
+#                                        MT6789T); off: no scaling, 390 MHz; or
+#                                        a number of MHz. At once when
+#                                        panfrost is loaded, and on the boots
+#                                        after
 #
 # Way back from a panfrost boot: "t70pro-gpu-mode kbase" and restart (adb or
 # ssh over USB). panfrost-once needs nothing: any restart, also a forced one
-# (hold the power key), comes back in kbase.
+# (hold the power key), comes back in kbase. A GPU that misbehaves at its
+# higher frequencies: "t70pro-gpu-mode gpu-max off" pins it at 390 MHz, at
+# once and for the boots after.
 set -eu
 conf=/etc/writable/t70pro
+max_param=/sys/module/panfrost/parameters/devfreq_max_mhz
+gpu_devfreq=/sys/class/devfreq/13000000.gpu
 
-usage() { sed -n '4,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '4,37p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 show() {
     echo "this boot: $(cat /run/t70pro/gpu-mode 2> /dev/null || echo kbase)" \
@@ -35,15 +49,25 @@ show() {
     echo "next boot: $(head -n 1 "$conf/gpu" 2> /dev/null || echo kbase)," \
         "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo lomiri)," \
         "tests $(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)," \
-        "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)"
+        "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)," \
+        "gpu-max $(head -n 1 "$conf/gpu-max" 2> /dev/null || echo safe)"
+    if [ -r "$gpu_devfreq/max_freq" ]; then
+        echo "GPU now: $(cat "$gpu_devfreq/cur_freq" 2> /dev/null) Hz," \
+            "up to $(cat "$gpu_devfreq/max_freq") Hz" \
+            "(devfreq_max_mhz $(cat "$max_param" 2> /dev/null || echo "not in this kernel"))"
+    fi
     [ -e /var/log/t70pro-gpu/latest ] && echo "last panfrost log: $(readlink /var/log/t70pro-gpu/latest)"
     return 0
 }
 
-put() {
+store() {
     mkdir -p "$conf"
     printf '%s\n' "$2" > "$conf/.$1" && sync "$conf/.$1"
     mv -f "$conf/.$1" "$conf/$1" && sync "$conf/$1"
+}
+
+put() {
+    store "$1" "$2"
     show
 }
 
@@ -59,5 +83,13 @@ test)
     case "${2:-}" in off|run|run-reboot) put gpu-test "$2" ;; *) usage ;; esac ;;
 rpm)
     case "${2:-}" in auto|on) put gpu-rpm "$2" ;; *) usage ;; esac ;;
+gpu-max)
+    # the file first: a restart in the middle then comes up with the new limit
+    [ -n "${2:-}" ] && mhz=$(/usr/libexec/t70pro/gpu-max "$2") || usage
+    store gpu-max "$2"
+    if [ -w "$max_param" ]; then
+        echo "$mhz" > "$max_param" || echo "writing $mhz to $max_param failed" >&2
+    fi
+    show ;;
 *) usage ;;
 esac
