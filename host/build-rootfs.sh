@@ -54,6 +54,15 @@
 #                                    outside the loader's search path and only
 #                                    mode K names it
 #                                    (usr/share/t70pro/gfx-mode-kms-vulkan.env)
+#   gstreamer1.0-tools, v4l-utils, gstreamer1.0-gl
+#                                    graphics mode K's video: gst-launch-1.0
+#                                    and gst-inspect-1.0, v4l2-ctl (the
+#                                    decoder's formats and controls) and
+#                                    glimagesink, for
+#                                    /usr/libexec/t70pro/kms-video-check. The
+#                                    V4L2 decoder elements themselves are in
+#                                    gstreamer1.0-plugins-good, which the image
+#                                    has
 #   mir-platform-graphics-gbm-kms, mir-platform-graphics-atomic-kms
 #                                    Mir 2's KMS display platforms
 #                                    (-gbm-kms23, -atomic-kms23) with its
@@ -92,6 +101,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
     libdrm-tests drm-info
     mesa-vulkan-panvk-v9
+    gstreamer1.0-tools v4l-utils gstreamer1.0-gl
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
