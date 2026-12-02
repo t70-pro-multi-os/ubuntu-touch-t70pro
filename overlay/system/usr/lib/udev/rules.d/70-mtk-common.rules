@@ -5,6 +5,8 @@
 # gps, ...) and Android's AID numbers where it has none (camera 1006, log 1007,
 # wifi 1010, vpn 1016, usb 1018, nfc 1027, secure_element 1068, uhid 3011).
 # uinput and mtp_usb keep Ubuntu Touch's root:plugdev.
+# uhid is root's (BlueZ). No rule for tun, hidraw*: Ubuntu's own rules and
+# defaults stand, for host daemons without CAP_DAC_OVERRIDE (Tailscale).
 #
 # Left out, as udev's KERNEL never matches a path with a directory (Ubuntu
 # Touch's own rules set these): vfio/*, dri/*, graphics/*, input/*, snd/*,
@@ -26,15 +28,13 @@ ACTION=="add", SUBSYSTEM=="dma_heap", KERNEL=="system", OWNER="system", GROUP="s
 ACTION=="add", SUBSYSTEM=="dma_heap", KERNEL=="system-uncached", OWNER="system", GROUP="system", MODE="0444"
 ACTION=="add", SUBSYSTEM=="dma_heap", KERNEL=="system-secure", OWNER="system", GROUP="system", MODE="0444"
 ACTION=="add", KERNEL=="udmabuf", OWNER="root", GROUP="root", MODE="0666"
-ACTION=="add", KERNEL=="uhid", OWNER="3011", GROUP="3011", MODE="0660"
+ACTION=="add", KERNEL=="uhid", OWNER="root", GROUP="root", MODE="0660"
 ACTION=="add", KERNEL=="uinput", OWNER="root", GROUP="plugdev", MODE="0660"
 ACTION=="add", KERNEL=="rtc0", OWNER="system", GROUP="system", MODE="0640"
 ACTION=="add", KERNEL=="tty0", OWNER="root", GROUP="system", MODE="0660"
 ACTION=="add", KERNEL=="v4l-touch*", OWNER="root", GROUP="android_input", MODE="0660"
 ACTION=="add", KERNEL=="mtp_usb", OWNER="root", GROUP="plugdev", MODE="0660"
 ACTION=="add", KERNEL=="usb_accessory", OWNER="root", GROUP="1018", MODE="0660"
-ACTION=="add", KERNEL=="tun", OWNER="system", GROUP="1016", MODE="0660"
-ACTION=="add", KERNEL=="hidraw*", OWNER="system", GROUP="system", MODE="0660"
 ACTION=="add", KERNEL=="ppp", OWNER="radio", GROUP="1016", MODE="0660"
 ACTION=="add", KERNEL=="kvm", OWNER="root", GROUP="root", MODE="0666"
 ACTION=="add", KERNEL=="vhost-vsock", OWNER="root", GROUP="root", MODE="0666"

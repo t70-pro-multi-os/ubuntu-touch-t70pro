@@ -94,7 +94,21 @@ HOST_GROUP = {
 HOST_POLICY = {
     "uinput": ("root", "plugdev", "0660"),
     "mtp_usb": ("root", "plugdev", "0660"),
+    # BlueZ makes the input device of a Bluetooth keyboard or mouse through
+    # uhid, and bluetooth.service bounds its capabilities to CAP_NET_ADMIN and
+    # CAP_NET_BIND_SERVICE: as root without CAP_DAC_OVERRIDE it opens the node
+    # only as its owner. Written out, not left to the defaults, because
+    # lxc-android-config's 65-android.rules gives the node to system:system.
+    "uhid": ("root", "root", "0660"),
 }
+
+# Nodes that only Ubuntu's own programs open on the host: no rule is written,
+# so Ubuntu's rules and defaults stand (tun 0666 from 50-udev-default, hidraw*
+# root:root 0600 with 70-uaccess for the session user's devices). Android's
+# owners lock out host daemons that run as root without CAP_DAC_OVERRIDE: with
+# tun as system:vpn 0660 the Tailscale snap's daemon (its AppArmor profile has
+# no dac_override) could not open /dev/net/tun.
+HOST_OWNED = ("tun", "hidraw*")
 
 
 def host_name(name, table):
@@ -107,6 +121,7 @@ def host_name(name, table):
 def main(paths):
     entries = []  # (match, owner, group, mode, source)
     skipped = []
+    owned = []
     for path in paths:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -122,6 +137,10 @@ def main(paths):
                 elif "/" in node:
                     if node not in skipped:
                         skipped.append(node)
+                    continue
+                elif node in HOST_OWNED:
+                    if node not in owned:
+                        owned.append(node)
                     continue
                 else:
                     match = f'KERNEL=="{node}"'
@@ -141,8 +160,11 @@ def main(paths):
         "# gps, ...) and Android's AID numbers where it has none (camera 1006, log 1007,\n"
         "# wifi 1010, vpn 1016, usb 1018, nfc 1027, secure_element 1068, uhid 3011).\n"
         "# uinput and mtp_usb keep Ubuntu Touch's root:plugdev.\n"
-        "#\n"
     )
+    if owned:
+        out.write("# uhid is root's (BlueZ). No rule for " + ", ".join(owned) + ": Ubuntu's own rules and\n"
+                  "# defaults stand, for host daemons without CAP_DAC_OVERRIDE (Tailscale).\n")
+    out.write("#\n")
     # Block devices (by-name links among them) collapse into one entry.
     blocks = [n for n in skipped if n.startswith("block/")]
     shown = [n for n in skipped if not n.startswith("block/")]
