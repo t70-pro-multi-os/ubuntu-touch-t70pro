@@ -1,0 +1,210 @@
+From 366bdfd66f5e1326169d929680638fe3afde67cf Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 21:57:34 +0900
+Subject: [PATCH] hwcomposer: protected layers on their own subsurface below
+ SurfaceFlinger's frame
+
+A secure video decoder's output (GRALLOC_USAGE_PROTECTED, Widevine L1)
+may not be read by any GPU: in SurfaceFlinger's composition it is black,
+and the host compositor must not sample it either. With
+persist.waydroid.protected_overlay=true (default false):
+
+- hwc_prepare gives such layers to the HWC (HWC_OVERLAY, with
+  HWC_HINT_CLEAR_FB so that SurfaceFlinger leaves their area clear);
+- in the non-compositing modes they go on their own subsurfaces, below
+  the one showing SurfaceFlinger's frame; when fewer of them remain, the
+  subsurfaces above are emptied so that no old frame stays on top;
+- their android_wlegl buffers carry GRALLOC_USAGE_PROTECTED, so the host
+  (Lomiri, then lomiri-system-compositor) knows it may only pass them on
+  to an overlay plane.
+
+Without the property nothing changes: the non-compositing modes have no
+overlay layers then, and buffers keep GRALLOC_USAGE_HW_RENDER.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/gralloc_handler.cpp        | 22 +++++++++++++-
+ hwcomposer/gralloc_handler.h          | 10 ++++++
+ hwcomposer/hwcomposer.cpp             | 10 ++++++
+ hwcomposer/modes/waydroid_mode_impl.h | 44 ++++++++++++++++++++++++++-
+ 4 files changed, 84 insertions(+), 2 deletions(-)
+
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index 4fd087b..468b549 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -38,6 +38,8 @@
+ #include <wayland-client.h>
+ 
+ #include <log/log.h>
++#include <cutils/properties.h>
++#include <hardware/gralloc.h>
+ #include <ui/Rect.h>
+ #include <ui/GraphicBufferMapper.h>
+ #include <gralloc_handle.h>
+@@ -233,7 +235,11 @@ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_met
+         android_wlegl_handle_add_fd(wlegl_handle, handle->data[i]);
+     }
+ 
+-    buf->wl_buffer = android_wlegl_create_buffer(conn->android_wlegl, buf->metadata.width, buf->metadata.height, buf->metadata.pixel_stride, metadata.format, GRALLOC_USAGE_HW_RENDER, wlegl_handle);
++    /* The host must know protected content so that it never samples it. */
++    int32_t usage = GRALLOC_USAGE_HW_RENDER;
++    if (protected_overlay_enabled() && is_protected_buffer(handle))
++        usage |= GRALLOC_USAGE_PROTECTED;
++    buf->wl_buffer = android_wlegl_create_buffer(conn->android_wlegl, buf->metadata.width, buf->metadata.height, buf->metadata.pixel_stride, metadata.format, usage, wlegl_handle);
+     android_wlegl_handle_destroy(wlegl_handle);
+     if (!buf->wl_buffer) {
+         ALOGE("android_wlegl_create_buffer failed for format=%u stride=%u %ux%u handle=%p",
+@@ -327,6 +333,20 @@ std::unique_ptr<buffer> create_buffer_missing_android_wlegl(wl_conn *conn __unus
+ /* CPU readback into an SHM snapshot buffer, for grallocs where the EGL import
+  * path aborts (mapper.pixel get_crop_rect). Output layout is the BGRA bytes
+  * WL_SHM_FORMAT_ARGB8888 expects. */
++bool protected_overlay_enabled() {
++    static const bool enabled = property_get_bool("persist.waydroid.protected_overlay", false);
++    return enabled;
++}
++
++bool is_protected_buffer(buffer_handle_t handle) {
++    if (!handle)
++        return false;
++    uint64_t usage = 0;
++    if (android::GraphicBufferMapper::get().getUsage(handle, &usage) != android::OK)
++        return false;
++    return (usage & GRALLOC_USAGE_PROTECTED) != 0;
++}
++
+ bool cpu_render_to_pixels(buffer *buffer) {
+     const auto &metadata = buffer->metadata;
+ 
+diff --git a/hwcomposer/gralloc_handler.h b/hwcomposer/gralloc_handler.h
+index e84c423..4efc57c 100644
+--- a/hwcomposer/gralloc_handler.h
++++ b/hwcomposer/gralloc_handler.h
+@@ -38,6 +38,16 @@ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_met
+                                                  const wl_buffer_listener *listener = nullptr, void *listener_data = nullptr);
+ bool cpu_render_to_pixels(buffer *buffer);
+ 
++/* persist.waydroid.protected_overlay (default false): protected layers (a
++ * secure video decoder's output, which no GPU may read) go to the host as
++ * their own subsurface with GRALLOC_USAGE_PROTECTED, below SurfaceFlinger's
++ * frame, instead of into SurfaceFlinger's GPU composition, where they are
++ * black. The host shows them on an overlay plane (Lomiri passes them on to
++ * the system compositor). Read once. */
++bool protected_overlay_enabled();
++/* Whether the buffer holds protected content (its gralloc usage). */
++bool is_protected_buffer(buffer_handle_t handle);
++
+ 
+ class gralloc_handler {
+     using get_buffer_metadata_func = buffer_metadata (*)(display *display, hwc_layer_1_t *layer, size_t pos);
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 5f2647c..7172f65 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -312,6 +312,16 @@ static int hwc_prepare(hwc_composer_device_1_t* dev,
+         if (pdev->selected_mode->prepare(&contents->hwLayers[i], i) != 0) {
+             return -1;
+         }
++
++        /* Protected content SurfaceFlinger's GPU composition can only show
++         * black: our own subsurface below its frame, which leaves the area
++         * clear (persist.waydroid.protected_overlay). */
++        auto &layer = contents->hwLayers[i];
++        if (layer.compositionType == HWC_FRAMEBUFFER && protected_overlay_enabled()
++                && is_protected_buffer(layer.handle)) {
++            layer.compositionType = HWC_OVERLAY;
++            layer.hints |= HWC_HINT_CLEAR_FB;
++        }
+     }
+ 
+     return 0;
+diff --git a/hwcomposer/modes/waydroid_mode_impl.h b/hwcomposer/modes/waydroid_mode_impl.h
+index 3e91b73..ca0fa02 100644
+--- a/hwcomposer/modes/waydroid_mode_impl.h
++++ b/hwcomposer/modes/waydroid_mode_impl.h
+@@ -27,6 +27,9 @@
+ 
+ #include "waydroid_mode.h"
+ 
++#include <algorithm>
++#include <vector>
++
+ template<class T>
+ class compositing_window_mode : public virtual waydroid_mode {
+     skipped_layers_helper skipped_layers;
+@@ -125,6 +128,14 @@ class non_compositing_window_mode : public virtual waydroid_mode {
+     hwc_layer_1 *m_framebuffer_target {};
+     size_t m_framebuffer_target_index {UNSET_VALUE};
+ 
++    /* Layers hwc_prepare gave to us although SurfaceFlinger composes the
++     * rest (protected content, persist.waydroid.protected_overlay): shown
++     * on their own subsurfaces below SurfaceFlinger's frame, which leaves
++     * their area clear. Empty without that property. */
++    std::vector<size_t> m_overlays;
++    hwc_layer_1 *m_layers {};
++    size_t m_overlays_last_frame {0};
++
+     T *derived() {
+         return static_cast<T *>(this);
+     }
+@@ -158,6 +169,13 @@ class non_compositing_window_mode : public virtual waydroid_mode {
+         m_draw_framebuffer_at = UNSET_VALUE;
+         m_framebuffer_target = nullptr;
+         m_framebuffer_target_index = UNSET_VALUE;
++        m_overlays.clear();
++        m_layers = contents->hwLayers;
++        for (size_t i = 0; i < contents->numHwLayers; ++i) {
++            auto const& layer = contents->hwLayers[i];
++            if (layer.compositionType == HWC_OVERLAY && !(layer.flags & HWC_IS_CURSOR_LAYER) && layer.handle)
++                m_overlays.push_back(i);
++        }
+ 
+         for (size_t i = 0; i < contents->numHwLayers; ++i) {
+             auto& layer = contents->hwLayers[i];
+@@ -192,12 +210,26 @@ class non_compositing_window_mode : public virtual waydroid_mode {
+          * at the first occurrence of a HWC_FRAMEBUFFER or HWC_FRAMEBUFFER_TARGET layer
+          */
+         int res = 0;
++        bool const overlay = std::find(m_overlays.begin(), m_overlays.end(), i) != m_overlays.end();
+         if (i == m_draw_framebuffer_at) {
+             window *window = derived()->get_window(pdev);
+ 
+-            res = apply_hwc_layer_to_window(pdev, m_framebuffer_target, m_framebuffer_target_index, window);
++            // Below SurfaceFlinger's frame, lowest first
++            for (size_t o : m_overlays) {
++                if (apply_hwc_layer_to_window(pdev, &m_layers[o], o, window) != 0)
++                    res = -1;
++            }
++            if (apply_hwc_layer_to_window(pdev, m_framebuffer_target, m_framebuffer_target_index, window) != 0)
++                res = -1;
++        } else if (overlay && m_draw_framebuffer_at == UNSET_VALUE) {
++            // Nothing from SurfaceFlinger this frame
++            res = apply_hwc_layer_to_window(pdev, hwc_layer, i, derived()->get_window(pdev));
+         }
+ 
++        // Overlays' acquireFenceFds are closed in apply_hwc_layer_to_window
++        if (overlay)
++            return res;
++
+         // The acquireFenceFd of HWC_FRAMEBUFFER_TARGET is closed in apply_hwc_layer_to_window
+         if (i != m_framebuffer_target_index) {
+             if (hwc_layer->acquireFenceFd != -1) {
+@@ -206,4 +238,14 @@ class non_compositing_window_mode : public virtual waydroid_mode {
+         }
+         return res;
+     }
++
++    /* With fewer overlays than last frame, the subsurfaces above the ones
++     * used now still hold old buffers (the last SurfaceFlinger frame among
++     * them): empty them. Never without overlays, as before. */
++    int post_processing(waydroid_hwc_composer_device_1 *pdev, hwc_display_contents_1_t *) override {
++        if (m_overlays.size() < m_overlays_last_frame)
++            neutralize_remaining_subsurfaces(pdev);
++        m_overlays_last_frame = m_overlays.size();
++        return 0;
++    }
+ };
+\ No newline at end of file
+-- 
+2.56.0
+

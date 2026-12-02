@@ -4,25 +4,35 @@
 # Waydroid OTA channels from the images waydroid/build-images.sh builds:
 #   waydroid/package-ota.sh <images dir> <base URL> [out dir]
 # <images dir> holds system.img and vendor.img (out/target/product/waydroid_arm64_only,
-# or a copy of them); <base URL> is where the out dir will be served from.
+# or a copy of them), and vendor-mesa.img if the Mesa vendor image was built
+# (T70_WAYDROID_GRAPHICS=mesa or both); <base URL> is where the out dir will
+# be served from.
 # The out dir (default out/waydroid-ota) then holds the two channels in the
 # layout Waydroid's initializer requests (tools/actions/initializer.py):
 #   system/lineage/waydroid_arm64/VANILLA.json (or GAPPS.json with
 #     T70_WAYDROID_SYSTEM_TYPE=GAPPS)
-#   vendor/waydroid_arm64/HALIUM_16.json
+#   vendor/waydroid_arm64/HALIUM_16.json   vendor.img: the host's EGL, gralloc and HALs
+#   vendor/waydroid_arm64/MAINLINE.json    vendor-mesa.img: Mesa
 # ("arm64", not "arm64_only": Waydroid picks arm64_only only when the CPU
 # cannot run AArch32, and the T70's can; the images are still the 64-bit-only
 # product, since the stock vendor's GLES driver is 64-bit only)
 # and the zips they point at (each with the image at its root; "id" is the
-# zip's SHA-256, which tools/helpers/images.py checks). A device then takes
+# zip's SHA-256, which tools/helpers/images.py checks). A zip is named after
+# its own image's build day and holds the image with the image file's time,
+# so an image that did not change gives the same zip, name and SHA-256, and a
+# device that has it is not sent it again. A device then takes
 # them with
 #   sudo waydroid init -c <base URL>/system -v <base URL>/vendor
 # or by default through /usr/share/waydroid-extra/channels.cfg, which this
 # prints. Nothing is uploaded.
 #
 # HALIUM_16 is what UBports' Waydroid reports for the T70's vendor (no
-# ro.vndk.version; ro.vendor.build.version.sdk 36, patch 0008). The vendor
-# image is the same for MAINLINE hosts, so that file is written as well.
+# ro.vndk.version; ro.vendor.build.version.sdk 36, patch 0008). MAINLINE is
+# the vendor type of hosts without Android's vendor, and what Waydroid asks
+# for on a host with it whose GPU runs a mainline driver (waydroid-packaging
+# 0027: both vendor images stay installed, the start takes the one that fits
+# the kernel's GPU driver). Without vendor-mesa.img that file points at the
+# host-graphics image, as before.
 set -euo pipefail
 images=$(realpath "${1:?images dir with system.img and vendor.img}")
 base=${2:?base URL the out dir is served from}
@@ -39,6 +49,8 @@ vendor_types="HALIUM_16 MAINLINE"
 for f in system.img vendor.img; do
     [ -f "$images/$f" ] || { echo "no $images/$f" >&2; exit 1; }
 done
+mesa=
+[ ! -f "$images/vendor-mesa.img" ] || mesa=$images/vendor-mesa.img
 command -v dump.erofs > /dev/null || { echo "dump.erofs (erofs-utils) is needed" >&2; exit 1; }
 command -v debugfs > /dev/null || { echo "debugfs (e2fsprogs) is needed" >&2; exit 1; }
 
@@ -49,12 +61,17 @@ product_prop=$(dump.erofs --cat --path=/system/product/etc/build.prop "$images/s
 vendor_prop=$(debugfs -R "cat /build.prop" "$images/vendor.img" 2>/dev/null)
 system_time=$(prop ro.system.build.date.utc <<< "$system_prop")
 vendor_time=$(prop ro.vendor.build.date.utc <<< "$vendor_prop")
+mesa_time=
+if [ -n "$mesa" ]; then
+    mesa_time=$(debugfs -R "cat /build.prop" "$mesa" 2>/dev/null | prop ro.vendor.build.date.utc)
+    [ -n "$mesa_time" ] || { echo "could not read the build date of $mesa" >&2; exit 1; }
+fi
 version=$(prop ro.lineage.build.version <<< "$product_prop")
 [ -n "$version" ] || version=$(prop ro.system.build.version.release <<< "$system_prop")
 for v in system_time vendor_time version; do
     [ -n "${!v}" ] || { echo "could not read $v from the images" >&2; exit 1; }
 done
-day=$(date -u -d "@$system_time" +%Y%m%d)
+day() { date -u -d "@$1" +%Y%m%d; }
 
 rm -rf "$out"
 mkdir -p "$out/files" "$out/system/$rom/waydroid_$arch" "$out/vendor/waydroid_$arch"
@@ -87,11 +104,21 @@ with open(out, "w") as f:
 EOF
 }
 
-system_zip="$out/files/$rom-$version-$day-$system_type-waydroid_$arch-system.zip"
+system_zip="$out/files/$rom-$version-$(day "$system_time")-$system_type-waydroid_$arch-system.zip"
 make_zip "$system_zip" "$images" system.img
 entry "$out/system/$rom/waydroid_$arch/$system_type.json" "$system_zip" "$system_time" "$system_type"
 for t in $vendor_types; do
-    vendor_zip="$out/files/$rom-$version-$day-$t-waydroid_$arch-vendor.zip"
+    if [ "$t" = MAINLINE ] && [ -n "$mesa" ]; then
+        vendor_zip="$out/files/$rom-$version-$(day "$mesa_time")-$t-waydroid_$arch-vendor.zip"
+        # The zip holds it as vendor.img, the name Waydroid mounts.
+        tmp=$(mktemp -d)
+        ln "$mesa" "$tmp/vendor.img" 2>/dev/null || cp -p "$mesa" "$tmp/vendor.img"
+        make_zip "$vendor_zip" "$tmp" vendor.img
+        rm -rf "$tmp"
+        entry "$out/vendor/waydroid_$arch/$t.json" "$vendor_zip" "$mesa_time" "$t"
+        continue
+    fi
+    vendor_zip="$out/files/$rom-$version-$(day "$vendor_time")-$t-waydroid_$arch-vendor.zip"
     [ -f "$vendor_zip" ] || make_zip "$vendor_zip" "$images" vendor.img
     entry "$out/vendor/waydroid_$arch/$t.json" "$vendor_zip" "$vendor_time" "$t"
 done

@@ -31,7 +31,7 @@
   (`etc/media_codecs_c2.xml`, service `android.hardware.media.c2-mediatek-64b`),
   secure buffers from `/dev/dma_heap/mtk_svp_*`.
 
-## What is implemented (not yet tried on the device)
+## What is implemented
 
 - Image: `vendor-extra-hostaidls-widevine.patch` adds
   `android.hardware.drm.IDrmFactory/widevine` to `/system/etc/hostaidls.conf`,
@@ -51,7 +51,7 @@
   path (`/vendor_extra/etc` first) finds the host `media_codecs.xml`, which
   lists only the host stores' codecs (`c2.mtk.*`), and Waydroid enables the
   `c2.android` video decoders only with minigbm, so without this the
-  container had no video decoder at all (YouTube failed too).
+  container has no video decoder at all.
 
 ## Design: the host's Widevine HAL through the host binder
 
@@ -63,7 +63,7 @@ clients. Waydroid images for Halium hosts reach host AIDL services through
 a generated VINTF fragment (debian/patches 0009 to 0012); the camera provider,
 the allocator and the vendor Codec2 stores go this way already.
 
-Widevine would go the same way:
+Widevine goes the same way:
 
 1. Image: add `android.hardware.drm.IDrmFactory/widevine` to
    `vendor/waydroid/hostaidls.conf` (a patch in `waydroid/patches`).
@@ -94,9 +94,8 @@ linker namespace in the guest.
   decryption): SD in Netflix, as on other devices that report L3. Real L1
   would need the protected buffer passed to the host and put on a hardware
   overlay plane by the host compositor.
-- Whether the TEE still gives L1 with the bootloader unlocked, and whether
-  the keybox is intact, can only be seen on the device
-  (`waydroid/check-widevine.sh`).
+- `waydroid/check-widevine.sh` shows on the device whether the TEE gives L1
+  with the bootloader unlocked and whether the keybox is intact.
 - Apps also check Play Integrity and device certification, which is a
   separate matter from Widevine. Waydroid reports the host's own build
   fingerprint (`ro.build.fingerprint` from `ro.vendor.build.fingerprint`,

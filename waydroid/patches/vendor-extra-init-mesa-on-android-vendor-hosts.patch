@@ -1,0 +1,102 @@
+From 5ae696bbe06430c42c9eb841d75e28544589fe38 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 00:04:36 +0900
+Subject: [PATCH] waydroid-init: Mesa on hosts with Android's vendor and a
+ mainline GPU driver
+
+The Halium check looked for /vendor_extra, a directory every image has, so
+the GPU detection never ran. It now looks for the host vendor bound over
+it. A host with Android's vendor whose GPU runs a mainline driver (the
+session leaves /vendor_extra empty there) then gets Mesa, the minigbm
+allocator and the rest of the detection like any other mainline host.
+
+Vulkan follows what the image has: without the HAL the GPU's row names
+(an image built for one GPU family, or a driver not built yet), or with an
+empty ro.hardware.vulkan in the settings file, the Vulkan features are
+taken back instead of naming a driver that cannot load.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ waydroid-init/main.cpp | 44 ++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 38 insertions(+), 6 deletions(-)
+
+diff --git a/waydroid-init/main.cpp b/waydroid-init/main.cpp
+index 0b063c8..b6d7ab4 100644
+--- a/waydroid-init/main.cpp
++++ b/waydroid-init/main.cpp
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ 
++#include <format>
++#include <optional>
+ #include <string>
+ #include <system_error>
+ #include <filesystem>
+@@ -41,6 +43,26 @@ inline static void startService(const string &service) {
+     base::SetProperty("ctl.start", service);
+ }
+ 
++// The host's vendor partition bound over /vendor_extra. The directory itself
++// is in every image, so only its content tells.
++static bool hostVendorBound() {
++    error_code error;
++
++    if (!filesystem::is_directory("/vendor_extra", error)) return false;
++    return !filesystem::is_empty("/vendor_extra", error) && !error;
++}
++
++// Whether the image has the Vulkan HAL ro.hardware.vulkan would name
++static bool hasVulkanHal(const string &name) {
++    error_code error;
++
++    for (const char *dir : { "/vendor/lib64/hw", "/vendor/lib/hw" }) {
++        if (filesystem::exists(format("{}/vulkan.{}.so", dir, name), error)) return true;
++    }
++
++    return false;
++}
++
+ int main(int argc, char **argv) {
+     bool             overrideProps = base::GetBoolProperty("ro.waydroid.override_props", true);
+     WaydroidSettings settings      = WaydroidSettings(WAYDROID_SETTINGS_FILE, overrideProps);
+@@ -50,8 +72,10 @@ int main(int argc, char **argv) {
+     base::SetProperty("waydroid.init.start", "1");
+ 
+     // On Halium-based setups the device provides its own GPU/EGL/gralloc
+-    // stack through vendor blobs (marked by the presence of /vendor_extra)
+-    if (filesystem::exists("/vendor_extra")) {
++    // stack through vendor blobs (marked by the host vendor on /vendor_extra).
++    // A host with Android's vendor whose GPU runs a mainline driver does not
++    // bind it: Mesa and the detection below are for it too.
++    if (hostVendorBound()) {
+         Log::info("Halium vendor (/vendor_extra) detected; skipping GPU auto-detection");
+         base::SetProperty("waydroid.init.done", "1");
+         return 0;
+@@ -86,11 +110,19 @@ int main(int argc, char **argv) {
+     settings.updateSetting("ro.hardware.egl",     gpuUtils.driverInfo.eglImpl);
+     settings.updateSetting("ro.hardware.gralloc", gpuUtils.getGralloc());
+ 
+-    if (gpuUtils.driverInfo.vkDriverName.has_value()) {
+-        settings.updateSetting("ro.hardware.vulkan", gpuUtils.driverInfo.vkDriverName.value());
+-    } else {
++    // An image built for one GPU family has only that family's Vulkan
++    // drivers, and the settings file may name another driver or none.
++    optional<string> vkDriverName = gpuUtils.driverInfo.vkDriverName;
++
++    if (vkDriverName.has_value() && !hasVulkanHal(vkDriverName.value())) {
++        Log::info("No Vulkan driver in this image for {}", vkDriverName.value());
++        vkDriverName.reset();
++    }
++
++    settings.updateSetting("ro.hardware.vulkan", vkDriverName.value_or(""));
++
++    if (settings.getSetting("ro.hardware.vulkan").empty()) {
+         Log::info("Vulkan support is missing");
+-        settings.updateSetting("ro.hardware.vulkan", "");
+ 
+         Utils::createBindMount(EMPTY_PERMISSION_XML, "/vendor/etc/permissions/android.hardware.vulkan.level.xml", MS_RDONLY);
+         Utils::createBindMount(EMPTY_PERMISSION_XML, "/vendor/etc/permissions/android.hardware.vulkan.version.xml", MS_RDONLY);
+-- 
+2.53.0
+

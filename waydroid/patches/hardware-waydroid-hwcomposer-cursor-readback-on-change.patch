@@ -1,0 +1,114 @@
+From cb14b1c330eb00cc6b2e02a07c1b8b7e50a04d9e Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Tue, 1 Dec 2026 19:06:48 +0900
+Subject: [PATCH] hwcomposer: read the pointer's SHM buffer back only when its
+ frame changed
+
+With wl_cursor on Mir (supports_cursor_hw_buffer is off when mir_shell_v1
+is there) the pointer is an SHM copy, and get_wl_buffer read it back on
+every hwc_set while the pointer was shown: a GPU-to-CPU readback per frame
+for an image that changes only when the pointer icon does.
+
+Read it back only when the wl_buffer is new, the last readback failed, or
+the layer's HWC 1.5 surface damage says the frame changed (SurfaceFlinger
+sends one empty rect for a layer with no new frame; hwc2on1adapter needs the
+port's hardware-interfaces-hwc2on1-surface-damage.patch to pass it on, and
+without it numRects is 0, which still reads back). Wait on the layer's
+acquire fence before reading, so the copy is of the finished frame.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/gralloc_handler.cpp |  5 ++++-
+ hwcomposer/hwcomposer.cpp      | 23 ++++++++++++++++++++++-
+ hwcomposer/wayland-hwc.h       |  3 +++
+ 3 files changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index 3552ba9..1f0eb07 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -422,6 +422,7 @@ void update_shm_buffer_generic(display *display, buffer *buffer) {
+     display->egl_work_queue.emplace_back(std::bind(egl_render_to_pixels, display, buffer));
+     sem_post(&display->egl_go);
+     sem_wait(&display->egl_done);
++    buffer->shm_filled = true;
+ }
+ /* gralloc "android": the EGL readback wraps the layer's handle in a
+  * GraphicBuffer (WRAP_HANDLE) for eglCreateImageKHR, so the gralloc mapper
+@@ -430,7 +431,8 @@ void update_shm_buffer_generic(display *display, buffer *buffer) {
+  * buffer (the pointer's, with wl_cursor) is updated. Copy through an
+  * imported handle instead, as snapshot_inactive_app_window does. */
+ void update_shm_buffer_android(display *, buffer *buffer) {
+-    if (!cpu_render_to_pixels(buffer)) {
++    buffer->shm_filled = cpu_render_to_pixels(buffer);
++    if (!buffer->shm_filled) {
+         static unsigned failures = 0;
+         if (failures++ % 300 == 0)
+             ALOGW("update_shm_buffer: CPU readback failed for %p (%u times)", buffer->handle, failures);
+@@ -456,6 +458,7 @@ void update_shm_buffer_default(display *, buffer *buffer) {
+             }
+         }
+         android::GraphicBufferMapper::get().unlock(buffer->handle);
++        buffer->shm_filled = true;
+     }
+ }
+ }
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 7172f65..9f9a876 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -103,6 +103,19 @@ namespace {
+         return nullptr;
+     }
+ 
++    /* HWC 1.5 surface damage: a single empty rect means the layer shows the
++     * same frame as last time (SurfaceFlinger clears the damage of a layer
++     * with no new frame, and hwc2on1adapter passes it on with the port's
++     * hardware-interfaces-hwc2on1-surface-damage.patch). No rects means
++     * unknown, which counts as changed. */
++    bool layer_content_changed(const hwc_layer_1_t *layer) {
++        const hwc_region_t &damage = layer->surfaceDamage;
++        if (damage.numRects != 1 || !damage.rects)
++            return true;
++        const hwc_rect_t &r = damage.rects[0];
++        return r.right > r.left && r.bottom > r.top;
++    }
++
+     std::shared_ptr<buffer> get_wl_buffer(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1_t *layer, size_t pos) {
+         const auto& gralloc_handler = pdev->gralloc_handler;
+         if (!layer->handle) {
+@@ -140,8 +153,16 @@ namespace {
+                       creates, pdev->display->ctl->buffer_map.size());
+         }
+ 
+-        if (buf->isShm)
++        /* SHM buffers (the pointer's, with wl_cursor on Mir) are copies, so
++         * refresh one only when its frame changed: with the pointer shown,
++         * every composition used to read it back, once per frame. Wait for
++         * the producer first so the copy is of the finished frame; the fence
++         * stays open, and the caller's wait on it then returns at once. */
++        if (buf->isShm && (!buf->shm_filled || layer_content_changed(layer))) {
++            if (layer->acquireFenceFd != -1 && sync_wait(layer->acquireFenceFd, 100) < 0)
++                ALOGW("get_wl_buffer: SHM layer fence %d not signalled in 100 ms", layer->acquireFenceFd);
+             gralloc_handler.update_shm_buffer(pdev->display, buf.get());
++        }
+         return buf;
+     }
+ 
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 6d359b8..001bb8d 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -148,6 +148,9 @@ struct buffer {
+ 
+     bool isShm = false;
+     void *shm_data = nullptr;
++    /* shm_data holds the gralloc buffer's content as of the last readback.
++     * Until one succeeds the layer is read back whatever its damage says. */
++    bool shm_filled = false;
+     int size = 0;
+ 
+     ~buffer();
+-- 
+2.53.0
+

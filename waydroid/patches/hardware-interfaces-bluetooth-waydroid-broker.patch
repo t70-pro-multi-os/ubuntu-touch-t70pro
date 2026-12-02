@@ -1,0 +1,235 @@
+From b737e7fc829d5eaec332fb0fd254d2f054aa2594 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 19:26:43 +0900
+Subject: [PATCH 1/2] bluetooth: the user channel from waydroid-bt-broker in
+ Waydroid
+
+Waydroid runs Android in a container with its own network namespace, and
+the kernel has no Bluetooth sockets outside the initial one
+(net/bluetooth/af_bluetooth.c: EAFNOSUPPORT), so this HAL cannot open the
+host's controller itself. When /dev/socket/waydroid-bt/broker.sock exists,
+ask waydroid-bt-broker on the host for the controller's HCI user channel
+("open <index>"; it answers "ok" with the socket over SCM_RIGHTS, or
+"error <reason>"). The broker hands it over only after the user allowed it
+on the host (waydroid-bluetooth on) and powers the controller off for the
+host's BlueZ first. The connection stays open while Android has the
+controller; closing it tells the broker the host can have it back. No
+rfkill block on close in that case: it would cut the host's Bluetooth.
+Without the broker socket the HAL behaves as upstream.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ bluetooth/aidl/default/net_bluetooth_mgmt.cpp | 108 ++++++++++++++++++
+ bluetooth/aidl/default/net_bluetooth_mgmt.h   |   3 +
+ 2 files changed, 111 insertions(+)
+
+diff --git a/bluetooth/aidl/default/net_bluetooth_mgmt.cpp b/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
+index 6b0cd63..c14dfa1 100644
+--- a/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
++++ b/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
+@@ -22,6 +22,7 @@
+ #include <log/log.h>
+ #include <poll.h>
+ #include <sys/socket.h>
++#include <sys/un.h>
+ #include <unistd.h>
+ 
+ #include <cerrno>
+@@ -82,6 +83,17 @@ struct rfkill_event {
+   uint8_t hard;
+ } __attribute__((packed));
+ 
++// Waydroid on a Linux host: Android runs in a container with its own network
++// namespace, and the kernel refuses Bluetooth sockets outside the initial one
++// (net/bluetooth/af_bluetooth.c: EAFNOSUPPORT). waydroid-bt-broker, a service
++// on the host, opens the HCI user channel there when the user has allowed
++// Android to take the controller (waydroid-bluetooth on), and passes the
++// socket over this unix socket. Without the broker socket, the HAL opens the
++// controller itself as upstream does.
++#ifndef WAYDROID_BT_BROKER
++#define WAYDROID_BT_BROKER "/dev/socket/waydroid-bt/broker.sock"
++#endif
++
+ namespace aidl::android::hardware::bluetooth::impl {
+ 
+ // Wait indefinitely for the selected HCI interface to be enabled in the
+@@ -256,9 +268,97 @@ int NetBluetoothMgmt::rfkill(int block) {
+   return 0;
+ }
+ 
++// Ask waydroid-bt-broker for the user channel of hci_interface. The broker
++// answers "ok" with the socket (SCM_RIGHTS), or "error <reason>". The
++// connection stays open while Android has the controller: the broker tells
++// the host it is back when it closes.
++int NetBluetoothMgmt::openHciFromBroker(int hci_interface) {
++  int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++  if (sock < 0) {
++    ALOGE("unable to open a unix socket: %s", strerror(errno));
++    return -1;
++  }
++
++  struct sockaddr_un addr {};
++  addr.sun_family = AF_UNIX;
++  strncpy(addr.sun_path, WAYDROID_BT_BROKER, sizeof(addr.sun_path) - 1);
++  if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
++    ALOGE("unable to reach waydroid-bt-broker: %s", strerror(errno));
++    ::close(sock);
++    return -1;
++  }
++
++  char request[32];
++  int request_len = snprintf(request, sizeof(request), "open %d\n", hci_interface);
++  if (write(sock, request, request_len) != request_len) {
++    ALOGE("error writing to waydroid-bt-broker: %s", strerror(errno));
++    ::close(sock);
++    return -1;
++  }
++
++  // Powering the controller off on the host and binding take a few seconds.
++  struct pollfd pollfd = {.fd = sock, .events = POLLIN};
++  int ret;
++  do {
++    ret = poll(&pollfd, 1, 15000);
++  } while (ret == -1 && errno == EINTR);
++  if (ret <= 0) {
++    ALOGE("no answer from waydroid-bt-broker");
++    ::close(sock);
++    return -1;
++  }
++
++  char answer[128] = {};
++  char control[CMSG_SPACE(sizeof(int))] = {};
++  struct iovec iov = {.iov_base = answer, .iov_len = sizeof(answer) - 1};
++  struct msghdr msg {};
++  msg.msg_iov = &iov;
++  msg.msg_iovlen = 1;
++  msg.msg_control = control;
++  msg.msg_controllen = sizeof(control);
++  ssize_t len = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
++  if (len <= 0) {
++    ALOGE("waydroid-bt-broker closed the connection");
++    ::close(sock);
++    return -1;
++  }
++
++  int fd = -1;
++  for (struct cmsghdr* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr;
++       cmsg = CMSG_NXTHDR(&msg, cmsg)) {
++    if (cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS &&
++        cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
++      memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
++    }
++  }
++
++  answer[strcspn(answer, "\n")] = '\0';
++  if (strcmp(answer, "ok") != 0 || fd < 0) {
++    ALOGE("waydroid-bt-broker: %s", answer[0] != '\0' ? answer : "no socket");
++    if (fd >= 0) {
++      ::close(fd);
++    }
++    ::close(sock);
++    return -1;
++  }
++
++  broker_fd_ = sock;
++  return fd;
++}
++
+ int NetBluetoothMgmt::openHci(int hci_interface) {
+   ALOGI("opening hci interface %d", hci_interface);
+ 
++  if (access(WAYDROID_BT_BROKER, F_OK) == 0) {
++    int fd = openHciFromBroker(hci_interface);
++    if (fd < 0) {
++      return -1;
++    }
++    ALOGI("hci interface %d ready (from waydroid-bt-broker)", hci_interface);
++    bt_fd_ = fd;
++    return fd;
++  }
++
+   // Unblock Bluetooth.
+   rfkill(0);
+ 
+@@ -300,6 +400,14 @@ void NetBluetoothMgmt::closeHci() {
+     bt_fd_ = -1;
+   }
+ 
++  // From waydroid-bt-broker: the host's Bluetooth takes the controller back.
++  // Blocking it with rfkill would cut the host's Bluetooth too.
++  if (broker_fd_ != -1) {
++    ::close(broker_fd_);
++    broker_fd_ = -1;
++    return;
++  }
++
+   // Block Bluetooth.
+   rfkill(1);
+ }
+diff --git a/bluetooth/aidl/default/net_bluetooth_mgmt.h b/bluetooth/aidl/default/net_bluetooth_mgmt.h
+index 5c473f2..799abbe 100644
+--- a/bluetooth/aidl/default/net_bluetooth_mgmt.h
++++ b/bluetooth/aidl/default/net_bluetooth_mgmt.h
+@@ -26,6 +26,7 @@ class NetBluetoothMgmt {
+   ~NetBluetoothMgmt() {
+     ::close(rfkill_fd_);
+     ::close(bt_fd_);
++    ::close(broker_fd_);
+   }
+ 
+   int openHci(int hci_interface = 0);
+@@ -33,6 +34,7 @@ class NetBluetoothMgmt {
+ 
+  private:
+   int waitHciDev(int hci_interface);
++  int openHciFromBroker(int hci_interface);
+   int openRfkill();
+   int rfkill(int block);
+ 
+@@ -42,6 +44,7 @@ class NetBluetoothMgmt {
+   int rfkill_fd_{-1};
+   // File descriptor opened to the bluetooth user channel.
+   int bt_fd_{-1};
++  int broker_fd_{-1};
+ };
+ 
+ }  // namespace aidl::android::hardware::bluetooth::impl
+-- 
+2.53.0
+
+
+From 64b815c39bbd81b18b108ee914a65e5777ff0dcc Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 21:18:13 +0900
+Subject: [PATCH 2/2] bluetooth: the broker hands over the controller on
+ Android's switch
+
+Comment only. waydroid-bt-broker no longer waits for a host-side
+"waydroid-bluetooth on": the user turning Bluetooth on in Android is the
+opt-in, and this HAL asks for the controller only then. The broker still
+refuses while Android is starting or when the host said
+"waydroid-bluetooth off"; the HAL then fails and Bluetooth stays off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ bluetooth/aidl/default/net_bluetooth_mgmt.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/bluetooth/aidl/default/net_bluetooth_mgmt.cpp b/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
+index c14dfa1..d035a42 100644
+--- a/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
++++ b/bluetooth/aidl/default/net_bluetooth_mgmt.cpp
+@@ -86,8 +86,8 @@ struct rfkill_event {
+ // Waydroid on a Linux host: Android runs in a container with its own network
+ // namespace, and the kernel refuses Bluetooth sockets outside the initial one
+ // (net/bluetooth/af_bluetooth.c: EAFNOSUPPORT). waydroid-bt-broker, a service
+-// on the host, opens the HCI user channel there when the user has allowed
+-// Android to take the controller (waydroid-bluetooth on), and passes the
++// on the host, opens the HCI user channel there when this HAL asks for it,
++// which happens when the user turns Bluetooth on in Android, and passes the
+ // socket over this unix socket. Without the broker socket, the HAL opens the
+ // controller itself as upstream does.
+ #ifndef WAYDROID_BT_BROKER
+-- 
+2.53.0
+

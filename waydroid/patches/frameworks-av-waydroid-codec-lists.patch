@@ -1,0 +1,94 @@
+From d0c85c9706f2ae6037ac455cb4d0e73070167011 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 20:53:41 +0900
+Subject: [PATCH] codec2: Waydroid: read the container's codec list next to
+ the host's
+
+The host vendor and odm are bound at /vendor_extra and /odm_extra, which
+come first in the codec XML search path. A media_codecs.xml of the host
+then hides the container's own one, and that is the file that includes the
+lists of the container's codec stores (media_codecs_ffmpeg_c2.xml): every
+c2.ffmpeg codec was dropped as "not found in xml". On the Teclast T70 the
+host file is an OMX-era one that only includes OMX audio lists the
+container does not have. Read the container's media_codecs.xml as well,
+after the host one, when the host one is the first found.
+
+The ffmpeg store is a vendor store, so its codecs were marked hardware
+accelerated, and apps would take them over the host's hardware decoders
+(for one, an AV1 stream decoded on the CPU at full resolution). Mark them
+software only unless the store does DRM PRIME hardware decoding
+(debug.ffmpeg-codec2.hwaccel.drm or .force).
+
+Change-Id: Ic123fa6cdc67a918c277ddbb052725267bed7071
+---
+ media/codec2/sfplugin/Codec2InfoBuilder.cpp | 33 +++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/media/codec2/sfplugin/Codec2InfoBuilder.cpp b/media/codec2/sfplugin/Codec2InfoBuilder.cpp
+index d234ad2..d344184 100644
+--- a/media/codec2/sfplugin/Codec2InfoBuilder.cpp
++++ b/media/codec2/sfplugin/Codec2InfoBuilder.cpp
+@@ -22,6 +22,7 @@
+ #include <log/log.h>
+ 
+ #include <strings.h>
++#include <unistd.h>
+ 
+ #include <com_android_media_codec_flags.h>
+ #include <android_media_codec.h>
+@@ -432,6 +433,10 @@ status_t Codec2InfoBuilder::buildMediaCodecList(MediaCodecListWriter* writer) {
+     int option = ::android::base::GetIntProperty("debug.stagefright.ccodec", 4);
+ 
+     const bool force_hwaccel = ::android::base::GetBoolProperty("debug.ffmpeg-codec2.hwaccel.force", false);
++    // Waydroid: the ffmpeg store decodes on the CPU unless it is set up for
++    // DRM PRIME (VAAPI) hardware decoding.
++    const bool ffmpeg_hwaccel = force_hwaccel
++            || ::android::base::GetBoolProperty("debug.ffmpeg-codec2.hwaccel.drm", false);
+     const std::string gralloc_in_use = ::android::base::GetProperty("ro.hardware.gralloc", "default");
+ 
+     // Obtain Codec2Client
+@@ -451,6 +456,28 @@ status_t Codec2InfoBuilder::buildMediaCodecList(MediaCodecListWriter* writer) {
+     // parse default XML files
+     parser.parseXmlFilesInSearchDirs();
+ 
++    // Waydroid: the host's vendor and odm (/vendor_extra, /odm_extra) come
++    // first in the search path, so a media_codecs.xml of the host hides the
++    // container's own. The container's is the one that includes the lists of
++    // the container's codec stores (media_codecs_ffmpeg_c2.xml); the host's
++    // lists the host's codecs, or nothing the container has (an OMX-era file
++    // including OMX audio lists). Read the container's as well, after the
++    // host's: the host's codec lists keep coming first.
++    {
++        const std::string name = MediaCodecsXmlParser::getDefaultXmlNames()[0];
++        for (const std::string &dir : MediaCodecsXmlParser::getDefaultSearchDirs()) {
++            if (access((dir + "/" + name).c_str(), R_OK) != 0) {
++                continue;
++            }
++            if (dir == "/vendor_extra/etc" || dir == "/odm_extra/etc") {
++                ALOGI("%s/%s is the host's; reading the container's %s too",
++                        dir.c_str(), name.c_str(), name.c_str());
++                parser.parseXmlFilesInSearchDirs({ name }, { "/odm/etc", "/vendor/etc" });
++            }
++            break;
++        }
++    }
++
+     // The mainline modules for media may optionally include some codec shaping information.
+     // Based on vendor partition SDK, and the brand/product/device information
+     // (expect to be empty in almost always)
+@@ -666,6 +693,12 @@ status_t Codec2InfoBuilder::buildMediaCodecList(MediaCodecListWriter* writer) {
+                 attrs |= MediaCodecInfo::kFlagIsVendor;
+                 if (trait.owner == "vendor-software") {
+                     attrs |= MediaCodecInfo::kFlagIsSoftwareOnly;
++                } else if (trait.owner == "ffmpeg" && !ffmpeg_hwaccel) {
++                    // Waydroid: software decoders in a vendor store. Marked
++                    // hardware accelerated, apps would take them over the
++                    // host's hardware decoders (an AV1 stream decoded on the
++                    // CPU at full resolution).
++                    attrs |= MediaCodecInfo::kFlagIsSoftwareOnly;
+                 } else if (codec.quirkSet.find("attribute::software-codec")
+                         == codec.quirkSet.end()) {
+                     attrs |= MediaCodecInfo::kFlagIsHardwareAccelerated;
+-- 
+2.53.0
+

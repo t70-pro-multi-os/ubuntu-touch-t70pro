@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 21:44:45 +0900
+Subject: [PATCH] inputflinger: Tilt and distance ranges for the Waydroid
+ tablet pipe
+
+The tablet pipe (/dev/input/wl_tablet_events), which Waydroid's hwcomposer
+fills from the Wayland tablet protocol, declared ABS_TILT_X, ABS_TILT_Y and
+ABS_DISTANCE, but its made-up axis info left them at 0..0, so the touch
+mapper took them for absent: a pen gave Android no tilt and no hover
+distance. The hwcomposer sends tilt in degrees (zwp_tablet_tool_v2.tilt)
+and the distance in the protocol's 16 bits: -90..90 and 0..65535.
+
+Signed-off-by: lexia lim <limlexia@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ services/inputflinger/reader/EventHub.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/services/inputflinger/reader/EventHub.cpp b/services/inputflinger/reader/EventHub.cpp
+index 1148186..e169424 100644
+--- a/services/inputflinger/reader/EventHub.cpp
++++ b/services/inputflinger/reader/EventHub.cpp
+@@ -734,6 +734,16 @@ bool EventHub::Device::populateAbsoluteAxisStates() {
+             case ABS_MT_ORIENTATION:
+                 info.maximum = 1;
+                 break;
++            // The tablet pipe (zwp_tablet_tool_v2 through the hwcomposer):
++            // tilt in degrees, distance in the protocol's 16 bits
++            case ABS_TILT_X:
++            case ABS_TILT_Y:
++                info.minimum = -90;
++                info.maximum = 90;
++                break;
++            case ABS_DISTANCE:
++                info.maximum = 65535;
++                break;
+             }
+ 
+             info.flat = 0;

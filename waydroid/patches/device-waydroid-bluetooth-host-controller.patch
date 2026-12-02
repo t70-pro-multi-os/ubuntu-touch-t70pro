@@ -1,0 +1,188 @@
+From 697c614b864ee24e3e4a897893a86bc7fb1466a3 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 18:47:45 +0900
+Subject: [PATCH 1/2] bluetooth: the host's controller through the HCI user
+ channel
+
+Waydroid shipped the simulated controller HAL (@1.1-service.sim) and
+removed the Bluetooth apps, so Android apps had no Bluetooth. Use the AIDL
+default HAL instead: it opens the host's controller over the Linux HCI user
+channel (NetBluetoothMgmt), giving Android's own stack (Gabeldorsche) the
+real radio: BLE scan and GATT, classic RFCOMM, pairing in Android.
+
+The controller has one owner at a time. While Android's Bluetooth is on,
+the host's daemon loses it; turning Android's Bluetooth off gives it back.
+So Bluetooth is off at first boot (def_bluetooth_on false), and data from
+earlier images, which says on, is turned off once.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/init.waydroid.bluetooth.rc                     |  8 ++++++++
+ device.mk                                              | 10 ++++++++--
+ manifest.xml                                           |  9 ---------
+ .../packages/SettingsProvider/res/values/config.xml    |  4 ++++
+ remove_packages/Android.mk                             |  2 +-
+ 5 files changed, 21 insertions(+), 12 deletions(-)
+ create mode 100644 configs/init.waydroid.bluetooth.rc
+
+diff --git a/configs/init.waydroid.bluetooth.rc b/configs/init.waydroid.bluetooth.rc
+new file mode 100644
+index 0000000..20cd5c9
+--- /dev/null
++++ b/configs/init.waydroid.bluetooth.rc
+@@ -0,0 +1,8 @@
++# Bluetooth takes the host's controller while it is on (the HCI user
++# channel). Images before this one had only a simulated controller, and
++# their data still says Bluetooth on (def_bluetooth_on was true): turn it off
++# once, so that Android takes the controller only when the user turns
++# Bluetooth on in Android.
++on property:sys.boot_completed=1 && property:persist.waydroid.bluetooth_reset=
++    setprop persist.waydroid.bluetooth_reset 1
++    exec_background - system system -- /system/bin/cmd bluetooth_manager disable
+diff --git a/device.mk b/device.mk
+index a8a21b8..7d2c11f 100644
+--- a/device.mk
++++ b/device.mk
+@@ -68,9 +68,15 @@ PRODUCT_COPY_FILES += \
+     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
+     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml
+ 
+-# Bluetooth HAL
++# Bluetooth HAL: the host's controller through the Linux HCI user channel
++# (hardware/interfaces bluetooth/aidl/default, NetBluetoothMgmt). While
++# Android's Bluetooth is on, the controller is Android's and the host's
++# daemon loses it; turning it off gives it back.
+ PRODUCT_PACKAGES += \
+-    android.hardware.bluetooth@1.1-service.sim
++    android.hardware.bluetooth-service.default
++
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/configs/init.waydroid.bluetooth.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.waydroid.bluetooth.rc
+ 
+ # Camera
+ USE_CAMERA_V4L2_HAL := true
+diff --git a/manifest.xml b/manifest.xml
+index af1bce4..5901789 100644
+--- a/manifest.xml
++++ b/manifest.xml
+@@ -44,15 +44,6 @@ IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+             <instance>default</instance>
+         </interface>
+     </hal>
+-    <hal format="hidl">
+-        <name>android.hardware.bluetooth</name>
+-        <transport>hwbinder</transport>
+-        <version>1.1</version>
+-        <interface>
+-            <name>IBluetoothHci</name>
+-            <instance>default</instance>
+-        </interface>
+-    </hal>
+     <hal format="hidl">
+         <name>android.hardware.camera.provider</name>
+         <transport>hwbinder</transport>
+diff --git a/overlay/frameworks/base/packages/SettingsProvider/res/values/config.xml b/overlay/frameworks/base/packages/SettingsProvider/res/values/config.xml
+index 8986556..079a14e 100644
+--- a/overlay/frameworks/base/packages/SettingsProvider/res/values/config.xml
++++ b/overlay/frameworks/base/packages/SettingsProvider/res/values/config.xml
+@@ -24,4 +24,8 @@
+     <!-- Allow users to use both the on-screen keyboard, as well as a real
+          keyboard -->
+     <bool name="def_show_ime_with_hard_keyboard">true</bool>
++
++    <!-- Bluetooth off at first boot: turning it on hands the host's
++         controller to Android -->
++    <bool name="def_bluetooth_on">false</bool>
+ </resources>
+diff --git a/remove_packages/Android.mk b/remove_packages/Android.mk
+index 77131bd..c6496c8 100644
+--- a/remove_packages/Android.mk
++++ b/remove_packages/Android.mk
+@@ -4,7 +4,7 @@ include $(CLEAR_VARS)
+ LOCAL_MODULE := RemovePackages
+ LOCAL_MODULE_CLASS := APPS
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_OVERRIDES_PACKAGES := AudioFX Bluetooth BluetoothMidiService
++LOCAL_OVERRIDES_PACKAGES := AudioFX
+ LOCAL_UNINSTALLABLE_MODULE := true
+ LOCAL_CERTIFICATE := PRESIGNED
+ LOCAL_SRC_FILES := /dev/null
+-- 
+2.53.0
+
+
+From 698a984f72d984a2b036e31d0cb7a82b424c65b9 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 20:31:38 +0900
+Subject: [PATCH 2/2] bluetooth: off at every boot, then ready for the user's
+ switch
+
+The host's controller is handed to Android by waydroid-bt-broker when
+Android's Bluetooth turns on. Starting Waydroid must never take it, but
+Android restores Bluetooth from its last session at boot. Turn Bluetooth off
+at every boot (instead of once for older data) and set
+waydroid.bluetooth.ready afterwards; ro.waydroid.bluetooth.gate=1 tells the
+broker to refuse requests until then, so only the user turning Bluetooth on
+in Android takes the controller.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/init.waydroid.bluetooth.rc | 17 +++++++++--------
+ device.mk                          | 13 ++++++++++---
+ 2 files changed, 19 insertions(+), 11 deletions(-)
+
+diff --git a/configs/init.waydroid.bluetooth.rc b/configs/init.waydroid.bluetooth.rc
+index 20cd5c9..23178f0 100644
+--- a/configs/init.waydroid.bluetooth.rc
++++ b/configs/init.waydroid.bluetooth.rc
+@@ -1,8 +1,9 @@
+-# Bluetooth takes the host's controller while it is on (the HCI user
+-# channel). Images before this one had only a simulated controller, and
+-# their data still says Bluetooth on (def_bluetooth_on was true): turn it off
+-# once, so that Android takes the controller only when the user turns
+-# Bluetooth on in Android.
+-on property:sys.boot_completed=1 && property:persist.waydroid.bluetooth_reset=
+-    setprop persist.waydroid.bluetooth_reset 1
+-    exec_background - system system -- /system/bin/cmd bluetooth_manager disable
++# Bluetooth: Android takes the host's controller while it is on, handed over
++# by waydroid-bt-broker on the host. Turn it off at every boot, so that
++# starting Waydroid never takes the controller from the host (Android would
++# otherwise restore Bluetooth from its last session): only the user turning
++# Bluetooth on in Android does. The broker refuses requests until
++# waydroid.bluetooth.ready is 1 (ro.waydroid.bluetooth.gate, device.mk).
++on property:sys.boot_completed=1
++    exec - system system -- /system/bin/cmd bluetooth_manager disable
++    setprop waydroid.bluetooth.ready 1
+diff --git a/device.mk b/device.mk
+index 7d2c11f..8a325f5 100644
+--- a/device.mk
++++ b/device.mk
+@@ -69,15 +69,22 @@ PRODUCT_COPY_FILES += \
+     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml
+ 
+ # Bluetooth HAL: the host's controller through the Linux HCI user channel
+-# (hardware/interfaces bluetooth/aidl/default, NetBluetoothMgmt). While
+-# Android's Bluetooth is on, the controller is Android's and the host's
+-# daemon loses it; turning it off gives it back.
++# (hardware/interfaces bluetooth/aidl/default, NetBluetoothMgmt), opened on
++# the host by waydroid-bt-broker (the container's network namespace has no
++# Bluetooth sockets) and passed in. While Android's Bluetooth is on, the
++# controller is Android's and the host's daemon loses it; turning it off
++# gives it back.
+ PRODUCT_PACKAGES += \
+     android.hardware.bluetooth-service.default
+ 
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/init.waydroid.bluetooth.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.waydroid.bluetooth.rc
+ 
++# Tells waydroid-bt-broker that this image turns Bluetooth off at every boot
++# and sets waydroid.bluetooth.ready afterwards (init.waydroid.bluetooth.rc).
++PRODUCT_VENDOR_PROPERTIES += \
++    ro.waydroid.bluetooth.gate=1
++
+ # Camera
+ USE_CAMERA_V4L2_HAL := true
+ 
+-- 
+2.53.0
+

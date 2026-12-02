@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 20:50:08 +0900
+Subject: [PATCH] ueventd: Hand game controllers to Android
+
+Waydroid's ueventd ignores input devices unless their node name is in
+persist.waydroid.uevent.whitelist, because Android gets touch, pointer,
+keyboard and pen input from the host's Wayland compositor. Game
+controllers (gamepads, joysticks, wheels) have no Wayland protocol, so
+Android games never saw them.
+
+Let the event nodes of game controllers through, recognised from the
+kernel's capability bits the way udev's input_id recognises a joystick:
+joystick or gamepad buttons (BTN_JOYSTICK to BTN_DIGI - 1,
+BTN_TRIGGER_HAPPY1 to 40) on a device that is no pen, touchscreen or
+touchpad (none of BTN_TOOL_PEN to BTN_TOOL_QUADTAP). A removal is let
+through when the node is there. Controllers paired through Android's
+own Bluetooth (uhid) arrive the same way.
+
+The container's /sys is read-only, so cold boot cannot make the kernel
+send again the uevents of devices that are already connected: replay
+the input devices under /sys/class/input once, before cold boot, so
+that a controller connected before Waydroid started is handed over too
+(and so are whitelisted names, which cold boot never made either).
+
+Signed-off-by: lexia lim <limlexia@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ init/devices.cpp | 43 +++++++++++++++++++++++++++++++++++++++++--
+ init/ueventd.cpp | 37 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 78 insertions(+), 2 deletions(-)
+
+diff --git a/init/devices.cpp b/init/devices.cpp
+index a119f00..33f4be9 100644
+--- a/init/devices.cpp
++++ b/init/devices.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include <errno.h>
+ #include <fnmatch.h>
++#include <linux/input.h>
+ #include <sys/sysmacros.h>
+ #include <unistd.h>
+ 
+@@ -231,6 +232,36 @@ BlockDeviceInfo DeviceHandler::GetBlockDeviceInfo(const std::string& uevent_path
+     return info;
+ }
+ 
++// Waydroid: game controllers (gamepads, joysticks, wheels) are handed to
++// Android as they are. They point at nothing on the screen, so the host's
++// Wayland input (touch, pointer, keyboard, pen) has nothing that carries
++// them. Recognised from the kernel's capability bits, the way udev's input_id
++// recognises a joystick (ID_INPUT_JOYSTICK): joystick or gamepad buttons, on
++// a device that is no pen, touchscreen or touchpad. sys_input_device is the
++// sysfs directory of the input device (inputN), the parent of its eventN.
++static bool IsWaydroidGameController(const std::string& sys_input_device) {
++    std::string caps;
++    if (!ReadFileToString(sys_input_device + "/capabilities/key", &caps)) return false;
++    // Hexadecimal words of the kernel's longs, the most significant first. A
++    // 32-bit Android on a 64-bit kernel would read them wrong, as udev does.
++    std::vector<unsigned long> words;
++    for (const auto& word : Split(Trim(caps), " ")) {
++        words.insert(words.begin(), strtoul(word.c_str(), nullptr, 16));
++    }
++    constexpr unsigned int kWordBits = sizeof(unsigned long) * 8;
++    auto any = [&words](unsigned int first, unsigned int last) {
++        for (unsigned int bit = first; bit <= last; bit++) {
++            if (bit / kWordBits < words.size() && ((words[bit / kWordBits] >> (bit % kWordBits)) & 1))
++                return true;
++        }
++        return false;
++    };
++    // Pens, touchscreens and touchpads: BTN_TOOL_PEN to BTN_TOOL_QUADTAP,
++    // BTN_TOUCH and BTN_STYLUS among them.
++    if (any(BTN_DIGI, BTN_TOOL_QUADTAP)) return false;
++    return any(BTN_JOYSTICK, BTN_DIGI - 1) || any(BTN_TRIGGER_HAPPY1, BTN_TRIGGER_HAPPY40);
++}
++
+ bool DeviceHandler::IsBootDeviceStrict() const {
+     // When using the newer "boot_part_uuid" to specify the boot device then
+     // we require all core system partitions to be on the boot device.
+@@ -821,8 +852,16 @@ void DeviceHandler::HandleUevent(const Uevent& uevent) {
+     auto input_dev = StartsWith(uevent.device_name, "input/");
+     auto hwcomposer = base::GetProperty("ro.hardware.hwcomposer", "");
+     auto whitelist = base::Split(base::GetProperty("persist.waydroid.uevent.whitelist", ""), ":");
+-
+-    if ((tty_dev || (input_dev && hwcomposer != "drm_minigbm")) &&
++    // Game controllers' event nodes are let through (Android reads them
++    // directly), and so is the removal of an input node that is there: the
++    // device handler made it when the device was added.
++    auto game_controller =
++            input_dev && StartsWith(Basename(uevent.device_name), "event") &&
++            (uevent.action == "remove"
++                     ? access(devpath.c_str(), F_OK) == 0
++                     : IsWaydroidGameController(sysfs_mount_point_ + Dirname(uevent.path)));
++
++    if ((tty_dev || (input_dev && hwcomposer != "drm_minigbm" && !game_controller)) &&
+         std::count(whitelist.begin(), whitelist.end(), Basename(uevent.device_name)) == 0)
+     {
+         return;
+diff --git a/init/ueventd.cpp b/init/ueventd.cpp
+index 079a62b..9c87fc6 100644
+--- a/init/ueventd.cpp
++++ b/init/ueventd.cpp
+@@ -31,8 +31,10 @@
+ #include <thread>
+ 
+ #include <android-base/chrono_utils.h>
++#include <android-base/file.h>
+ #include <android-base/logging.h>
+ #include <android-base/properties.h>
++#include <android-base/strings.h>
+ #include <fstab/fstab.h>
+ 
+ #include "coldboot.h"
+@@ -196,6 +198,40 @@ void parallel_main_loop(const UeventListener& uevent_listener,
+     });
+ }
+ 
++// Waydroid: the container's /sys is read-only, so cold boot cannot make the
++// kernel send the uevents of the devices that are already there again. Hand
++// the input devices to the handlers as if they had just been added; the
++// device handler keeps those Android may have (game controllers and the
++// names in persist.waydroid.uevent.whitelist). Later ones arrive as uevents.
++static void WaydroidReplayInputDevices(
++        const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers) {
++    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir("/sys/class/input"), closedir);
++    if (!dir) return;
++    while (dirent* entry = readdir(dir.get())) {
++        std::string name = entry->d_name;
++        if (!android::base::StartsWith(name, "event")) continue;
++        std::string sys_path, dev;
++        unsigned int major, minor;
++        if (!android::base::Realpath("/sys/class/input/" + name, &sys_path) ||
++            !android::base::StartsWith(sys_path, "/sys/") ||
++            !android::base::ReadFileToString(sys_path + "/dev", &dev) ||
++            sscanf(dev.c_str(), "%u:%u", &major, &minor) != 2) {
++            continue;
++        }
++        Uevent uevent;
++        uevent.action = "add";
++        uevent.path = sys_path.substr(strlen("/sys"));
++        uevent.subsystem = "input";
++        uevent.device_name = "input/" + name;
++        uevent.partition_num = -1;
++        uevent.major = major;
++        uevent.minor = minor;
++        for (auto& uevent_handler : uevent_handlers) {
++            uevent_handler->HandleUevent(uevent);
++        }
++    }
++}
++
+ int ueventd_main(int argc, char** argv) {
+     /*
+      * init sets the umask to 077 for forked processes. We need to
+@@ -244,6 +280,7 @@ int ueventd_main(int argc, char** argv) {
+             /*serial_handler_after_cold_boot=*/false));
+ 
+     if (!android::base::GetBoolProperty(kColdBootDoneProp, false)) {
++        WaydroidReplayInputDevices(uevent_handlers);
+         ColdBoot cold_boot(uevent_listener, uevent_handlers,
+                            ueventd_configuration.enable_parallel_restorecon,
+                            ueventd_configuration.parallel_restorecon_dirs);

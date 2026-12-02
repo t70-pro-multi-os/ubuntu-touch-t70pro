@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 21:18:15 +0900
+Subject: [PATCH] ueventd: Leave the host's device nodes alone; replay USB MIDI
+ ports
+
+LXC binds some of the host's device nodes and directories into the
+container's /dev, a tmpfs: /dev/bus/usb (live, so Android's USB manager
+sees hot plugs), the GPU, DRM, binder, uhid, fuse and tun nodes and
+others. They are the host's devtmpfs. The kernel sends uevents to the
+container's network namespace too, so ueventd handles their hot plugs:
+on "add" it chown()ed the host's node to the owner in ueventd.rc (Waydroid
+has the chmod and SELinux relabel of an existing node compiled out, but
+not the chown), on "remove" it unlink()ed the host's node, and for a node
+the host had not made yet it would mknod() one into the host's devtmpfs.
+
+Skip the node when it, or if it is not there its closest existing parent
+directory, is on another file system than /dev: that is how a bound-in
+node is told from the container's own ones, whatever LXC binds. The
+container's own nodes (input event nodes of game controllers and
+whitelisted devices, sound nodes) are on /dev's tmpfs and are handled as
+before. /dev/ashmem<boot_id> is still made.
+
+/dev/snd is not bound from the host: ueventd makes its nodes in the
+container. Android's USB manager opens the ALSA raw MIDI port of a USB
+MIDI device (/dev/snd/midiC<card>D<n>); a device connected before
+Waydroid started has no uevent to come, so replay the midiC nodes of
+/sys/class/sound with the input event nodes at start (the replay of
+input devices is now one function for both classes).
+
+Change-Id: I5aaaa94ab701013aa3f4ee7cc987be229759a7fa
+Signed-off-by: lexia lim <limlexia@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ init/devices.cpp | 32 ++++++++++++++++++++++++++++++--
+ init/ueventd.cpp | 34 +++++++++++++++++++++++-----------
+ 2 files changed, 53 insertions(+), 13 deletions(-)
+
+diff --git a/init/devices.cpp b/init/devices.cpp
+index 33f4be9..c5f9e6d 100644
+--- a/init/devices.cpp
++++ b/init/devices.cpp
+@@ -19,6 +19,7 @@
+ #include <errno.h>
+ #include <fnmatch.h>
+ #include <linux/input.h>
++#include <sys/stat.h>
+ #include <sys/sysmacros.h>
+ #include <unistd.h>
+ 
+@@ -262,6 +263,29 @@ static bool IsWaydroidGameController(const std::string& sys_input_device) {
+     return any(BTN_JOYSTICK, BTN_DIGI - 1) || any(BTN_TRIGGER_HAPPY1, BTN_TRIGGER_HAPPY40);
+ }
+ 
++// Waydroid: LXC binds some of the host's device nodes and directories into
++// the container's /dev (a tmpfs): /dev/bus/usb, the GPU, DRM, binder, uhid,
++// fuse and tun nodes and others. Those are the host's devtmpfs; ueventd must
++// leave them alone, or an "add" would chown() the host's node to Android's
++// owner and a "remove" would unlink() it there (and an "add" for a node not
++// there yet would mknod() it into the host's devtmpfs). They are told from
++// the container's own nodes by their file system: the node, or if it is not
++// there its closest existing parent directory, is on another device than
++// dev_root. The container's own nodes (input/eventN, snd/*, ...) are on
++// dev_root's file system.
++static bool IsWaydroidHostBoundNode(const std::string& dev_root, const std::string& path) {
++    struct stat root;
++    if (stat(dev_root.c_str(), &root) != 0) return false;
++    std::string p = path;
++    while (StartsWith(p, dev_root + "/")) {
++        struct stat st;
++        if (lstat(p.c_str(), &st) == 0) return st.st_dev != root.st_dev;
++        if (errno != ENOENT) return false;
++        p = Dirname(p);
++    }
++    return false;
++}
++
+ bool DeviceHandler::IsBootDeviceStrict() const {
+     // When using the newer "boot_part_uuid" to specify the boot device then
+     // we require all core system partitions to be on the boot device.
+@@ -867,9 +891,13 @@ void DeviceHandler::HandleUevent(const Uevent& uevent) {
+         return;
+     }
+ 
+-    mkdir_recursive(Dirname(devpath), 0755);
++    if (IsWaydroidHostBoundNode("/dev", devpath)) {
++        LOG(VERBOSE) << "Waydroid: " << devpath << " is the host's, leaving it alone";
++    } else {
++        mkdir_recursive(Dirname(devpath), 0755);
+ 
+-    HandleDevice(uevent.action, devpath, block, uevent.major, uevent.minor, links);
++        HandleDevice(uevent.action, devpath, block, uevent.major, uevent.minor, links);
++    }
+ 
+     // Duplicate /dev/ashmem device and name it /dev/ashmem<boot_id>.
+     // TODO(b/111903542): remove once all users of /dev/ashmem are migrated to libcutils API.
+diff --git a/init/ueventd.cpp b/init/ueventd.cpp
+index 9c87fc6..222752f 100644
+--- a/init/ueventd.cpp
++++ b/init/ueventd.cpp
+@@ -200,19 +200,21 @@ void parallel_main_loop(const UeventListener& uevent_listener,
+ 
+ // Waydroid: the container's /sys is read-only, so cold boot cannot make the
+ // kernel send the uevents of the devices that are already there again. Hand
+-// the input devices to the handlers as if they had just been added; the
+-// device handler keeps those Android may have (game controllers and the
+-// names in persist.waydroid.uevent.whitelist). Later ones arrive as uevents.
+-static void WaydroidReplayInputDevices(
+-        const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers) {
+-    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir("/sys/class/input"), closedir);
++// the devices of a class whose node names start with prefix to the handlers
++// as if they had just been added, with the subsystem and the devname
++// (devname_dir + "/" + node name) the kernel would give. Later ones arrive as
++// uevents.
++static void WaydroidReplayClass(const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
++                                const std::string& cls, const std::string& prefix,
++                                const std::string& subsystem, const std::string& devname_dir) {
++    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(("/sys/class/" + cls).c_str()), closedir);
+     if (!dir) return;
+     while (dirent* entry = readdir(dir.get())) {
+         std::string name = entry->d_name;
+-        if (!android::base::StartsWith(name, "event")) continue;
++        if (!android::base::StartsWith(name, prefix)) continue;
+         std::string sys_path, dev;
+         unsigned int major, minor;
+-        if (!android::base::Realpath("/sys/class/input/" + name, &sys_path) ||
++        if (!android::base::Realpath("/sys/class/" + cls + "/" + name, &sys_path) ||
+             !android::base::StartsWith(sys_path, "/sys/") ||
+             !android::base::ReadFileToString(sys_path + "/dev", &dev) ||
+             sscanf(dev.c_str(), "%u:%u", &major, &minor) != 2) {
+@@ -221,8 +223,8 @@ static void WaydroidReplayInputDevices(
+         Uevent uevent;
+         uevent.action = "add";
+         uevent.path = sys_path.substr(strlen("/sys"));
+-        uevent.subsystem = "input";
+-        uevent.device_name = "input/" + name;
++        uevent.subsystem = subsystem;
++        uevent.device_name = devname_dir + "/" + name;
+         uevent.partition_num = -1;
+         uevent.major = major;
+         uevent.minor = minor;
+@@ -232,6 +234,16 @@ static void WaydroidReplayInputDevices(
+     }
+ }
+ 
++// The input devices: the device handler keeps those Android may have (game
++// controllers and the names in persist.waydroid.uevent.whitelist). The ALSA
++// raw MIDI ports: Android's USB manager opens the port of a USB MIDI device
++// (/dev/snd/midiC<card>D<n>), so one connected before Waydroid started has
++// to have its node too.
++static void WaydroidReplayDevices(const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers) {
++    WaydroidReplayClass(uevent_handlers, "input", "event", "input", "input");
++    WaydroidReplayClass(uevent_handlers, "sound", "midiC", "sound", "snd");
++}
++
+ int ueventd_main(int argc, char** argv) {
+     /*
+      * init sets the umask to 077 for forked processes. We need to
+@@ -280,7 +292,7 @@ int ueventd_main(int argc, char** argv) {
+             /*serial_handler_after_cold_boot=*/false));
+ 
+     if (!android::base::GetBoolProperty(kColdBootDoneProp, false)) {
+-        WaydroidReplayInputDevices(uevent_handlers);
++        WaydroidReplayDevices(uevent_handlers);
+         ColdBoot cold_boot(uevent_listener, uevent_handlers,
+                            ueventd_configuration.enable_parallel_restorecon,
+                            ueventd_configuration.parallel_restorecon_dirs);
+-- 
+2.53.0
+

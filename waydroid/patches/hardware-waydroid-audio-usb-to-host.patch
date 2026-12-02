@@ -1,0 +1,39 @@
+From 38c2d9b83cffead0928ce7c04dba84eb2a5660bd Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 20:54:46 +0900
+Subject: [PATCH] audio: Waydroid: leave USB audio to the host
+
+The host plays the container's audio, USB headsets and DACs included, and
+the container has no ALSA PCM devices. When the host USB devices are
+passed to Android (waydroid-packaging 0018), Android's USB manager still
+finds a USB audio card in /proc/asound, reports the headset connected,
+and with the usb module in the policy tries to move its audio to a USB
+output that cannot open the card. Drop the usb module, so the audio
+keeps going to the host, which plays it on the USB device.
+---
+ audio/audio_policy_configuration.xml | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/audio/audio_policy_configuration.xml b/audio/audio_policy_configuration.xml
+index 7bbcb34..d8b858e 100644
+--- a/audio/audio_policy_configuration.xml
++++ b/audio/audio_policy_configuration.xml
+@@ -86,8 +86,13 @@
+         <!-- A2dp Audio HAL -->
+         <xi:include href="a2dp_audio_policy_configuration.xml"/>
+ 
+-        <!-- Usb Audio HAL -->
+-        <xi:include href="usb_audio_policy_configuration.xml"/>
++        <!-- No Usb Audio HAL: the host plays the container audio, USB
++             headsets and DACs included, and the container has no ALSA PCM
++             devices to open. With the host USB devices passed to Android,
++             its USB manager still sees a USB audio card (in /proc/asound)
++             and reports it connected; with this module Android would then
++             try to move its audio to a USB output that cannot open the
++             card. -->
+ 
+         <!-- Remote Submix Audio HAL -->
+         <xi:include href="r_submix_audio_policy_configuration.xml"/>
+-- 
+2.53.0
+

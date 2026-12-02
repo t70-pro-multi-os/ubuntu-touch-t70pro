@@ -1,0 +1,62 @@
+From 78bf77317abdf9704028463a683bc921d77073d7 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Tue, 1 Dec 2026 10:52:33 +0900
+Subject: [PATCH] hwcomposer: SHM buffers on gralloc "android" read back
+ through an imported handle
+
+With ro.hardware.gralloc=android (Halium: the host's gralloc), an SHM
+buffer is updated each frame by egl_render_to_pixels: the layer's handle
+is wrapped in a GraphicBuffer (WRAP_HANDLE) and given to
+eglCreateImageKHR, so the gralloc mapper is handed a handle this process
+never imported. MediaTek's gralloc5 mapper faults on it in getMetadata
+(mapper.mediatek.so GrallocMapperV5::getMetadata under libGLES_mali's
+eglCreateImageKHR, from egl_render_to_pixels in egl_loop), and the
+hwcomposer dies. The pointer's buffer is SHM with the default wl_cursor
+handler, so that is whenever Android shows a pointer (touchpad, mouse).
+
+On gralloc "android", update the SHM buffer with cpu_render_to_pixels,
+which imports the handle, locks it for reading and copies it: the path
+snapshot_inactive_app_window already takes there because the EGL readback
+aborts in mapper.pixel. Other grallocs keep the EGL readback.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/gralloc_handler.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index 468b549..3552ba9 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -423,6 +423,19 @@ void update_shm_buffer_generic(display *display, buffer *buffer) {
+     sem_post(&display->egl_go);
+     sem_wait(&display->egl_done);
+ }
++/* gralloc "android": the EGL readback wraps the layer's handle in a
++ * GraphicBuffer (WRAP_HANDLE) for eglCreateImageKHR, so the gralloc mapper
++ * gets a handle this process never imported. MediaTek's gralloc5 mapper
++ * faults on it in getMetadata, and the hwcomposer dies each time an SHM
++ * buffer (the pointer's, with wl_cursor) is updated. Copy through an
++ * imported handle instead, as snapshot_inactive_app_window does. */
++void update_shm_buffer_android(display *, buffer *buffer) {
++    if (!cpu_render_to_pixels(buffer)) {
++        static unsigned failures = 0;
++        if (failures++ % 300 == 0)
++            ALOGW("update_shm_buffer: CPU readback failed for %p (%u times)", buffer->handle, failures);
++    }
++}
+ void update_shm_buffer_default(display *, buffer *buffer) {
+     void *data;
+     uint32_t shm_stride, src_stride;
+@@ -479,6 +492,8 @@ gralloc_handler::create_buffer_func gralloc_handler::select_create_buffer_impl(w
+ gralloc_handler::update_shm_buffer_func gralloc_handler::select_update_shm_buffer_impl(GrallocType gralloc_type) {
+     if (gralloc_type == GrallocType::GRALLOC_DEFAULT) {
+         return update_shm_buffer_default;
++    } else if (gralloc_type == GrallocType::GRALLOC_ANDROID) {
++        return update_shm_buffer_android;
+     } else {
+         return update_shm_buffer_generic;
+     }
+-- 
+2.53.0
+

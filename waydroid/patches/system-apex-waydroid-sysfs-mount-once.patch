@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 10:58:02 +0900
+Subject: [PATCH] apexd: Switch sysfs to read-write before any thread uses the
+ mount
+
+Waydroid's 0001 configures loop devices through a detached sysfs mount
+whose superblock it switches to read-write: the container's /sys and the
+superblock behind it are read-only, as LXC's sys:ro is the first sysfs
+mount of the container's network namespace. The mount's descriptor goes
+into a global right after fsmount(), before the switch, and the callers
+only look at the global. APEXes are activated by several threads at once,
+so a second thread can take the mount while the superblock is still
+read-only and get EROFS for queue/read_ahead_kb. After three such attempts
+its APEX is not activated, and in apexd-bootstrap that reboots the
+container.
+
+Upstream the window is hidden by ueventd, which switches the same
+superblock at the start of its cold boot. With a cold boot that only reads
+sysfs (system-core-waydroid-ueventd-coldboot-read-only.patch) nothing
+switches it before apexd, and the walk of /sys/devices makes apexd's own
+switch slower (a reconfigure first shrinks the superblock's dentry cache).
+
+Make the mount and switch it under std::call_once, and hand the descriptor
+out after the switch. The system calls' results are checked; a switch
+that fails is logged and left to the open that follows.
+
+waydroid/tests/apexd-sysfs-race-test.cpp shows the race with the old
+function and that the new one has none.
+
+Change-Id: I4f0a7c9e2b6d41f3a8c5e17d90b3a6c2f8d1e7a4
+Signed-off-by: lexia lim <limlexia@gmail.com>
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ apexd/apexd_loop.cpp | 66 +++++++++++++++++++++++++++++---------------
+ 1 file changed, 44 insertions(+), 22 deletions(-)
+
+diff --git a/apexd/apexd_loop.cpp b/apexd/apexd_loop.cpp
+index 1e08ad3..791119e 100644
+--- a/apexd/apexd_loop.cpp
++++ b/apexd/apexd_loop.cpp
+@@ -69,8 +69,6 @@ namespace loop {
+ // 128 kB read-ahead, which we currently use for /system as well
+ static constexpr const unsigned int kReadAheadKb = 128;
+ 
+-static int sysfs_mntfd = -1;
+-
+ void LoopbackDeviceUniqueFd::MaybeCloseBad() {
+   if (device_fd.get() != -1) {
+     // Disassociate any files.
+@@ -80,27 +78,51 @@ void LoopbackDeviceUniqueFd::MaybeCloseBad() {
+   }
+ }
+ 
+-static void OpenSysfsMount() {
+-  int fsfd;
+-
+-  if ((fsfd = syscall(__NR_fsopen, "sysfs", FSOPEN_CLOEXEC)) == -1) {
+-    PLOG(FATAL) << "Failed to create sysfs mount context";
+-  }
+-
+-  syscall(__NR_fsconfig, fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0);
++// Waydroid: the container's /sys is mounted read-only and, as LXC's "sys:ro" mount is the first
++// sysfs mount of the container's network namespace, so is the sysfs superblock behind it. Loop
++// devices are configured through a detached mount of that superblock, after switching the
++// superblock to read-write.
++//
++// APEXes are activated by several threads at once, so the mount is made and switched under
++// std::call_once, and its descriptor is handed out only after the switch. With the descriptor
++// in a global that was set right after fsmount(), a second thread could take the mount before
++// the first one had switched the superblock: it got EROFS for queue/read_ahead_kb, and after
++// three such attempts its APEX was not activated, which in apexd-bootstrap ends the boot
++// (reboot,bootloader,bootstrap-apexd-failed). Nothing else switches the superblock earlier:
++// ueventd's cold boot only reads sysfs, and while it walks /sys/devices the switch (which
++// first shrinks the superblock's dentry cache) takes longer.
++static int SysfsMount() {
++  static std::once_flag once;
++  static int mntfd = -1;
++  std::call_once(once, []() {
++    unique_fd fsfd(static_cast<int>(syscall(__NR_fsopen, "sysfs", FSOPEN_CLOEXEC)));
++    if (fsfd.get() == -1) {
++      PLOG(FATAL) << "Failed to create sysfs mount context";
++    }
++    if (syscall(__NR_fsconfig, fsfd.get(), FSCONFIG_CMD_CREATE, nullptr, nullptr, 0) == -1) {
++      PLOG(FATAL) << "Failed to get the sysfs superblock";
++    }
+ 
+-  if ((sysfs_mntfd = syscall(__NR_fsmount, fsfd, FSMOUNT_CLOEXEC, 0)) == -1) {
+-    PLOG(FATAL) << "Failed to initialize sysfs mount";
+-  }
++    unique_fd mnt(static_cast<int>(syscall(__NR_fsmount, fsfd.get(), FSMOUNT_CLOEXEC, 0)));
++    if (mnt.get() == -1) {
++      PLOG(FATAL) << "Failed to initialize sysfs mount";
++    }
+ 
+-  // Remount sysfs in read-write mode
+-  if (close(fsfd), (fsfd = syscall(__NR_fspick, sysfs_mntfd, "", FSPICK_EMPTY_PATH)) == -1) {
+-    PLOG(FATAL) << "Failed to reconfigure sysfs mount";
+-  }
++    // Remount sysfs in read-write mode
++    unique_fd pick(static_cast<int>(
++        syscall(__NR_fspick, mnt.get(), "", FSPICK_EMPTY_PATH | FSPICK_CLOEXEC)));
++    if (pick.get() == -1) {
++      PLOG(FATAL) << "Failed to reconfigure sysfs mount";
++    }
++    if (syscall(__NR_fsconfig, pick.get(), FSCONFIG_SET_FLAG, "rw", nullptr, 0) == -1 ||
++        syscall(__NR_fsconfig, pick.get(), FSCONFIG_CMD_RECONFIGURE, nullptr, nullptr, 0) == -1) {
++      // Not fatal here: the open of the file that cannot be written says so.
++      PLOG(ERROR) << "Failed to switch sysfs to read-write";
++    }
+ 
+-  syscall(__NR_fsconfig, fsfd, FSCONFIG_SET_FLAG, "rw", NULL, 0);
+-  syscall(__NR_fsconfig, fsfd, FSCONFIG_CMD_RECONFIGURE, NULL, NULL, 0);
+-  close(fsfd);
++    mntfd = mnt.release();
++  });
++  return mntfd;
+ }
+ 
+ static bool ReadFileAtDirToString(borrowed_fd dirfd, const std::string& path, std::string* content) {
+@@ -114,7 +136,7 @@ Result<void> ConfigureScheduler(const std::string& device_path) {
+     return Error() << "Invalid argument " << device_path;
+   }
+ 
+-  if (sysfs_mntfd == -1) OpenSysfsMount();
++  const int sysfs_mntfd = SysfsMount();
+ 
+   const std::string device_name = Basename(device_path);
+ 
+@@ -320,7 +342,7 @@ Result<void> ConfigureQueueDepth(const std::string& loop_device_path,
+ Result<void> ConfigureReadAhead(const std::string& device_path) {
+   ATRACE_NAME("ConfigureReadAhead");
+   CHECK(StartsWith(device_path, "/dev/"));
+-  if (sysfs_mntfd == -1) OpenSysfsMount();
++  const int sysfs_mntfd = SysfsMount();
+   std::string device_name = Basename(device_path);
+ 
+   std::string sysfs_device =
+-- 
+2.53.0
+

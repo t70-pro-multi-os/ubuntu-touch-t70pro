@@ -1,0 +1,342 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 21:36:55 +0900
+Subject: [PATCH] ueventd: Cold boot from a read-only walk of /sys; never write
+ uevent files
+
+Waydroid's 0024 cold boot mounts a fresh sysfs read-write and writes "add"
+into every /sys/devices/**/uevent file. The kernel then sends an add
+uevent for every device to every uevent socket in the network namespaces
+of the initial user namespace: the host's udev gets them too, so every
+start of the container re-ran all the host's udev rules, as a
+`udevadm trigger --action=add` would (input devices added again for the
+compositor, the USB gadget set up again, ...).
+
+Put the cold boot uevents together inside ueventd instead. Each device's
+uevent file holds the variables the kernel's uevent carries (MAJOR,
+MINOR, DEVNAME, DRIVER, PARTN, PARTNAME, MODALIAS, ...); ACTION is "add",
+DEVPATH is the walk's path under /sys and SUBSYSTEM the name the device's
+subsystem link points at, and the message goes through ParseEvent() like
+a kernel one. Like the kernel, which sends no uevent for a device of no
+bus and no class, a directory without a subsystem link gives none;
+symlinks are not followed. Nothing is written and no sysfs is mounted,
+so the container's read-only /sys is enough. The boot partition check and
+ColdBoot use RegenerateUevents() as before, and ColdBoot still sets
+ro.cold_boot_done after the handlers ran, so init waits as it did. Hot
+plugs keep coming from the netlink socket.
+
+Cold boot now has every device, so the replay of input devices and MIDI
+ports before it goes. Waydroid's node rule (input and TTY left out unless
+whitelisted or a game controller, the host's bound-in nodes left alone)
+is one function, WaydroidHandlesNode(), unchanged in behaviour.
+
+Change-Id: I896eaf28a078f8d39bdb09d48ae25cd402a37f89
+Signed-off-by: lexia lim <limlexia@gmail.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ init/devices.cpp         | 52 ++++++++++++----------
+ init/uevent_listener.cpp | 95 +++++++++++++++++++---------------------
+ init/uevent_listener.h   |  3 +-
+ init/ueventd.cpp         | 47 --------------------
+ 4 files changed, 76 insertions(+), 121 deletions(-)
+
+diff --git a/init/devices.cpp b/init/devices.cpp
+index c5f9e6d..87cbb7e 100644
+--- a/init/devices.cpp
++++ b/init/devices.cpp
+@@ -286,6 +286,31 @@ static bool IsWaydroidHostBoundNode(const std::string& dev_root, const std::stri
+     return false;
+ }
+ 
++// Waydroid: whether ueventd makes, or removes, the node devpath of this uevent. Android gets
++// touch, pointer, keyboard and pen input from the host's Wayland compositor, so input devices
++// (and TTYs) are left out unless their node name is in the whitelist (from
++// persist.waydroid.uevent.whitelist) or they are game controllers' event nodes (no Wayland
++// protocol carries those; the removal of one is let through when its node is there). The host's
++// bound-in nodes are left alone (IsWaydroidHostBoundNode). sysfs_root and dev_root are /sys and
++// /dev.
++static bool WaydroidHandlesNode(const Uevent& uevent, const std::string& devpath,
++                                const std::string& sysfs_root, const std::string& dev_root,
++                                const std::string& hwcomposer,
++                                const std::vector<std::string>& whitelist) {
++    auto tty_dev = (uevent.major != 5 && StartsWith(uevent.device_name, "tty"));
++    auto input_dev = StartsWith(uevent.device_name, "input/");
++    auto game_controller =
++            input_dev && StartsWith(Basename(uevent.device_name), "event") &&
++            (uevent.action == "remove"
++                     ? access(devpath.c_str(), F_OK) == 0
++                     : IsWaydroidGameController(sysfs_root + Dirname(uevent.path)));
++    if ((tty_dev || (input_dev && hwcomposer != "drm_minigbm" && !game_controller)) &&
++        std::count(whitelist.begin(), whitelist.end(), Basename(uevent.device_name)) == 0) {
++        return false;
++    }
++    return !IsWaydroidHostBoundNode(dev_root, devpath);
++}
++
+ bool DeviceHandler::IsBootDeviceStrict() const {
+     // When using the newer "boot_part_uuid" to specify the boot device then
+     // we require all core system partitions to be on the boot device.
+@@ -871,29 +896,10 @@ void DeviceHandler::HandleUevent(const Uevent& uevent) {
+         devpath = "/dev/" + Basename(uevent.path);
+     }
+ 
+-    // Waydroid: ignore input/TTY devices by default
+-    auto tty_dev = (uevent.major != 5 && StartsWith(uevent.device_name, "tty"));
+-    auto input_dev = StartsWith(uevent.device_name, "input/");
+-    auto hwcomposer = base::GetProperty("ro.hardware.hwcomposer", "");
+-    auto whitelist = base::Split(base::GetProperty("persist.waydroid.uevent.whitelist", ""), ":");
+-    // Game controllers' event nodes are let through (Android reads them
+-    // directly), and so is the removal of an input node that is there: the
+-    // device handler made it when the device was added.
+-    auto game_controller =
+-            input_dev && StartsWith(Basename(uevent.device_name), "event") &&
+-            (uevent.action == "remove"
+-                     ? access(devpath.c_str(), F_OK) == 0
+-                     : IsWaydroidGameController(sysfs_mount_point_ + Dirname(uevent.path)));
+-
+-    if ((tty_dev || (input_dev && hwcomposer != "drm_minigbm" && !game_controller)) &&
+-        std::count(whitelist.begin(), whitelist.end(), Basename(uevent.device_name)) == 0)
+-    {
+-        return;
+-    }
+-
+-    if (IsWaydroidHostBoundNode("/dev", devpath)) {
+-        LOG(VERBOSE) << "Waydroid: " << devpath << " is the host's, leaving it alone";
+-    } else {
++    if (WaydroidHandlesNode(uevent, devpath, sysfs_mount_point_, "/dev",
++                            base::GetProperty("ro.hardware.hwcomposer", ""),
++                            base::Split(base::GetProperty("persist.waydroid.uevent.whitelist", ""),
++                                        ":"))) {
+         mkdir_recursive(Dirname(devpath), 0755);
+ 
+         HandleDevice(uevent.action, devpath, block, uevent.major, uevent.minor, links);
+diff --git a/init/uevent_listener.cpp b/init/uevent_listener.cpp
+index 7bccd25..b249bff 100644
+--- a/init/uevent_listener.cpp
++++ b/init/uevent_listener.cpp
+@@ -19,13 +19,15 @@
+ #include <fcntl.h>
+ #include <poll.h>
+ #include <string.h>
+-#include <sys/mount.h>
+-#include <sys/syscall.h>
+ #include <unistd.h>
+ 
++#include <algorithm>
+ #include <memory>
+ 
++#include <android-base/file.h>
+ #include <android-base/logging.h>
++#include <android-base/strings.h>
++#include <android-base/unique_fd.h>
+ #include <cutils/uevent.h>
+ 
+ namespace android {
+@@ -129,44 +131,59 @@ ReadUeventResult UeventListener::ReadUevent(Uevent* uevent) const {
+     return ReadUeventResult::kSuccess;
+ }
+ 
+-// RegenerateUevents*() walks parts of the /sys tree and pokes the uevent files to cause the kernel
+-// to regenerate device add uevents that have already happened.  This is particularly useful when
+-// starting ueventd, to regenerate all of the uevents that it had previously missed.
+-//
+-// We drain any pending events from the netlink socket every time we poke another uevent file to
+-// make sure we don't overrun the socket's buffer.
++// RegenerateUevents*() walks parts of the /sys tree and hands the callback the add uevents of
++// the devices found there, the ones that have already happened.
+ //
++// Waydroid: the kernel's uevent files are not written. Writing "add" into them makes the kernel
++// send an add uevent for every device to every uevent socket of the initial user namespace's
++// network namespaces, the host's udev among them, which then ran all its rules again (input
++// devices re-added, the USB gadget set up again, ...) at every start of the container. Each
++// device's uevent file is read instead (a read-only /sys is enough) and the uevent the kernel
++// would have sent is put together from it: the file holds the device's own variables (MAJOR,
++// MINOR, DEVNAME, DRIVER, PARTN, PARTNAME, MODALIAS, ...); ACTION is "add", DEVPATH is the
++// device's path under /sys and SUBSYSTEM the name its subsystem link points at. Like the kernel,
++// which sends no uevent for a device of no bus and no class, a directory without a subsystem link
++// gives none. Hot plugs still arrive from the netlink socket.
++static bool WaydroidSynthesizeUevent(int dfd, const std::string& devpath, Uevent* uevent) {
++    char link[PATH_MAX];
++    ssize_t n = readlinkat(dfd, "subsystem", link, sizeof(link));
++    if (n <= 0 || n >= (ssize_t)sizeof(link)) return false;
++    android::base::unique_fd fd(openat(dfd, "uevent", O_RDONLY | O_CLOEXEC));
++    if (fd < 0) return false;
++    std::string vars;
++    if (!android::base::ReadFdToString(fd, &vars)) return false;
++    // ParseEvent() reads NUL-separated KEY=VALUE strings up to an empty one.
++    std::string msg = "ACTION=add\nDEVPATH=" + devpath + "\nSUBSYSTEM=" +
++                      android::base::Basename(std::string(link, n)) + "\n" + vars;
++    std::replace(msg.begin(), msg.end(), '\n', '\0');
++    msg.append(2, '\0');
++    ParseEvent(msg.c_str(), uevent);
++    return true;
++}
+ 
+-ListenerAction UeventListener::RegenerateUeventsForDir(DIR* d,
++ListenerAction UeventListener::RegenerateUeventsForDir(DIR* d, const std::string& devpath,
+                                                        const ListenerCallback& callback) const {
+     int dfd = dirfd(d);
+ 
+-    int fd = openat(dfd, "uevent", O_WRONLY | O_CLOEXEC);
+-    if (fd >= 0) {
+-        write(fd, "add\n", 4);
+-        close(fd);
+-
+-        Uevent uevent;
+-        ReadUeventResult result;
+-        while ((result = ReadUevent(&uevent)) != ReadUeventResult::kFailed) {
+-            // Skip processing the uevent if it is invalid.
+-            if (result == ReadUeventResult::kInvalid) continue;
+-            if (callback(uevent) == ListenerAction::kStop) return ListenerAction::kStop;
+-        }
++    Uevent uevent;
++    if (WaydroidSynthesizeUevent(dfd, devpath, &uevent) &&
++        callback(uevent) == ListenerAction::kStop) {
++        return ListenerAction::kStop;
+     }
+ 
+     dirent* de;
+     while ((de = readdir(d)) != nullptr) {
+         if (de->d_type != DT_DIR || de->d_name[0] == '.') continue;
+ 
+-        fd = openat(dfd, de->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++        int fd = openat(dfd, de->d_name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+         if (fd < 0) continue;
+ 
+         std::unique_ptr<DIR, decltype(&closedir)> d2(fdopendir(fd), closedir);
+         if (d2 == 0) {
+             close(fd);
+         } else {
+-            if (RegenerateUeventsForDir(d2.get(), callback) == ListenerAction::kStop) {
++            if (RegenerateUeventsForDir(d2.get(), devpath + "/" + de->d_name, callback) ==
++                ListenerAction::kStop) {
+                 return ListenerAction::kStop;
+             }
+         }
+@@ -181,39 +198,17 @@ ListenerAction UeventListener::RegenerateUeventsForPath(const std::string& path,
+     std::unique_ptr<DIR, decltype(&closedir)> d(opendir(path.c_str()), closedir);
+     if (!d) return ListenerAction::kContinue;
+ 
+-    return RegenerateUeventsForDir(d.get(), callback);
++    // DEVPATH is the path under /sys.
++    std::string devpath = android::base::StartsWith(path, "/sys/") ? path.substr(4) : path;
++    return RegenerateUeventsForDir(d.get(), devpath, callback);
+ }
+ 
+-static const char* kRegenerationPaths[] = {"devices"};
++static const char* kRegenerationPaths[] = {"/sys/devices"};
+ 
+ void UeventListener::RegenerateUevents(const ListenerCallback& callback) const {
+-    int fsfd, mntfd;
+-
+-    if ((fsfd = syscall(__NR_fsopen, "sysfs", FSOPEN_CLOEXEC)) == -1) {
+-        PLOG(FATAL) << "Failed to create sysfs mount context";
+-    }
+-
+-    syscall(__NR_fsconfig, fsfd, FSCONFIG_CMD_CREATE, NULL, NULL, 0);
+-
+-    if ((mntfd = syscall(__NR_fsmount, fsfd, FSMOUNT_CLOEXEC, 0)) == -1) {
+-        PLOG(FATAL) << "Failed to initialize sysfs mount";
+-    }
+-
+-    // Remount sysfs in read-write mode
+-    if (close(fsfd), (fsfd = syscall(__NR_fspick, mntfd, "", FSPICK_EMPTY_PATH)) == -1) {
+-        PLOG(FATAL) << "Failed to reconfigure sysfs mount";
+-    }
+-
+-    syscall(__NR_fsconfig, fsfd, FSCONFIG_SET_FLAG, "rw", NULL, 0);
+-    syscall(__NR_fsconfig, fsfd, FSCONFIG_CMD_RECONFIGURE, NULL, NULL, 0);
+-    close(fsfd);
+-
+     for (const auto path : kRegenerationPaths) {
+-        std::unique_ptr<DIR, decltype(&closedir)> d(fdopendir(openat(mntfd, path, O_DIRECTORY | O_CLOEXEC)), closedir);
+-        if (RegenerateUeventsForDir(d.get(), callback) == ListenerAction::kStop) break;
++        if (RegenerateUeventsForPath(path, callback) == ListenerAction::kStop) return;
+     }
+-
+-    close(mntfd);
+ }
+ 
+ void UeventListener::Poll(const ListenerCallback& callback,
+diff --git a/init/uevent_listener.h b/init/uevent_listener.h
+index 2772860..ccd8f0d 100644
+--- a/init/uevent_listener.h
++++ b/init/uevent_listener.h
+@@ -57,7 +57,8 @@ class UeventListener {
+ 
+   private:
+     ReadUeventResult ReadUevent(Uevent* uevent) const;
+-    ListenerAction RegenerateUeventsForDir(DIR* d, const ListenerCallback& callback) const;
++    ListenerAction RegenerateUeventsForDir(DIR* d, const std::string& devpath,
++                                           const ListenerCallback& callback) const;
+ 
+     android::base::unique_fd device_fd_;
+ };
+diff --git a/init/ueventd.cpp b/init/ueventd.cpp
+index 222752f..4dfa18b 100644
+--- a/init/ueventd.cpp
++++ b/init/ueventd.cpp
+@@ -198,52 +198,6 @@ void parallel_main_loop(const UeventListener& uevent_listener,
+     });
+ }
+ 
+-// Waydroid: the container's /sys is read-only, so cold boot cannot make the
+-// kernel send the uevents of the devices that are already there again. Hand
+-// the devices of a class whose node names start with prefix to the handlers
+-// as if they had just been added, with the subsystem and the devname
+-// (devname_dir + "/" + node name) the kernel would give. Later ones arrive as
+-// uevents.
+-static void WaydroidReplayClass(const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers,
+-                                const std::string& cls, const std::string& prefix,
+-                                const std::string& subsystem, const std::string& devname_dir) {
+-    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(("/sys/class/" + cls).c_str()), closedir);
+-    if (!dir) return;
+-    while (dirent* entry = readdir(dir.get())) {
+-        std::string name = entry->d_name;
+-        if (!android::base::StartsWith(name, prefix)) continue;
+-        std::string sys_path, dev;
+-        unsigned int major, minor;
+-        if (!android::base::Realpath("/sys/class/" + cls + "/" + name, &sys_path) ||
+-            !android::base::StartsWith(sys_path, "/sys/") ||
+-            !android::base::ReadFileToString(sys_path + "/dev", &dev) ||
+-            sscanf(dev.c_str(), "%u:%u", &major, &minor) != 2) {
+-            continue;
+-        }
+-        Uevent uevent;
+-        uevent.action = "add";
+-        uevent.path = sys_path.substr(strlen("/sys"));
+-        uevent.subsystem = subsystem;
+-        uevent.device_name = devname_dir + "/" + name;
+-        uevent.partition_num = -1;
+-        uevent.major = major;
+-        uevent.minor = minor;
+-        for (auto& uevent_handler : uevent_handlers) {
+-            uevent_handler->HandleUevent(uevent);
+-        }
+-    }
+-}
+-
+-// The input devices: the device handler keeps those Android may have (game
+-// controllers and the names in persist.waydroid.uevent.whitelist). The ALSA
+-// raw MIDI ports: Android's USB manager opens the port of a USB MIDI device
+-// (/dev/snd/midiC<card>D<n>), so one connected before Waydroid started has
+-// to have its node too.
+-static void WaydroidReplayDevices(const std::vector<std::shared_ptr<UeventHandler>>& uevent_handlers) {
+-    WaydroidReplayClass(uevent_handlers, "input", "event", "input", "input");
+-    WaydroidReplayClass(uevent_handlers, "sound", "midiC", "sound", "snd");
+-}
+-
+ int ueventd_main(int argc, char** argv) {
+     /*
+      * init sets the umask to 077 for forked processes. We need to
+@@ -292,7 +246,6 @@ int ueventd_main(int argc, char** argv) {
+             /*serial_handler_after_cold_boot=*/false));
+ 
+     if (!android::base::GetBoolProperty(kColdBootDoneProp, false)) {
+-        WaydroidReplayDevices(uevent_handlers);
+         ColdBoot cold_boot(uevent_listener, uevent_handlers,
+                            ueventd_configuration.enable_parallel_restorecon,
+                            ueventd_configuration.parallel_restorecon_dirs);
+-- 
+2.53.0
+

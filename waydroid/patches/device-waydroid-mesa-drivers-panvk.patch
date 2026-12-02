@@ -1,0 +1,74 @@
+From 54a524572f24a25a8cf3a00b1996fc3fb392bb42 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 00:03:40 +0900
+Subject: [PATCH] Mesa drivers from the environment; PanVK on Bifrost and
+ Valhall JM
+
+WAYDROID_MESA_GALLIUM_DRIVERS and WAYDROID_MESA_VULKAN_DRIVERS, when set,
+replace the lists of Mesa drivers the arm64 products build, and
+WAYDROID_MESA_MESON_ARGS adds Meson options: an image for one GPU family
+then builds only its drivers (no LLVM for llvmpipe and radeonsi, no Rust
+for the others).
+
+init exports PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, which PanVK asks for on
+the Mali generations it does not offer by default (v6, v7 and, with the
+Valhall job-manager draw path, v9: Mali-G57, G68, G77, G78).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/init.waydroid.vendor.rc    | 4 ++++
+ waydroid_arm64/BoardConfig.mk      | 8 ++++++++
+ waydroid_arm64_only/BoardConfig.mk | 8 ++++++++
+ 3 files changed, 20 insertions(+)
+
+diff --git a/configs/init.waydroid.vendor.rc b/configs/init.waydroid.vendor.rc
+index b764114..111139c 100644
+--- a/configs/init.waydroid.vendor.rc
++++ b/configs/init.waydroid.vendor.rc
+@@ -1,5 +1,9 @@
+ on early-init
+    exec -- /vendor/bin/sh -c "[ -c /dev/host_hwbinder ] && setprop ctl.stop vendor.gralloc-2-0"
++   # PanVK on the Mali generations it does not offer by default (Bifrost,
++   # and Valhall with the job manager: Mali-G57, G68, G77, G78). Without a
++   # PanVK driver in the image this does nothing.
++   export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER 1
+ 
+ on post-fs-data
+    # Create the directories used by the Wireless subsystem
+diff --git a/waydroid_arm64/BoardConfig.mk b/waydroid_arm64/BoardConfig.mk
+index d4f0377..30f8560 100644
+--- a/waydroid_arm64/BoardConfig.mk
++++ b/waydroid_arm64/BoardConfig.mk
+@@ -34,4 +34,12 @@ BOARD_MESA3D_GALLIUM_DRIVERS += freedreno v3d vc4 etnaviv nouveau tegra panfrost
+ BOARD_MESA3D_VULKAN_DRIVERS += broadcom freedreno panfrost
+ BOARD_MESA3D_GALLIUM_VA := disabled
+ BOARD_MESA3D_VIDEO_CODECS := all
++# An image for one GPU family: only the drivers the environment names
++# (WAYDROID_MESA_GALLIUM_DRIVERS, WAYDROID_MESA_VULKAN_DRIVERS; the second
++# may be empty), with the Meson options it adds (WAYDROID_MESA_MESON_ARGS)
++ifneq ($(WAYDROID_MESA_GALLIUM_DRIVERS),)
++BOARD_MESA3D_GALLIUM_DRIVERS := $(WAYDROID_MESA_GALLIUM_DRIVERS)
++BOARD_MESA3D_VULKAN_DRIVERS := $(WAYDROID_MESA_VULKAN_DRIVERS)
++BOARD_MESA3D_MESON_ARGS += $(WAYDROID_MESA_MESON_ARGS)
++endif
+ endif
+diff --git a/waydroid_arm64_only/BoardConfig.mk b/waydroid_arm64_only/BoardConfig.mk
+index e3a7745..646460c 100644
+--- a/waydroid_arm64_only/BoardConfig.mk
++++ b/waydroid_arm64_only/BoardConfig.mk
+@@ -36,4 +36,12 @@ BOARD_MESA3D_GALLIUM_DRIVERS += asahi freedreno v3d vc4 etnaviv nouveau tegra pa
+ BOARD_MESA3D_VULKAN_DRIVERS += asahi broadcom freedreno panfrost
+ BOARD_MESA3D_GALLIUM_VA := disabled
+ BOARD_MESA3D_VIDEO_CODECS := all
++# An image for one GPU family: only the drivers the environment names
++# (WAYDROID_MESA_GALLIUM_DRIVERS, WAYDROID_MESA_VULKAN_DRIVERS; the second
++# may be empty), with the Meson options it adds (WAYDROID_MESA_MESON_ARGS)
++ifneq ($(WAYDROID_MESA_GALLIUM_DRIVERS),)
++BOARD_MESA3D_GALLIUM_DRIVERS := $(WAYDROID_MESA_GALLIUM_DRIVERS)
++BOARD_MESA3D_VULKAN_DRIVERS := $(WAYDROID_MESA_VULKAN_DRIVERS)
++BOARD_MESA3D_MESON_ARGS += $(WAYDROID_MESA_MESON_ARGS)
++endif
+ endif
+-- 
+2.53.0
+

@@ -1,0 +1,47 @@
+From 39b1c59d5808d6e426831682fb7d858f5e6b3172 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Tue, 1 Dec 2026 19:07:51 +0900
+Subject: [PATCH] hwc2on1: pass each layer's surface damage on to HWC 1.5
+
+setSurfaceDamage stored the rects and allocateRequestedContents()
+reserved room for them on every prepare, but applyCommonState never
+copied them into hwc1Layer.surfaceDamage, so an HWC 1.5 device always
+saw numRects 0, "the whole layer changed", even for a layer with no new
+frame (SurfaceFlinger sends one empty rect for that). Copy them.
+
+The Waydroid hwcomposer uses this to read its SHM pointer buffer back only
+when the pointer's frame changed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp    | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp b/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp
+index 375ae52..978a914 100644
+--- a/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp
++++ b/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp
+@@ -2191,6 +2191,20 @@ void HWC2On1Adapter::Layer::applyCommonState(hwc_layer_1_t& hwc1Layer) {
+     for (size_t i = 0; i < mVisibleRegion.size(); i++) {
+         rects[i] = mVisibleRegion[i];
+     }
++
++    // HWC 1.5 surface damage. allocateRequestedContents() reserves a rect for
++    // each damage rect, but nothing copied them, so HWC1 always saw numRects 0
++    // ("the whole layer changed"), even for a layer with no new frame, which
++    // SurfaceFlinger sends as a single empty rect.
++    if (minorVersion >= 5) {
++        auto& hwc1Damage = hwc1Layer.surfaceDamage;
++        hwc_rect_t* damageRects = mDisplay.GetRects(mSurfaceDamage.size());
++        hwc1Damage.numRects = damageRects ? mSurfaceDamage.size() : 0;
++        hwc1Damage.rects = damageRects;
++        for (size_t i = 0; i < hwc1Damage.numRects; i++) {
++            damageRects[i] = mSurfaceDamage[i];
++        }
++    }
+ }
+ 
+ void HWC2On1Adapter::Layer::applySolidColorState(hwc_layer_1_t& hwc1Layer) {
+-- 
+2.53.0
+

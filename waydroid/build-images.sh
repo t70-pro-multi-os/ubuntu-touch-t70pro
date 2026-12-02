@@ -3,6 +3,12 @@
 # (LineageOS 23.2): Waydroid's own lineage-23.2 manifests and patches at
 # android_vendor_waydroid 3258696f1c06ad9d304220ad977f6f4331d65cfa, the Halium patches taken off for the build.
 #   waydroid/build-images.sh sync|build|restore
+#   waydroid/build-images.sh images        after build: the images again, in
+#                                          the tree as it is (a change made
+#                                          there since; the patches are not
+#                                          applied again)
+#   waydroid/build-images.sh m <targets>   after build: m for those targets
+#                                          alone, to see a module compile
 # T70_WAYDROID_GAPPS=1 (for build) adds Google apps: ANDROID_USE_GAPPS=true,
 # which the device tree turns into vendor/gapps/arm64/arm64-vendor.mk. Waydroid's
 # own manifest already brings vendor/gapps (WayDroid-ATV/android_vendor_gapps,
@@ -17,6 +23,34 @@
 # Patches this applies on top of Waydroid's (waydroid/patches):
 #   system-core-0020-ashmem-memfd-eperm.patch
 #                  Waydroid's system/core 0020 rebased on the Halium tree
+#   system-core-waydroid-ueventd-game-controllers.patch
+#                  game controllers (gamepads, joysticks, wheels; USB, host
+#                  Bluetooth or Android's own Bluetooth) reach Android: ueventd
+#                  makes their event nodes, which Waydroid's ueventd otherwise
+#                  drops with every input device not named in
+#                  persist.waydroid.uevent.whitelist, and replays those already
+#                  connected at start (waydroid/INPUT.md)
+#   system-core-waydroid-ueventd-host-nodes.patch
+#                  ueventd leaves alone the host's device nodes LXC binds in
+#                  (/dev/bus/usb, GPU, DRM, binder, uhid, ...: another file
+#                  system than the container's /dev): no chown, unlink or
+#                  mknod on the host's devtmpfs at a hot plug; and replays the
+#                  USB MIDI ports (/dev/snd/midiC*, made in the container)
+#                  connected before Waydroid started
+#   system-core-waydroid-ueventd-coldboot-read-only.patch
+#                  cold boot reads each device's uevent file from a read-only
+#                  walk of /sys/devices instead of writing "add" into it (which
+#                  sent an add uevent for every device to the host's udev at
+#                  every Waydroid start); the input and MIDI replay goes, cold
+#                  boot has every device again
+#   system-apex-waydroid-sysfs-mount-once.patch
+#                  apexd makes its detached sysfs mount and switches the
+#                  superblock to read-write once, before any of its threads
+#                  takes the mount. Waydroid's 0001 hands the descriptor out
+#                  before the switch, and with the cold boot above nothing
+#                  switches sysfs earlier: a thread could get EROFS for
+#                  read_ahead_kb, which ends apexd-bootstrap and with it the
+#                  container's start
 #   external-cronet-libcxx-musl-host.patch
 #                  cronet's libc++ for the musl host tools (ANDROID_HOST_MUSL)
 #   external-fmtlib-cstdlib.patch
@@ -32,19 +66,107 @@
 #                  camera sensor orientation and motion sensor axes against
 #                  the Waydroid window, from persist.waydroid.display_rotation
 #                  and sensor_rotation (set by the host session)
+#   frameworks-native-waydroid-tablet-axes.patch
+#                  the tablet pipe (/dev/input/wl_tablet_events) gets tilt
+#                  (-90..90 degrees) and distance (0..65535) ranges: a pen's
+#                  tilt and hover reach Android (waydroid/INPUT.md)
 #   vendor-extra-hostaidls-widevine.patch
 #                  routes android.hardware.drm.IDrmFactory/widevine to the
 #                  host (the T70's Widevine HAL and TEE); Waydroid declares it
 #                  in its generated VINTF fragment (waydroid-packaging 0016)
+#   hardware-interfaces-bluetooth-waydroid-broker.patch
+#   device-waydroid-bluetooth-host-controller.patch
+#                  Bluetooth for Android apps: Waydroid's simulated controller
+#                  replaced by the AIDL default HAL, which takes the host's
+#                  controller (HCI user channel) from waydroid-bt-broker on the
+#                  host (waydroid-packaging 0021): the container's network
+#                  namespace has no Bluetooth sockets. Turning Bluetooth on
+#                  in Android is the opt-in: it is off at every boot, so
+#                  starting Waydroid never takes the controller, and the host
+#                  gets it back when Android turns it off or Waydroid stops
+#                  (waydroid-bluetooth off refuses it; waydroid/BLUETOOTH.md)
 #   frameworks-av-waydroid-widevine-l3.patch
 #                  MediaDrm asks Widevine for level 3: level 1 decrypts into
 #                  protected buffers that the container's GPU composition can
 #                  only show as black (persist.waydroid.widevine_l1 keeps L1)
+#   vendor-extra-gnss-host-location.patch
+#                  android.hardware.gnss-service.waydroid: the emulator's GNSS
+#                  HAL reading the host's fixes from a socket instead of a QEMU
+#                  pipe; waydroid-packaging 0020 forwards the host location
+#                  service's fixes to it (the host keeps the GNSS hardware)
+#   frameworks-av-waydroid-codec-lists.patch
+#                  Codec2InfoBuilder reads the container's media_codecs.xml
+#                  (the one that includes the ffmpeg store's list) next to the
+#                  host's, which /vendor_extra puts first in the search path
+#                  and which hid it; the ffmpeg store's CPU decoders are
+#                  marked software only, so apps prefer the host's hardware
+#                  decoders (waydroid-packaging 0025 ranks them last)
+#   hardware-waydroid-audio-usb-to-host.patch
+#                  no USB module in the audio policy: the host plays Android's
+#                  audio on USB headsets and DACs; with USB devices passed to
+#                  Android (waydroid-packaging 0018) Android would otherwise
+#                  try to move its audio to a USB output it cannot open
+#   hardware-waydroid-hwcomposer-shm-readback-imported.patch
+#                  gralloc "android": SHM buffers (the pointer's) are read
+#                  back through an imported handle; the EGL readback handed
+#                  MediaTek's gralloc5 mapper an unimported handle and the
+#                  hwcomposer died in getMetadata whenever a pointer showed
+#   hardware-waydroid-hwcomposer-protected-overlay.patch
+#                  with persist.waydroid.protected_overlay=true (default
+#                  false): protected layers (a secure decoder's output,
+#                  Widevine L1) on their own subsurface below SurfaceFlinger's
+#                  frame, their android_wlegl buffers marked
+#                  GRALLOC_USAGE_PROTECTED, for Lomiri to pass on to the
+#                  system compositor's overlay planes instead of the black
+#                  GPU composition shows them as
+#   hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
+#                  gralloc "android" without android_wlegl on the compositor
+#                  (the host's GPU runs a mainline driver, Lomiri draws with
+#                  Mesa): each buffer over linux-dmabuf, described by the
+#                  mapper's metadata (DRM format, modifier, every plane);
+#                  MediaTek's tiled NV12 with its modifier; each kind of
+#                  buffer logged once; minigbm buffers with all their planes
+#                  (waydroid/GRAPHICS.md)
+#   vendor-extra-init-mesa-on-android-vendor-hosts.patch
+#                  waydroid-init takes a host for Halium only with the host's
+#                  vendor bound over /vendor_extra (the bare directory is in
+#                  every image, so its GPU detection never ran); and it takes
+#                  the Vulkan features back when the image has no Vulkan HAL
+#                  for the GPU or the settings file names none
+#   device-waydroid-mesa-drivers-panvk.patch
+#                  the Mesa drivers to build from the environment
+#                  (WAYDROID_MESA_GALLIUM_DRIVERS, WAYDROID_MESA_VULKAN_DRIVERS);
+#                  init exports PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, which PanVK
+#                  asks for on Mali-G57 (Valhall with the job manager)
+#
+# Two vendor images (T70_WAYDROID_GRAPHICS, for build):
+#   host  (default) system.img and vendor.img: the host's EGL, gralloc and
+#         HALs (libhybris hosts: the stock Mali driver). No Mesa.
+#   mesa  vendor-mesa.img only: Mesa for a host whose GPU runs a mainline
+#         kernel driver (panfrost: GLES by panfrost, Vulkan by PanVK), the
+#         minigbm allocator on the render node, buffers to the compositor as
+#         dma-bufs. Waydroid's MAINLINE vendor type; it goes with the same
+#         system.img.
+#   both  the two, Mesa first.
+# T70_WAYDROID_VENDOR_ONLY=1 leaves system.img as it is (host and both then
+# build vendor.img alone): for a change in the vendor image only, such as the
+# hwcomposer.
+# Mesa is t70-pro-multi-os/mesa (mesa_rev below): upstream main with PanVK
+# for Mali-G57 (branch panvk-v9) and the Android build commits of Waydroid's
+# Mesa (WayDroid-ATV/android_external_mesa3d). On an arm64 build host its
+# build-time compilers come from waydroid/mesa-host-tools.sh.
 set -euo pipefail
-patches="$(cd -- "$(dirname -- "$0")" && pwd)/patches"
+here="$(cd -- "$(dirname -- "$0")" && pwd)"
+patches="$here/patches"
 tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
 state="${T70_WAYDROID_STATE:-$HOME}"
+graphics="${T70_WAYDROID_GRAPHICS:-host}"
+vendor_only="${T70_WAYDROID_VENDOR_ONLY:-0}"
+case "$graphics" in host|mesa|both) ;; *) echo "T70_WAYDROID_GRAPHICS: host, mesa or both" >&2; exit 1 ;; esac
 wd_rev=3258696f1c06ad9d304220ad977f6f4331d65cfa
+# t70-pro-multi-os/mesa, branch panvk-v9-android
+mesa_rev=09eebfba61ce6880bbe365851e4c82e15a4ceb9d
+mesa_tools="mesa_clc vtn_bindgen2 panfrost_compile"
 # Waydroid's 64-bit-only arm64 product. The T70's stock vendor is 64-bit only
 # (/vendor/lib/egl has no libGLES_mali.so), and Waydroid binds the host's
 # /vendor/lib{,64}/egl into the container, so a 32-bit zygote of the
@@ -64,26 +186,108 @@ lineage_manifest_rev=84e40f4b7f32360505019b1fc468392766e5003c
 # .repo/projects entry go first (the objects stay in .repo/project-objects).
 replaced="external/drm_hwcomposer external/libdrm external/libva external/libva-utils external/mesa3d external/minigbm external/rust/android-crates-io external/rust/ninja-to-soong prebuilts/vndk/v34"
 switch_paths() { for p in $replaced; do rm -rf "$tree/$p" "$tree/.repo/projects/$p.git"; done; }
-# The arm64 host port (native builds on this arm64 host) is uncommitted work
-# in a few projects: set it aside (git stash "t70-arm64-host") while their
-# commits change, and put it back after.
+# The arm64 host port's local changes in a few projects are set aside (git
+# stash "t70-arm64-host") while their commits change, and put back after.
 stash_host() {
     repo forall -c 'if [ -n "$(git status --porcelain --untracked-files=no)" ]; then git stash push -q -m t70-arm64-host && echo "stashed $REPO_PATH"; fi' || true
 }
 unstash_host() {
     repo forall -c 'if git stash list | grep -q t70-arm64-host; then git stash pop -q && echo "restored $REPO_PATH"; fi' || true
 }
+# build_env <false|true>: the build's environment for one vendor image,
+# without Mesa (the host's EGL and gralloc) or with it.
+build_env() {
+    set +u
+    source build/envsetup.sh > /dev/null
+    if [ "$(uname -m)" = aarch64 ]; then
+        export LLVM_PREBUILTS_VERSION=clang-r584948b LLVM_RELEASE_VERSION=22 \
+            LLVM_BINDGEN_PREBUILTS_VERSION=clang-r584948b SKIP_ABI_CHECKS=true \
+            THINLTO_USE_MLGO=false ALLOW_MISSING_DEPENDENCIES=true
+    fi
+    if [ "$gapps" = 1 ]; then
+        [ -f vendor/gapps/arm64/arm64-vendor.mk ] || { echo "vendor/gapps missing: run sync first"; exit 1; }
+        export ANDROID_USE_GAPPS=true
+    else
+        unset ANDROID_USE_GAPPS
+    fi
+    export TARGET_USE_MESA=$1
+    if [ "$1" = true ]; then
+        # The drivers for Mali with the panfrost kernel driver only: GLES by
+        # panfrost, Vulkan by PanVK. No llvmpipe, radeonsi or lavapipe (they
+        # need LLVM built for Android), none of the Rust ones, and not
+        # panfrost's own Rust compiler (kraid, not what Mali-G57 uses).
+        export WAYDROID_MESA_GALLIUM_DRIVERS=panfrost WAYDROID_MESA_VULKAN_DRIVERS=panfrost \
+            WAYDROID_MESA_MESON_ARGS=-Dpanfrost-rust=false
+    else
+        unset WAYDROID_MESA_GALLIUM_DRIVERS WAYDROID_MESA_VULKAN_DRIVERS WAYDROID_MESA_MESON_ARGS
+    fi
+    lunch lineage_$product-bp4a-userdebug
+    set -u
+}
+# Mesa's build-time compilers. Waydroid's patch links the x86-64 ones of
+# prebuilts/mesa-tools into the build's PATH (path/linux-x86); an arm64 host
+# gets its own, built from the tree's Mesa, in path/linux-arm64.
+mesa_tools_arm64() {
+    [ "$(uname -m)" = aarch64 ] || return 0
+    "$here/mesa-host-tools.sh" external/mesa3d out/mesa-tools-arm64
+    for t in $mesa_tools; do
+        ln -sfn "$tree/out/mesa-tools-arm64/bin/$t" prebuilts/build-tools/path/linux-arm64/$t
+    done
+}
+# The images T70_WAYDROID_GRAPHICS asks for, from the tree as it is.
+build_images() {
+    # build_env reads envsetup.sh again, now with the arm64 host port back in
+    # build/make: the functions read before (for apply-waydroid-patches) run
+    # the x86 tools.
+    o=out/target/product/$product
+    # vendor <false|true> <targets>: one vendor image, without Mesa or with it
+    vendor() {
+        build_env "$1"
+        shift
+        # The vendor directory is filled anew for each image: nothing removes
+        # what the other one installed there (Mesa, the minigbm allocators).
+        # That also takes vendor/build.prop along, a Make target that depends
+        # on the build ID and the prop files but not on out/build_date.txt
+        # (the Soong-built system, product, system_ext and odm ones do), so an
+        # incremental build would keep the date of the run that first wrote
+        # it. package-ota.sh takes the vendor channel's datetime from it, and
+        # waydroid upgrade installs an image only when that datetime is newer
+        # than the installed one.
+        rm -rf "$o/vendor" "$o/vendor.img"
+        # -k: go on past a failure, so one run shows every target that still
+        # fails with the arm64 host's clang 22.
+        m -k "$@"
+    }
+    if [ "$graphics" != host ]; then
+        mesa_tools_arm64
+        vendor true vendorimage
+        mv "$o/vendor.img" "$o/vendor-mesa.img"
+        ls -l "$o/vendor-mesa.img"
+    fi
+    if [ "$graphics" != mesa ]; then
+        if [ "$vendor_only" = 1 ]; then
+            vendor false vendorimage
+        else
+            vendor false systemimage vendorimage
+        fi
+        ls -l "$o/system.img" "$o/vendor.img"
+    fi
+}
 cd "$tree"
-case "${1:?sync, build or restore}" in
+case "${1:?sync, build, images, m or restore}" in
 sync)
-    [ -f "$state/halium16-pinned.xml" ] || repo manifest -r -o "$state/halium16-pinned.xml"
+    # Without the projects of other local manifests (the GSI build's
+    # t70-gsi-extra.xml): those stay in place for the restore, and repo
+    # refuses a path that the pinned manifest and a local one both define.
+    [ -f "$state/halium16-pinned.xml" ] || repo manifest -r --no-local-manifests -o "$state/halium16-pinned.xml"
     tmp=$(mktemp -d)
     for f in 00-remotes.xml 01-removes.xml 02-waydroid.xml; do curl -fsSL "$raw/$f" -o "$tmp/$f"; done
-    # The Halium manifest has no TvSettings to remove; pin vendor/extra to wd_rev.
-    python3 - "$tmp" "$lm" "$wd_rev" <<'PY'
+    # The Halium manifest has no TvSettings to remove; pin vendor/extra to
+    # wd_rev, and take Mesa from our fork at mesa_rev.
+    python3 - "$tmp" "$lm" "$wd_rev" "$mesa_rev" <<'PY'
 import sys, re
 from pathlib import Path
-d, out, rev = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+d, out, rev, mesa_rev = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 body = []
 for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
     t = (d / f).read_text()
@@ -95,13 +299,16 @@ for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
 x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<manifest>\n" + "\n".join(body) + "\n</manifest>\n"
 x = x.replace('name="waydroid/android_vendor_waydroid" remote="ghub" clone-depth="1" revision="refs/heads/dev/lineage-23.2"',
               'name="waydroid/android_vendor_waydroid" remote="ghub" revision="' + rev + '"')
+mesa = 'path="external/mesa3d" name="WayDroid-ATV/android_external_mesa3d" remote="ghub" clone-depth="1" revision="refs/heads/lineage-18.1"'
+assert x.count(mesa) == 1, "Waydroid's manifest names another Mesa project"
+x = x.replace(mesa, 'path="external/mesa3d" name="t70-pro-multi-os/mesa" remote="ghub" clone-depth="1" revision="' + mesa_rev + '"')
 out.write_text(x)
 PY
     rm -rf "$tmp"
     # Halium comments out the apps, providers, services and tests it does not
     # need (131 projects in default.xml); a Waydroid image is a whole Android
     # system, so the non-test ones come back, shallow (clone-depth 1).
-    python3 - .repo/manifests/default.xml "$extra" "$lm" <<'PY2'
+    python3 - .repo/manifests/default.xml "$extra" "$lm" "$lineage_extra" .repo/local_manifests <<'PY2'
 import re, sys
 t = open(sys.argv[1]).read()
 # Not the ones Waydroid's manifest takes out (it puts its own in their place)
@@ -110,6 +317,15 @@ wd = open(sys.argv[3]).read()
 removed = set(re.findall(r'<remove-project name="([^"]+)"', wd))
 own_paths = set(re.findall(r'<project [^>]*?path="([^"]+)"', wd))
 removed |= set(re.findall(r'<project [^>]*?name="([^"]+)"', wd))
+# Nor the ones another local manifest already has (the GSI build's
+# t70-gsi-extra.xml keeps packages/providers/MediaProvider): repo refuses
+# a path that two manifests define.
+import os
+ours = {os.path.abspath(x) for x in sys.argv[2:5]}
+for f in sorted(os.listdir(sys.argv[5])):
+    f = os.path.join(sys.argv[5], f)
+    if f.endswith('.xml') and os.path.abspath(f) not in ours:
+        own_paths |= set(re.findall(r'<project [^>]*?path="([^"]+)"', open(f).read()))
 skip = ("cts", "test/", "tools/test", "tools/tradefederation", "developers/", "pdk")
 lines = []
 for c in re.findall(r"<!--(.*?)-->", t, re.S):
@@ -203,11 +419,27 @@ build)
         grep -v "$p0020" "$state/waydroid16-patches.log" > "$state/waydroid16-patches.log.new" && mv "$state/waydroid16-patches.log.new" "$state/waydroid16-patches.log"
         echo "system/core 0020: applied the rebased patch"
     fi
+    # Game controllers: ueventd hands their event nodes to Android (Waydroid
+    # drops every input device but a whitelist) and replays the ones already
+    # connected, which cold boot cannot do on the container's read-only /sys.
+    git -C system/core am -q "$patches"/system-core-waydroid-ueventd-game-controllers.patch
+    # Host nodes: ueventd leaves the nodes LXC binds in from the host alone
+    # (hot plugs reach the container: /dev/bus/usb); USB MIDI ports replayed.
+    git -C system/core am -q "$patches"/system-core-waydroid-ueventd-host-nodes.patch
+    # Cold boot without writing the kernel's uevent files (no add uevents
+    # sent to the host's udev at every start).
+    git -C system/core am -q "$patches"/system-core-waydroid-ueventd-coldboot-read-only.patch
+    # apexd: its detached sysfs mount is switched to read-write before any of
+    # its threads takes it. The cold boot above does not switch sysfs, so
+    # apexd is the first to, and its threads would race for the mount (EROFS
+    # for read_ahead_kb ends apexd-bootstrap).
+    git -C system/apex am -q "$patches"/system-apex-waydroid-sysfs-mount-once.patch
     # Cronet's libc++ says glibc for every target; the host tools it builds
     # need musl on this arm64 host (Soong's ANDROID_HOST_MUSL).
     git -C external/cronet am -q "$patches"/external-cronet-libcxx-musl-host.patch
     # fmt's format.h uses malloc and free without <cstdlib>, which clang 22's
-    # libc++ no longer pulls in (tools/rootcanal failed). Upstream includes it.
+    # libc++ no longer pulls in (tools/rootcanal does not build otherwise).
+    # Upstream includes it.
     grep -q "<cstdlib>" external/fmtlib/include/fmt/format.h \
         || git -C external/fmtlib am -q "$patches"/external-fmtlib-cstdlib.patch
     # reference-ril sends an uninitialized AT command pointer for a request
@@ -222,12 +454,65 @@ build)
     # sensor axes against the window. Without those properties nothing changes.
     git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-sensor-orientation.patch
     git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-sensor-axes.patch
+    # Pen: the tablet pipe's tilt and hover distance ranges, which Waydroid's
+    # EventHub left at 0..0 (no tilt, no distance for a pen in Android)
+    git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-tablet-axes.patch
     # Widevine: the host's HAL (TrustKernel TEE, the device's keybox) through
     # the host binder, at level 3 so that apps decrypt into buffers the
     # container can show. vendor/extra is not reset by the sync above.
     git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-widevine-l3.patch
     grep -q "IDrmFactory/widevine" vendor/extra/hostaidls.conf \
         || git -C vendor/extra am -q "$patches"/vendor-extra-hostaidls-widevine.patch
+    # Location: a GNSS HAL fed with the host's fixes (waydroid-packaging 0020
+    # runs the host side); Waydroid already declares the GPS feature.
+    [ -d vendor/extra/gnss ] \
+        || git -C vendor/extra am -q "$patches"/vendor-extra-gnss-host-location.patch
+    # Bluetooth: Android's own stack on the host's controller, handed over
+    # by waydroid-bt-broker on the host when the user turns Bluetooth on in
+    # Android (waydroid/BLUETOOTH.md). Neither project is reset by the sync
+    # above, so apply each once.
+    grep -q "openHciFromBroker" hardware/interfaces/bluetooth/aidl/default/net_bluetooth_mgmt.cpp \
+        || git -C hardware/interfaces am -q "$patches"/hardware-interfaces-bluetooth-waydroid-broker.patch
+    grep -q "android.hardware.bluetooth-service.default" device/waydroid/waydroid/device.mk \
+        || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-bluetooth-host-controller.patch
+    # Codec lists: the container's own media_codecs.xml next to the host's
+    # (from /vendor_extra, first in the search path), so the ffmpeg store's
+    # decoders are listed; they are marked software only.
+    git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-codec-lists.patch
+    # USB audio stays with the host. hardware/waydroid is not reset by the
+    # sync above, so apply once.
+    if grep -q 'href="usb_audio_policy_configuration.xml"' hardware/waydroid/audio/audio_policy_configuration.xml; then
+        git -C hardware/waydroid am -q "$patches"/hardware-waydroid-audio-usb-to-host.patch
+    fi
+    # Protected layers on their own subsurface (off unless
+    # persist.waydroid.protected_overlay); not reset by the sync either.
+    grep -q "protected_overlay_enabled" hardware/waydroid/hwcomposer/gralloc_handler.h \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-overlay.patch
+    # The pointer's SHM buffer through an imported handle (after the patch
+    # above, which it applies on); not reset by the sync either.
+    grep -q "update_shm_buffer_android" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-shm-readback-imported.patch
+    # The pointer read back only when its frame changed, from each layer's
+    # surface damage, which hwc2on1adapter now passes on to HWC 1.5. Neither
+    # project is reset by the sync above, so apply each once.
+    grep -q "hwc1Damage" hardware/interfaces/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp \
+        || git -C hardware/interfaces am -q "$patches"/hardware-interfaces-hwc2on1-surface-damage.patch
+    grep -q "layer_content_changed" hardware/waydroid/hwcomposer/hwcomposer.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-cursor-readback-on-change.patch
+    # The host's gralloc buffers as dma-bufs, for a compositor without
+    # android_wlegl (after the three hwcomposer patches above).
+    grep -q "create_gralloc_dmabuf_wl_buffer" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
+    # Mesa on a host with Android's vendor and a mainline GPU driver:
+    # waydroid-init's GPU detection runs unless the host vendor is bound, and
+    # Vulkan follows the drivers the image has. Both vendor images carry it
+    # (with the host vendor bound nothing changes). Neither project is reset
+    # by the sync above, so apply each once; the device tree one goes on the
+    # Bluetooth patch above.
+    grep -q "hostVendorBound" vendor/extra/init/waydroid-init/main.cpp \
+        || git -C vendor/extra/init am -q "$patches"/vendor-extra-init-mesa-on-android-vendor-hosts.patch
+    grep -q "WAYDROID_MESA_GALLIUM_DRIVERS" device/waydroid/waydroid/waydroid_arm64_only/BoardConfig.mk \
+        || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-mesa-drivers-panvk.patch
     # repo sync -d also took the arm64 host port's commits off the projects
     # Waydroid patches too (prebuilts/build-tools: bison, flex, m4 on arm64).
     # Put back each one that is missing.
@@ -235,7 +520,11 @@ build)
     for patch in $(cd "$hp" && find . -name '*.patch' | sed 's|^\./||' | sort); do
         proj=${patch%/*}
         subj=$(sed -n 's/^Subject: \[PATCH[^]]*\] //p' "$hp/$patch" | head -1)
-        if ! git -C "$proj" log --format=%s -100 | grep -qF "$subj"; then
+        # Not "git log | grep -q": under pipefail grep -q quitting early can
+        # SIGPIPE git log and the pipeline reads as "missing" (then git am
+        # applies the patch a second time and fails).
+        subjects=$(git -C "$proj" log --format=%s -100)
+        if ! grep -qF "$subj" <<<"$subjects"; then
             git -C "$proj" am -q "$tree/$hp/$patch"
             echo "$proj: host patch back on"
         fi
@@ -245,34 +534,34 @@ build)
     if grep -qE '^\s+Conflicts\s+\S+\.patch' "$state/waydroid16-patches.log"; then
         echo "Waydroid patches conflict:"; grep -E '^\s+Conflicts\s+\S+\.patch' "$state/waydroid16-patches.log"; exit 1
     fi
-    # envsetup.sh again, now with the arm64 host port back in build/make: the
-    # functions read before (for apply-waydroid-patches) run the x86 tools.
-    set +u
-    source build/envsetup.sh > /dev/null
-    if [ "$(uname -m)" = aarch64 ]; then
-        export LLVM_PREBUILTS_VERSION=clang-r584948b LLVM_RELEASE_VERSION=22 \
-            LLVM_BINDGEN_PREBUILTS_VERSION=clang-r584948b SKIP_ABI_CHECKS=true \
-            THINLTO_USE_MLGO=false ALLOW_MISSING_DEPENDENCIES=true
-    fi
-    # Halium vendor: the host's EGL and gralloc, no Mesa.
-    export TARGET_USE_MESA=false
-    if [ "$gapps" = 1 ]; then
-        [ -f vendor/gapps/arm64/arm64-vendor.mk ] || { echo "vendor/gapps missing: run sync first"; exit 1; }
-        export ANDROID_USE_GAPPS=true
+    build_images
+    ;;
+images)
+    build_images
+    ;;
+m)
+    # m for the given targets in the tree as build left it (its patches on):
+    # one module, to see it compile. With T70_WAYDROID_GRAPHICS mesa or both
+    # in the Mesa vendor image's configuration.
+    shift
+    if [ "$graphics" = host ]; then
+        build_env false
     else
-        unset ANDROID_USE_GAPPS
+        mesa_tools_arm64
+        build_env true
     fi
-    lunch lineage_$product-bp4a-userdebug
-    set -u
-    # -k: go on past a failure, so one run shows every target that still
-    # fails with the arm64 host's clang 22.
-    m -k systemimage vendorimage
-    ls -l out/target/product/$product/system.img out/target/product/$product/vendor.img
+    m -k "$@"
     ;;
 restore)
     # Back to the tree as pinned before the first sync: repo manifest -r
     # recorded each project's commit, the Halium patches included.
+    [ -f "$state/halium16-pinned.xml" ] || {
+        echo "no $state/halium16-pinned.xml: the tree was restored already, or never synced" >&2
+        exit 1
+    }
     rm -f "$lm" "$extra" "$lineage_extra"
+    # The arm64 host's links to Mesa's build-time compilers
+    for t in $mesa_tools; do rm -f prebuilts/build-tools/path/linux-arm64/$t; done
     stash_host
     # Put the arm64 host port back even if a sync fails.
     trap 'rm -f .repo/manifests/t70-halium16-pinned.xml; unstash_host' EXIT
@@ -283,5 +572,9 @@ restore)
     # first, the rest checks out from what is here.
     repo sync -n -j8 -m t70-halium16-pinned.xml $replaced
     repo sync -d -l -m t70-halium16-pinned.xml
+    # The pin was for this round: the Halium tree may move before the next
+    # sync, which then pins it anew. A pin left behind would take the tree
+    # back to today's commits.
+    rm -f "$state/halium16-pinned.xml"
     ;;
 esac

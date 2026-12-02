@@ -1,0 +1,3175 @@
+From 26ddf1c3d9b1c92f6e8ac43fd791a39ed8bbf39c Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Mon, 30 Nov 2026 18:54:59 +0900
+Subject: [PATCH] gnss: a GNSS HAL fed with the host location
+
+android.hardware.gnss-service.waydroid is the emulator GNSS HAL (goldfish
+ranchu) with its QEMU pipe replaced by a Unix socket to the host location
+bridge, which Waydroid binds into the container at
+/run/xdg/waydroid-location/gnss.sock (persist.waydroid.gnss_socket
+overrides it). The bridge sends one fix per line:
+
+  $WDLOC,<fix time ms>,<lat>,<lon>,<alt m>,<h. accuracy m>,<v. accuracy m>,<speed m/s>,<bearing deg>
+
+with empty fields unknown, so network fixes keep their real accuracy instead
+of the emulator fixed 5 m. The HAL keeps reconnecting while started, so
+starting works before the bridge is up and survives it restarting, and
+reports NMEA (GPRMC, GPGGA) built from each fix. Apps get the host fixes
+through the gps provider (and fused); the host keeps the only connection to
+the device GNSS hardware.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ gnss/Agnss.cpp                                |  51 +++
+ gnss/Agnss.h                                  |  42 ++
+ gnss/AgnssRil.cpp                             |  45 +++
+ gnss/AgnssRil.h                               |  39 ++
+ gnss/Android.bp                               |  58 +++
+ gnss/Gnss.cpp                                 | 373 ++++++++++++++++++
+ gnss/Gnss.h                                   | 121 ++++++
+ gnss/GnssAntennaInfo.cpp                      |  44 +++
+ gnss/GnssAntennaInfo.h                        |  39 ++
+ gnss/GnssBatching.cpp                         | 166 ++++++++
+ gnss/GnssBatching.h                           |  60 +++
+ gnss/GnssConfiguration.cpp                    |  95 +++++
+ gnss/GnssConfiguration.h                      |  60 +++
+ gnss/GnssDebug.cpp                            |  55 +++
+ gnss/GnssDebug.h                              |  34 ++
+ gnss/GnssGeofence.cpp                         |  57 +++
+ gnss/GnssGeofence.h                           |  41 ++
+ gnss/GnssHwConn.cpp                           | 165 ++++++++
+ gnss/GnssHwConn.h                             |  57 +++
+ gnss/GnssHwListener.cpp                       | 113 ++++++
+ gnss/GnssHwListener.h                         |  51 +++
+ gnss/GnssMeasurementInterface.cpp             | 203 ++++++++++
+ gnss/GnssMeasurementInterface.h               |  62 +++
+ gnss/GnssNavigationMessageInterface.cpp       |  38 ++
+ gnss/GnssNavigationMessageInterface.h         |  36 ++
+ gnss/GnssPowerIndication.cpp                  |  86 ++++
+ gnss/GnssPowerIndication.h                    |  45 +++
+ gnss/GnssPsds.cpp                             |  45 +++
+ gnss/GnssPsds.h                               |  37 ++
+ gnss/GnssVisibilityControl.cpp                |  40 ++
+ gnss/GnssVisibilityControl.h                  |  39 ++
+ gnss/HostFix.cpp                              | 137 +++++++
+ gnss/HostFix.h                                |  51 +++
+ gnss/IDataSink.h                              |  44 +++
+ gnss/MeasurementCorrectionsInterface.cpp      |  39 ++
+ gnss/MeasurementCorrectionsInterface.h        |  40 ++
+ .../android.hardware.gnss-service.waydroid.rc |   7 +
+ ...android.hardware.gnss-service.waydroid.xml |  10 +
+ gnss/debug.h                                  |  46 +++
+ gnss/main.cpp                                 |  42 ++
+ product.mk                                    |   6 +
+ 41 files changed, 2819 insertions(+)
+ create mode 100644 gnss/Agnss.cpp
+ create mode 100644 gnss/Agnss.h
+ create mode 100644 gnss/AgnssRil.cpp
+ create mode 100644 gnss/AgnssRil.h
+ create mode 100644 gnss/Android.bp
+ create mode 100644 gnss/Gnss.cpp
+ create mode 100644 gnss/Gnss.h
+ create mode 100644 gnss/GnssAntennaInfo.cpp
+ create mode 100644 gnss/GnssAntennaInfo.h
+ create mode 100644 gnss/GnssBatching.cpp
+ create mode 100644 gnss/GnssBatching.h
+ create mode 100644 gnss/GnssConfiguration.cpp
+ create mode 100644 gnss/GnssConfiguration.h
+ create mode 100644 gnss/GnssDebug.cpp
+ create mode 100644 gnss/GnssDebug.h
+ create mode 100644 gnss/GnssGeofence.cpp
+ create mode 100644 gnss/GnssGeofence.h
+ create mode 100644 gnss/GnssHwConn.cpp
+ create mode 100644 gnss/GnssHwConn.h
+ create mode 100644 gnss/GnssHwListener.cpp
+ create mode 100644 gnss/GnssHwListener.h
+ create mode 100644 gnss/GnssMeasurementInterface.cpp
+ create mode 100644 gnss/GnssMeasurementInterface.h
+ create mode 100644 gnss/GnssNavigationMessageInterface.cpp
+ create mode 100644 gnss/GnssNavigationMessageInterface.h
+ create mode 100644 gnss/GnssPowerIndication.cpp
+ create mode 100644 gnss/GnssPowerIndication.h
+ create mode 100644 gnss/GnssPsds.cpp
+ create mode 100644 gnss/GnssPsds.h
+ create mode 100644 gnss/GnssVisibilityControl.cpp
+ create mode 100644 gnss/GnssVisibilityControl.h
+ create mode 100644 gnss/HostFix.cpp
+ create mode 100644 gnss/HostFix.h
+ create mode 100644 gnss/IDataSink.h
+ create mode 100644 gnss/MeasurementCorrectionsInterface.cpp
+ create mode 100644 gnss/MeasurementCorrectionsInterface.h
+ create mode 100644 gnss/android.hardware.gnss-service.waydroid.rc
+ create mode 100644 gnss/android.hardware.gnss-service.waydroid.xml
+ create mode 100644 gnss/debug.h
+ create mode 100644 gnss/main.cpp
+
+diff --git a/gnss/Agnss.cpp b/gnss/Agnss.cpp
+new file mode 100644
+index 0000000..2882b82
+--- /dev/null
++++ b/gnss/Agnss.cpp
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "Agnss.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus AGnss::setCallback(const std::shared_ptr<IAGnssCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnss::dataConnClosed() {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnss::dataConnFailed() {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnss::setServer(AGnssType /*type*/, const std::string& /*hostname*/,
++                                    int /*port*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnss::dataConnOpen(int64_t /*networkHandle*/, const std::string& /*apn*/,
++                                       ApnIpType /*apnIpType*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/Agnss.h b/gnss/Agnss.h
+new file mode 100644
+index 0000000..e366a59
+--- /dev/null
++++ b/gnss/Agnss.h
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <aidl/android/hardware/gnss/BnAGnss.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++using AGnssType = IAGnssCallback::AGnssType;
++
++struct AGnss : public BnAGnss {
++    ndk::ScopedAStatus setCallback(const std::shared_ptr<IAGnssCallback>& callback) override;
++    ndk::ScopedAStatus dataConnClosed() override;
++    ndk::ScopedAStatus dataConnFailed() override;
++    ndk::ScopedAStatus setServer(AGnssType type, const std::string& hostname,
++                                 int port) override;
++    ndk::ScopedAStatus dataConnOpen(int64_t networkHandle, const std::string& apn,
++                                    ApnIpType apnIpType) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/AgnssRil.cpp b/gnss/AgnssRil.cpp
+new file mode 100644
+index 0000000..112e639
+--- /dev/null
++++ b/gnss/AgnssRil.cpp
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2023 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "AgnssRil.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus AGnssRil::setCallback(const std::shared_ptr<IAGnssRilCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnssRil::setRefLocation(const AGnssRefLocation& /*agnssReflocation*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnssRil::setSetId(SetIdType /*type*/, const std::string& /*setid*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus AGnssRil::updateNetworkState(const NetworkAttributes& /*attributes*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace
+diff --git a/gnss/AgnssRil.h b/gnss/AgnssRil.h
+new file mode 100644
+index 0000000..805f37b
+--- /dev/null
++++ b/gnss/AgnssRil.h
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2023 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <aidl/android/hardware/gnss/BnAGnssRil.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++using AGnssRefLocation = BnAGnssRil::AGnssRefLocation;
++
++struct AGnssRil : public BnAGnssRil {
++    ndk::ScopedAStatus setCallback(const std::shared_ptr<IAGnssRilCallback>& callback) override;
++    ndk::ScopedAStatus setRefLocation(const AGnssRefLocation& agnssReflocation) override;
++    ndk::ScopedAStatus setSetId(SetIdType type, const std::string& setid) override;
++    ndk::ScopedAStatus updateNetworkState(const NetworkAttributes& attributes) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace
+diff --git a/gnss/Android.bp b/gnss/Android.bp
+new file mode 100644
+index 0000000..6ce7f73
+--- /dev/null
++++ b/gnss/Android.bp
+@@ -0,0 +1,58 @@
++// Copyright (C) 2020 The Android Open Source Project
++// Copyright (C) 2026 The Waydroid project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// A GNSS HAL fed with the host's location: the emulator's (goldfish ranchu)
++// GNSS HAL with its QEMU pipe replaced by a Unix socket to the host location
++// bridge (waydroid-location-bridge), which forwards the fixes the host's
++// location service has. The host keeps the only connection to the device's
++// GNSS hardware.
++cc_binary {
++    name: "android.hardware.gnss-service.waydroid",
++    vendor: true,
++    relative_install_path: "hw",
++    init_rc: ["android.hardware.gnss-service.waydroid.rc"],
++    vintf_fragments: ["android.hardware.gnss-service.waydroid.xml"],
++    srcs: [
++        "Agnss.cpp",
++        "AgnssRil.cpp",
++        "GnssAntennaInfo.cpp",
++        "GnssBatching.cpp",
++        "GnssConfiguration.cpp",
++        "GnssDebug.cpp",
++        "GnssHwConn.cpp",
++        "GnssHwListener.cpp",
++        "HostFix.cpp",
++        "GnssGeofence.cpp",
++        "GnssMeasurementInterface.cpp",
++        "GnssNavigationMessageInterface.cpp",
++        "GnssPowerIndication.cpp",
++        "GnssPsds.cpp",
++        "GnssVisibilityControl.cpp",
++        "Gnss.cpp",
++        "MeasurementCorrectionsInterface.cpp",
++        "main.cpp",
++    ],
++    shared_libs: [
++        "libbase",
++        "libbinder_ndk",
++        "liblog",
++        "libutils",
++        "android.hardware.gnss-V2-ndk",
++    ],
++    cflags: [
++        "-DLOG_TAG=\"android.hardware.gnss-service.waydroid\"",
++        "-DANDROID_BASE_UNIQUE_FD_DISABLE_IMPLICIT_CONVERSION",
++    ],
++}
+diff --git a/gnss/Gnss.cpp b/gnss/Gnss.cpp
+new file mode 100644
+index 0000000..13fa614
+--- /dev/null
++++ b/gnss/Gnss.cpp
+@@ -0,0 +1,373 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <log/log.h>
++#include <debug.h>
++
++#include "Agnss.h"
++#include "AgnssRil.h"
++#include "GnssAntennaInfo.h"
++#include "GnssBatching.h"
++#include "GnssDebug.h"
++#include "GnssGeofence.h"
++#include "GnssMeasurementInterface.h"
++#include "GnssNavigationMessageInterface.h"
++#include "GnssPowerIndication.h"
++#include "GnssPsds.h"
++#include "GnssVisibilityControl.h"
++#include "Gnss.h"
++#include "MeasurementCorrectionsInterface.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++namespace {
++constexpr char kGnssDeviceName[] = "Android Studio Emulator GPS";
++}  // namespace
++
++Gnss::Gnss()
++        : mGnssBatching(ndk::SharedRefBase::make<GnssBatching>())
++        , mGnssConfiguration(ndk::SharedRefBase::make<GnssConfiguration>()) {
++}
++
++Gnss::~Gnss() {
++}
++
++ndk::ScopedAStatus Gnss::setCallback(const std::shared_ptr<IGnssCallback>& callback) {
++    if (callback == nullptr) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    callback->gnssSetCapabilitiesCb(IGnssCallback::CAPABILITY_MEASUREMENTS |
++                                    IGnssCallback::CAPABILITY_SCHEDULING);
++
++    callback->gnssSetSystemInfoCb({.yearOfHw = 2023, .name = kGnssDeviceName});
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    mCallback = callback;
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::close() {
++    mGnssHwConn.reset();
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    mCallback.reset();
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionPsds(std::shared_ptr<IGnssPsds>* iGnssPsds) {
++    *iGnssPsds = ndk::SharedRefBase::make<GnssPsds>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssConfiguration(
++        std::shared_ptr<IGnssConfiguration>* iGnssConfiguration) {
++    *iGnssConfiguration = mGnssConfiguration;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssMeasurement(
++        std::shared_ptr<IGnssMeasurementInterface>* iGnssMeasurement) {
++    *iGnssMeasurement = ndk::SharedRefBase::make<GnssMeasurementInterface>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssPowerIndication(
++        std::shared_ptr<IGnssPowerIndication>* iGnssPowerIndication) {
++    *iGnssPowerIndication = ndk::SharedRefBase::make<GnssPowerIndication>(
++        std::bind(&Gnss::getRunningTime, this));
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssBatching(
++        std::shared_ptr<IGnssBatching>* iGnssBatching) {
++    *iGnssBatching = mGnssBatching;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssGeofence(
++        std::shared_ptr<IGnssGeofence>* iGnssGeofence) {
++    *iGnssGeofence = ndk::SharedRefBase::make<GnssGeofence>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssNavigationMessage(
++        std::shared_ptr<IGnssNavigationMessageInterface>* iGnssNavigationMessage) {
++    *iGnssNavigationMessage = ndk::SharedRefBase::make<GnssNavigationMessageInterface>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionAGnss(std::shared_ptr<IAGnss>* iAGnss) {
++    *iAGnss = ndk::SharedRefBase::make<AGnss>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionAGnssRil(std::shared_ptr<IAGnssRil>* iAGnssRil) {
++    *iAGnssRil = ndk::SharedRefBase::make<AGnssRil>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssDebug(std::shared_ptr<IGnssDebug>* iGnssDebug) {
++    *iGnssDebug = ndk::SharedRefBase::make<GnssDebug>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssVisibilityControl(
++        std::shared_ptr<IGnssVisibilityControl>* iGnssVisibilityControl) {
++    *iGnssVisibilityControl = ndk::SharedRefBase::make<GnssVisibilityControl>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::start() {
++    {
++        std::lock_guard<std::mutex> lock(mMtx);
++        if (!mCallback) {
++            return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++        }
++    }
++
++    if (!mGnssHwConn) {
++        auto conn = std::make_unique<GnssHwConn>(*this);
++        if (!conn->ok()) {
++            return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_GENERIC));
++        }
++
++        std::lock_guard<std::mutex> lock(mMtx);
++        mSessionState = SessionState::STARTING;
++        mStartT = std::chrono::steady_clock::now();
++        mGnssHwConn = std::move(conn);
++    }
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::stop() {
++    if (!mGnssHwConn) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    {
++        std::lock_guard<std::mutex> lock(mMtx);
++        if (mCallback) {
++            if (mSessionState == SessionState::STARTED) {
++                mCallback->gnssStatusCb(IGnssCallback::GnssStatusValue::SESSION_END);
++                mSessionState = SessionState::STOPPED;
++            }
++        } else {
++            return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++        }
++    }
++
++    mGnssHwConn.reset();
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::injectTime(int64_t /*timeMs*/,
++                                    int64_t /*timeReferenceMs*/,
++                                    int /*uncertaintyMs*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::injectLocation(const GnssLocation& /*location*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::injectBestLocation(const GnssLocation& /*location*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::deleteAidingData(const GnssAidingData /*aidingDataFlags*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::setPositionMode(const PositionModeOptions& options) {
++    if (options.minIntervalMs < 0) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    std::lock_guard<std::mutex> lock(mMtx);
++
++    mRecurrence = options.recurrence ==
++        (IGnss::GnssPositionRecurrence::RECURRENCE_PERIODIC) ? -1 : 1;
++    mMinInterval = std::chrono::milliseconds(options.minIntervalMs);
++    mFirstFix = Clock::now();
++    mLastFix = mFirstFix - mMinInterval;
++    mLowPowerMode = options.lowPowerMode;
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionGnssAntennaInfo(
++        std::shared_ptr<IGnssAntennaInfo>* iGnssAntennaInfo) {
++    *iGnssAntennaInfo = ndk::SharedRefBase::make<GnssAntennaInfo>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::getExtensionMeasurementCorrections(
++        std::shared_ptr<IMeasurementCorrectionsInterface>* iMeasurementCorrections) {
++    *iMeasurementCorrections = ndk::SharedRefBase::make<MeasurementCorrectionsInterface>();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::startSvStatus() {
++    std::lock_guard<std::mutex> lock(mMtx);
++    mSendSvStatus = true;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::stopSvStatus() {
++    std::lock_guard<std::mutex> lock(mMtx);
++    mSendSvStatus = false;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::startNmea() {
++    std::lock_guard<std::mutex> lock(mMtx);
++    mSendNmea = true;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus Gnss::stopNmea() {
++    std::lock_guard<std::mutex> lock(mMtx);
++    mSendNmea = false;
++    return ndk::ScopedAStatus::ok();
++}
++
++void Gnss::onGnssStatusCb(const IGnssCallback::GnssStatusValue status) {
++    std::lock_guard<std::mutex> lock(mMtx);
++    if (mCallback) {
++        mCallback->gnssStatusCb(status);
++    }
++}
++
++void Gnss::onGnssSvStatusCb(std::vector<IGnssCallback::GnssSvInfo> svInfo) {
++    std::lock_guard<std::mutex> lock(mMtx);
++    if (!mCallback || !mSendSvStatus) {
++        return;
++    }
++
++    switch (mSessionState) {
++    case SessionState::STARTING:
++        mCallback->gnssStatusCb(IGnssCallback::GnssStatusValue::SESSION_BEGIN);
++        mSessionState = SessionState::STARTED;
++        break;
++
++    case SessionState::STARTED:
++        break;  // do nothing
++
++    default:
++        return;
++    }
++
++    mCallback->gnssSvStatusCb(std::move(svInfo));
++}
++
++void Gnss::onGnssNmeaCb(const int64_t timestampMs, std::string nmea) {
++    std::lock_guard<std::mutex> lock(mMtx);
++    if (!mCallback || !mSendNmea) {
++        return;
++    }
++
++    if (!isWarmedUpLocked(Clock::now())) {
++        return;
++    }
++
++    switch (mSessionState) {
++    case SessionState::STARTING:
++        mCallback->gnssStatusCb(IGnssCallback::GnssStatusValue::SESSION_BEGIN);
++        mSessionState = SessionState::STARTED;
++        break;
++
++    case SessionState::STARTED:
++        break;  // do nothing
++
++    default:
++        return;
++    }
++
++    mCallback->gnssNmeaCb(timestampMs, std::move(nmea));
++}
++
++void Gnss::onGnssLocationCb(GnssLocation location) {
++    ALOGD("%s:%s:%d", "Gnss", __func__, __LINE__);
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    if (!mCallback) {
++        ALOGD("%s:%s:%d", "Gnss", __func__, __LINE__);
++        return;
++    }
++
++    const auto now = Clock::now();
++    if (!isWarmedUpLocked(now) || (now < mFirstFix) || (now < (mLastFix + mMinInterval))) {
++        ALOGD("%s:%s:%d", "Gnss", __func__, __LINE__);
++        return;
++    }
++
++    switch (mSessionState) {
++    case SessionState::STARTING:
++        ALOGD("%s:%s:%d", "Gnss", __func__, __LINE__);
++        mCallback->gnssStatusCb(IGnssCallback::GnssStatusValue::SESSION_BEGIN);
++        mSessionState = SessionState::STARTED;
++        break;
++
++    case SessionState::STARTED:
++        ALOGD("%s:%s:%d", "Gnss", __func__, __LINE__);
++        break;  // do nothing
++
++    default:
++        ALOGD("%s:%s:%d", "Gnss", __func__, __LINE__);
++        return;
++    }
++
++    if (mRecurrence == 0) {
++        return;
++    } else if (mRecurrence > 0) {
++        --mRecurrence;
++    }
++
++    mLastFix = now;
++    mCallback->gnssLocationCb(location);
++    mGnssBatching->onGnssLocationCb(std::move(location));
++}
++
++double Gnss::getRunningTime() const {
++    std::lock_guard<std::mutex> lock(mMtx);
++    return getRunningTimeLocked(Clock::now());
++}
++
++double Gnss::getRunningTimeLocked(const Clock::time_point now) const {
++    if (mStartT.has_value()) {
++        return std::chrono::duration<double>(now - mStartT.value()).count();
++    } else {
++        return 0.0;
++    }
++}
++
++bool Gnss::isWarmedUpLocked(const Clock::time_point now) const {
++    return getRunningTimeLocked(now) >= 3.5;   // CTS requires warming up time
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/Gnss.h b/gnss/Gnss.h
+new file mode 100644
+index 0000000..bc9159f
+--- /dev/null
++++ b/gnss/Gnss.h
+@@ -0,0 +1,121 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <chrono>
++#include <memory>
++#include <mutex>
++#include <aidl/android/hardware/gnss/BnGnss.h>
++#include "GnssBatching.h"
++#include "GnssConfiguration.h"
++#include "GnssHwConn.h"
++#include "IDataSink.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++using ::aidl::android::hardware::gnss::measurement_corrections::IMeasurementCorrectionsInterface;
++using ::aidl::android::hardware::gnss::visibility_control::IGnssVisibilityControl;
++
++struct Gnss : public BnGnss, public IDataSink {
++    Gnss();
++    ~Gnss();
++
++    ndk::ScopedAStatus setCallback(const std::shared_ptr<IGnssCallback>& callback) override;
++    ndk::ScopedAStatus close() override;
++
++    ndk::ScopedAStatus getExtensionPsds(std::shared_ptr<IGnssPsds>* iGnssPsds) override;
++    ndk::ScopedAStatus getExtensionGnssConfiguration(
++            std::shared_ptr<IGnssConfiguration>* iGnssConfiguration) override;
++    ndk::ScopedAStatus getExtensionGnssMeasurement(
++            std::shared_ptr<IGnssMeasurementInterface>* iGnssMeasurement) override;
++    ndk::ScopedAStatus getExtensionGnssPowerIndication(
++            std::shared_ptr<IGnssPowerIndication>* iGnssPowerIndication) override;
++    ndk::ScopedAStatus getExtensionGnssBatching(
++            std::shared_ptr<IGnssBatching>* iGnssBatching) override;
++    ndk::ScopedAStatus getExtensionGnssGeofence(
++            std::shared_ptr<IGnssGeofence>* iGnssGeofence) override;
++    ndk::ScopedAStatus getExtensionGnssNavigationMessage(
++            std::shared_ptr<IGnssNavigationMessageInterface>* iGnssNavigationMessage) override;
++    ndk::ScopedAStatus getExtensionAGnss(std::shared_ptr<IAGnss>* iAGnss) override;
++    ndk::ScopedAStatus getExtensionAGnssRil(std::shared_ptr<IAGnssRil>* iAGnssRil) override;
++    ndk::ScopedAStatus getExtensionGnssDebug(std::shared_ptr<IGnssDebug>* iGnssDebug) override;
++    ndk::ScopedAStatus getExtensionGnssVisibilityControl(
++            std::shared_ptr<IGnssVisibilityControl>* iGnssVisibilityControl) override;
++
++    ndk::ScopedAStatus start() override;
++    ndk::ScopedAStatus stop() override;
++
++    ndk::ScopedAStatus injectTime(int64_t timeMs, int64_t timeReferenceMs,
++                                  int uncertaintyMs) override;
++    ndk::ScopedAStatus injectLocation(const GnssLocation& location) override;
++    ndk::ScopedAStatus injectBestLocation(const GnssLocation& location) override;
++    ndk::ScopedAStatus deleteAidingData(GnssAidingData aidingDataFlags) override;
++    ndk::ScopedAStatus setPositionMode(const PositionModeOptions& options) override;
++
++    ndk::ScopedAStatus getExtensionGnssAntennaInfo(
++            std::shared_ptr<IGnssAntennaInfo>* iGnssAntennaInfo) override;
++    ndk::ScopedAStatus getExtensionMeasurementCorrections(
++            std::shared_ptr<IMeasurementCorrectionsInterface>* iMeasurementCorrections)
++            override;
++
++    ndk::ScopedAStatus startSvStatus() override;
++    ndk::ScopedAStatus stopSvStatus() override;
++    ndk::ScopedAStatus startNmea() override;
++    ndk::ScopedAStatus stopNmea() override;
++
++    void onGnssStatusCb(IGnssCallback::GnssStatusValue) override;
++    void onGnssSvStatusCb(std::vector<IGnssCallback::GnssSvInfo>) override;
++    void onGnssNmeaCb(int64_t timestampMs, std::string nmea) override;
++    void onGnssLocationCb(GnssLocation location) override;
++
++private:
++    enum class SessionState {
++        OFF, STARTING, STARTED, STOPPED
++    };
++
++    using Clock = std::chrono::steady_clock;
++
++    double getRunningTime() const;
++    double getRunningTimeLocked(Clock::time_point now) const;
++    bool isWarmedUpLocked(Clock::time_point now) const;
++
++    const std::shared_ptr<GnssBatching> mGnssBatching;
++    const std::shared_ptr<GnssConfiguration> mGnssConfiguration;
++
++    std::shared_ptr<IGnssCallback> mCallback;        // protected by mMtx
++    std::optional<Clock::time_point> mStartT;        // protected by mMtx
++    int mRecurrence = -1;                            // protected by mMtx
++    Clock::duration mMinInterval;                    // protected by mMtx
++    Clock::time_point mFirstFix;                     // protected by mMtx
++    Clock::time_point mLastFix;                      // protected by mMtx
++    SessionState mSessionState = SessionState::OFF;  // protected by mMtx
++    bool mLowPowerMode = false;                      // protected by mMtx
++    bool mSendSvStatus = false;                      // protected by mMtx
++    bool mSendNmea = false;                          // protected by mMtx
++    mutable std::mutex mMtx;
++
++    std::unique_ptr<GnssHwConn> mGnssHwConn;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssAntennaInfo.cpp b/gnss/GnssAntennaInfo.cpp
+new file mode 100644
+index 0000000..d406544
+--- /dev/null
++++ b/gnss/GnssAntennaInfo.cpp
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <aidl/android/hardware/gnss/IGnss.h>
++#include <debug.h>
++#include "GnssAntennaInfo.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssAntennaInfo::setCallback(
++        const std::shared_ptr<IGnssAntennaInfoCallback>& callback) {
++    if (!callback) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssAntennaInfo::close() {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssAntennaInfo.h b/gnss/GnssAntennaInfo.h
+new file mode 100644
+index 0000000..38ae22f
+--- /dev/null
++++ b/gnss/GnssAntennaInfo.h
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <condition_variable>
++#include <mutex>
++#include <thread>
++#include <aidl/android/hardware/gnss/BnGnssAntennaInfo.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssAntennaInfo : public BnGnssAntennaInfo {
++    ndk::ScopedAStatus setCallback(
++            const std::shared_ptr<IGnssAntennaInfoCallback>& callback) override;
++    ndk::ScopedAStatus close() override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssBatching.cpp b/gnss/GnssBatching.cpp
+new file mode 100644
+index 0000000..c403226
+--- /dev/null
++++ b/gnss/GnssBatching.cpp
+@@ -0,0 +1,166 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <chrono>
++#include <aidl/android/hardware/gnss/IGnss.h>
++#include <debug.h>
++
++#include "GnssBatching.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++namespace {
++using Clock = std::chrono::steady_clock;
++
++constexpr size_t kBatchSize = 4;
++}  // namsepace
++
++GnssBatching::~GnssBatching() {
++    stopImpl();
++}
++
++ndk::ScopedAStatus GnssBatching::init(const std::shared_ptr<IGnssBatchingCallback>& callback) {
++    if (callback == nullptr) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    stopImpl();
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    mBatchedLocations.clear();
++    mCallback = callback;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssBatching::getBatchSize(int* size) {
++    *size = kBatchSize;
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssBatching::start(const Options& options) {
++    if (options.periodNanos < 0) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    const Clock::duration interval = std::chrono::nanoseconds(options.periodNanos);
++    const bool wakeUpOnFifoFull =
++        (options.flags & IGnssBatching::WAKEUP_ON_FIFO_FULL) ? true : false;
++
++    stopImpl();
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    mRunning = true;
++    mThread = std::thread([this, interval, wakeUpOnFifoFull](){
++        std::unique_lock<std::mutex> lock(mMtx);
++        if (!mRunning) {
++            return;
++        }
++
++        Clock::time_point wakeupT = Clock::now() + interval;
++        for (;; wakeupT += interval) {
++            mThreadNotification.wait_until(lock, wakeupT);
++            if (!mRunning) {
++                return;
++            }
++
++            if (mLocation.has_value()) {
++                batchLocationLocked(mLocation.value(), wakeUpOnFifoFull);
++            }
++        }
++    });
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssBatching::flush() {
++    std::lock_guard<std::mutex> lock(mMtx);
++    if (flushLocked()) {
++        return ndk::ScopedAStatus::ok();
++    } else {
++        return ndk::ScopedAStatus::fromServiceSpecificError(IGnss::ERROR_GENERIC);
++    }
++}
++
++ndk::ScopedAStatus GnssBatching::stop() {
++    stopImpl();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssBatching::cleanup() {
++    stopImpl();
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    flushLocked();
++    mCallback.reset();
++    return ndk::ScopedAStatus::ok();
++}
++
++void GnssBatching::onGnssLocationCb(GnssLocation location) {
++    std::lock_guard<std::mutex> lock(mMtx);
++    mLocation = std::move(location);
++}
++
++void GnssBatching::stopImpl() {
++    bool needJoin;
++
++    {
++        std::lock_guard<std::mutex> lock(mMtx);
++        if (mThread.joinable()) {
++            mRunning = false;
++            mThreadNotification.notify_all();
++            needJoin = true;
++        } else {
++            needJoin = false;
++        }
++    }
++
++    if (needJoin) {
++        mThread.join();
++    }
++}
++
++void GnssBatching::batchLocationLocked(GnssLocation location,
++                                       const bool wakeUpOnFifoFull) {
++    while (mBatchedLocations.size() >= kBatchSize) {
++        mBatchedLocations.pop_front();
++    }
++
++    mBatchedLocations.push_back(location);
++
++    if (wakeUpOnFifoFull && (mBatchedLocations.size() >= kBatchSize)) {
++        flushLocked();
++    }
++}
++
++bool GnssBatching::flushLocked() {
++    if (mCallback) {
++        mCallback->gnssLocationBatchCb({mBatchedLocations.begin(),
++                                        mBatchedLocations.end()});
++        mBatchedLocations.clear();
++        return true;
++    } else {
++        return false;
++    }
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssBatching.h b/gnss/GnssBatching.h
+new file mode 100644
+index 0000000..cd32e1e
+--- /dev/null
++++ b/gnss/GnssBatching.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <condition_variable>
++#include <deque>
++#include <mutex>
++#include <thread>
++#include <aidl/android/hardware/gnss/BnGnssBatching.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssBatching : public BnGnssBatching {
++    ~GnssBatching();
++
++    ndk::ScopedAStatus init(const std::shared_ptr<IGnssBatchingCallback>& callback) override;
++    ndk::ScopedAStatus getBatchSize(int* size) override;
++    ndk::ScopedAStatus start(const Options& options) override;
++    ndk::ScopedAStatus flush() override;
++    ndk::ScopedAStatus stop() override;
++    ndk::ScopedAStatus cleanup() override;
++
++    void onGnssLocationCb(GnssLocation location);
++
++private:
++    void stopImpl();
++    void batchLocationLocked(GnssLocation location, bool wakeUpOnFifoFull);
++    bool flushLocked();
++
++    std::shared_ptr<IGnssBatchingCallback> mCallback;
++    std::deque<GnssLocation> mBatchedLocations;
++    std::optional<GnssLocation> mLocation;
++    std::condition_variable mThreadNotification;
++    bool mRunning = false;
++    std::thread mThread;
++    mutable std::mutex mMtx;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssConfiguration.cpp b/gnss/GnssConfiguration.cpp
+new file mode 100644
+index 0000000..ba8e09a
+--- /dev/null
++++ b/gnss/GnssConfiguration.cpp
+@@ -0,0 +1,95 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <aidl/android/hardware/gnss/IGnss.h>
++#include <debug.h>
++#include "GnssConfiguration.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssConfiguration::setSuplVersion(int /*version*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssConfiguration::setSuplMode(int /*mode*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssConfiguration::setLppProfile(int /*lppProfile*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssConfiguration::setGlonassPositioningProtocol(int /*protocol*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssConfiguration::setEmergencySuplPdn(bool /*enable*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssConfiguration::setEsExtensionSec(int /*emergencyExtensionSeconds*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssConfiguration::setBlocklist(const std::vector<BlocklistedSource>& blocklist) {
++    BlocklistedSources blockset;
++
++    for (const BlocklistedSource& src : blocklist) {
++        if (!blockset.insert(src).second) {
++            return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++        }
++    }
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    mBlocklistedSources = std::move(blockset);
++    return ndk::ScopedAStatus::ok();
++}
++
++bool GnssConfiguration::isBlocklisted(const GnssConstellationType constellation,
++                                      const int svid) const {
++    std::lock_guard<std::mutex> lock(mMtx);
++
++    BlocklistedSource src;
++    src.constellation = constellation;
++    src.svid = svid;
++
++    if (mBlocklistedSources.count(src) != 0) {
++        return true;
++    }
++
++    src.svid = 0;
++    return mBlocklistedSources.count(src) != 0;
++}
++
++size_t GnssConfiguration::BlocklistedSourceHasher::operator()(
++        const BlocklistedSource& x) const noexcept {
++    return size_t(x.constellation) * 999983 + size_t(x.svid) * 999979;
++}
++
++bool GnssConfiguration::BlocklistedSourceEqual::operator()(
++        const BlocklistedSource& lhs, const BlocklistedSource& rhs) const noexcept {
++    return (lhs.constellation == rhs.constellation) && (lhs.svid == rhs.svid);
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssConfiguration.h b/gnss/GnssConfiguration.h
+new file mode 100644
+index 0000000..e41a240
+--- /dev/null
++++ b/gnss/GnssConfiguration.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <mutex>
++#include <unordered_set>
++#include <aidl/android/hardware/gnss/BnGnssConfiguration.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssConfiguration : public BnGnssConfiguration {
++    ndk::ScopedAStatus setSuplVersion(int version) override;
++    ndk::ScopedAStatus setSuplMode(int mode) override;
++    ndk::ScopedAStatus setLppProfile(int lppProfile) override;
++    ndk::ScopedAStatus setGlonassPositioningProtocol(int protocol) override;
++    ndk::ScopedAStatus setEmergencySuplPdn(bool enable) override;
++    ndk::ScopedAStatus setEsExtensionSec(int emergencyExtensionSeconds) override;
++    ndk::ScopedAStatus setBlocklist(const std::vector<BlocklistedSource>& blocklist) override;
++
++    bool isBlocklisted(GnssConstellationType constellation, int svid) const;
++
++private:
++    struct BlocklistedSourceHasher {
++        size_t operator()(const BlocklistedSource& x) const noexcept;
++    };
++
++    struct BlocklistedSourceEqual {
++        bool operator()(const BlocklistedSource& lhs,
++                        const BlocklistedSource& rhs) const noexcept;
++    };
++
++    using BlocklistedSources = std::unordered_set<BlocklistedSource,
++                                                  BlocklistedSourceHasher,
++                                                  BlocklistedSourceEqual>;
++    BlocklistedSources mBlocklistedSources;
++    mutable std::mutex mMtx;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssDebug.cpp b/gnss/GnssDebug.cpp
+new file mode 100644
+index 0000000..0f9d0bb
+--- /dev/null
++++ b/gnss/GnssDebug.cpp
+@@ -0,0 +1,55 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <vector>
++#include "GnssDebug.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssDebug::getDebugData(DebugData* debugData) {
++    PositionDebug positionDebug = {.valid = true,
++                                   .latitudeDegrees = 37.4219999,
++                                   .longitudeDegrees = -122.0840575,
++                                   .altitudeMeters = 1.60062531,
++                                   .speedMetersPerSec = 0,
++                                   .bearingDegrees = 0,
++                                   .horizontalAccuracyMeters = 5,
++                                   .verticalAccuracyMeters = 5,
++                                   .speedAccuracyMetersPerSecond = 1,
++                                   .bearingAccuracyDegrees = 90,
++                                   .ageSeconds = 0.99};
++
++    TimeDebug timeDebug = {.timeEstimateMs = 1519930775453L,
++                           .timeUncertaintyNs = 1000,
++                           .frequencyUncertaintyNsPerSec = 5.0e4};
++
++    std::vector<SatelliteData> satelliteDataArrayDebug = {};
++    debugData->position = positionDebug;
++    debugData->time = timeDebug;
++    debugData->satelliteDataArray = satelliteDataArrayDebug;
++
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssDebug.h b/gnss/GnssDebug.h
+new file mode 100644
+index 0000000..0ecfe16
+--- /dev/null
++++ b/gnss/GnssDebug.h
+@@ -0,0 +1,34 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <aidl/android/hardware/gnss/BnGnssDebug.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssDebug : public BnGnssDebug {
++    ndk::ScopedAStatus getDebugData(DebugData* debugData) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssGeofence.cpp b/gnss/GnssGeofence.cpp
+new file mode 100644
+index 0000000..9053c18
+--- /dev/null
++++ b/gnss/GnssGeofence.cpp
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "GnssGeofence.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssGeofence::setCallback(
++        const std::shared_ptr<IGnssGeofenceCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssGeofence::addGeofence(int /*geofenceId*/,
++                                             double /*latitudeDegrees*/,
++                                             double /*longitudeDegrees*/,
++                                             double /*radiusMeters*/,
++                                             int /*lastTransition*/,
++                                             int /*monitorTransitions*/,
++                                             int /*notificationResponsivenessMs*/,
++                                             int /*unknownTimerMs*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssGeofence::pauseGeofence(int /*geofenceId*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssGeofence::resumeGeofence(int /*geofenceId*/, int /*monitorTransitions*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssGeofence::removeGeofence(int /*geofenceId*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssGeofence.h b/gnss/GnssGeofence.h
+new file mode 100644
+index 0000000..cc32198
+--- /dev/null
++++ b/gnss/GnssGeofence.h
+@@ -0,0 +1,41 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <vector>
++#include <aidl/android/hardware/gnss/BnGnssGeofence.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssGeofence : public BnGnssGeofence {
++    ndk::ScopedAStatus setCallback(const std::shared_ptr<IGnssGeofenceCallback>& callback) override;
++    ndk::ScopedAStatus addGeofence(int geofenceId, double latitudeDegrees, double longitudeDegrees,
++                                   double radiusMeters, int lastTransition, int monitorTransitions,
++                                   int notificationResponsivenessMs, int unknownTimerMs) override;
++    ndk::ScopedAStatus pauseGeofence(int geofenceId) override;
++    ndk::ScopedAStatus resumeGeofence(int geofenceId, int monitorTransitions) override;
++    ndk::ScopedAStatus removeGeofence(int geofenceId) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssHwConn.cpp b/gnss/GnssHwConn.cpp
+new file mode 100644
+index 0000000..70808b2
+--- /dev/null
++++ b/gnss/GnssHwConn.cpp
+@@ -0,0 +1,165 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ * Copyright (C) 2026 The Waydroid project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#include <android-base/file.h>
++#include <android-base/properties.h>
++#include <log/log.h>
++
++#include "debug.h"
++#include "GnssHwConn.h"
++#include "GnssHwListener.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++namespace {
++constexpr char kCMD_QUIT = 'q';
++constexpr char kDefaultSocket[] = "/run/xdg/waydroid-location/gnss.sock";
++constexpr int kReconnectMs = 2000;
++
++unique_fd connectBridge(const std::string& path) {
++    unique_fd fd(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
++    if (!fd.ok()) {
++        return {};
++    }
++    struct sockaddr_un addr = {};
++    addr.sun_family = AF_UNIX;
++    if (path.size() >= sizeof(addr.sun_path)) {
++        return {};
++    }
++    memcpy(addr.sun_path, path.c_str(), path.size() + 1);
++    if (TEMP_FAILURE_RETRY(connect(fd.get(), reinterpret_cast<struct sockaddr*>(&addr),
++                                   sizeof(addr))) < 0) {
++        return {};
++    }
++    return fd;
++}
++
++// Returns false when asked to quit.
++bool waitForQuit(const int threadsFd, const int timeoutMs) {
++    struct pollfd p = {.fd = threadsFd, .events = POLLIN};
++    if (TEMP_FAILURE_RETRY(poll(&p, 1, timeoutMs)) > 0) {
++        char cmd = 0;
++        if (TEMP_FAILURE_RETRY(read(threadsFd, &cmd, 1)) != 1 || cmd == kCMD_QUIT) {
++            return false;
++        }
++    }
++    return true;
++}
++
++void workerThread(const int threadsFd, GnssHwListener& listener) {
++    const std::string path =
++        ::android::base::GetProperty("persist.waydroid.gnss_socket", kDefaultSocket);
++    bool warned = false;
++
++    while (true) {
++        unique_fd devFd = connectBridge(path);
++        if (!devFd.ok()) {
++            if (!warned) {
++                ALOGW("%s: no host location bridge at %s yet (%s); retrying",
++                      __func__, path.c_str(), strerror(errno));
++                warned = true;
++            }
++            if (!waitForQuit(threadsFd, kReconnectMs)) {
++                return;
++            }
++            continue;
++        }
++        ALOGI("%s: connected to the host location bridge", __func__);
++        warned = false;
++
++        while (true) {
++            struct pollfd p[2] = {
++                {.fd = devFd.get(), .events = POLLIN},
++                {.fd = threadsFd, .events = POLLIN},
++            };
++            if (TEMP_FAILURE_RETRY(poll(p, 2, -1)) < 0) {
++                ALOGE("%s: poll failed: %s", __func__, strerror(errno));
++                break;
++            }
++            if (p[1].revents) {
++                char cmd = 0;
++                if (TEMP_FAILURE_RETRY(read(threadsFd, &cmd, 1)) != 1 || cmd == kCMD_QUIT) {
++                    return;
++                }
++            }
++            if (p[0].revents & POLLIN) {
++                char buf[256];
++                const ssize_t n = TEMP_FAILURE_RETRY(read(devFd.get(), buf, sizeof(buf)));
++                if (n > 0) {
++                    listener.consume(buf, n);
++                    continue;
++                }
++                break;  // the bridge closed the connection
++            }
++            if (p[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
++                break;
++            }
++        }
++        ALOGI("%s: the host location bridge went away; reconnecting", __func__);
++        if (!waitForQuit(threadsFd, kReconnectMs)) {
++            return;
++        }
++    }
++}
++
++}  // namespace
++
++GnssHwConn::GnssHwConn(IDataSink& sink) {
++    unique_fd threadsFd;
++    if (!::android::base::Socketpair(AF_LOCAL, SOCK_STREAM, 0, &mCallersFd, &threadsFd)) {
++        ALOGE("%s:%d: Socketpair failed", __func__, __LINE__);
++        return;
++    }
++
++    mThread = std::thread([threadsFd = std::move(threadsFd), &sink]() {
++        GnssHwListener listener(sink);
++        workerThread(threadsFd.get(), listener);
++    });
++}
++
++GnssHwConn::~GnssHwConn() {
++    if (mThread.joinable()) {
++        sendWorkerThreadCommand(kCMD_QUIT);
++        mThread.join();
++    }
++}
++
++bool GnssHwConn::ok() const {
++    return mThread.joinable();
++}
++
++bool GnssHwConn::sendWorkerThreadCommand(char cmd) const {
++    return (TEMP_FAILURE_RETRY(write(mCallersFd.get(), &cmd, 1)) == 1) ?
++        true : FAILURE(false);
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssHwConn.h b/gnss/GnssHwConn.h
+new file mode 100644
+index 0000000..e7bbc78
+--- /dev/null
++++ b/gnss/GnssHwConn.h
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ * Copyright (C) 2026 The Waydroid project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <thread>
++
++#include <android-base/unique_fd.h>
++
++#include "IDataSink.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++using ::android::base::unique_fd;
++
++// The host location bridge (waydroid-location-bridge, in the Waydroid
++// session) listens on a Unix socket in the session runtime directory, which
++// Waydroid binds to /run/xdg/waydroid-location in the container. Connecting
++// asks the host for location updates; closing stops them. The worker thread
++// keeps reconnecting while the HAL is started, so starting succeeds before the
++// bridge is up and survives the bridge restarting.
++class GnssHwConn {
++public:
++    explicit GnssHwConn(IDataSink&);
++    ~GnssHwConn();
++
++    bool ok() const;
++
++private:
++    bool sendWorkerThreadCommand(char cmd) const;
++
++    unique_fd mCallersFd;  // a channel to talk to the thread
++    std::thread mThread;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssHwListener.cpp b/gnss/GnssHwListener.cpp
+new file mode 100644
+index 0000000..6b4d075
+--- /dev/null
++++ b/gnss/GnssHwListener.cpp
+@@ -0,0 +1,113 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ * Copyright (C) 2026 The Waydroid project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <log/log.h>
++#include <utils/SystemClock.h>
++
++#include "GnssHwListener.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++namespace {
++constexpr double kDefaultHorizontalAccuracy = 50;  // the bridge sent none
++
++ElapsedRealtime nowElapsedRealtime() {
++    return {
++        .flags = ElapsedRealtime::HAS_TIMESTAMP_NS |
++                 ElapsedRealtime::HAS_TIME_UNCERTAINTY_NS,
++        .timestampNs = ::android::elapsedRealtimeNano(),
++        .timeUncertaintyNs = 1000000.0
++    };
++}
++
++}  // namespace
++
++GnssHwListener::GnssHwListener(IDataSink& sink): mSink(sink) {
++    mBuffer.reserve(256);
++    mSink.onGnssStatusCb(IGnssCallback::GnssStatusValue::ENGINE_ON);
++}
++
++GnssHwListener::~GnssHwListener() {
++    mSink.onGnssStatusCb(IGnssCallback::GnssStatusValue::ENGINE_OFF);
++}
++
++void GnssHwListener::consume(const char* buf, size_t sz) {
++    for (; sz > 0; ++buf, --sz) {
++        const char c = *buf;
++        if (c == '\n') {
++            consumeLine(mBuffer);
++            mBuffer.clear();
++        } else if (c != '\r') {
++            mBuffer.push_back(c);
++            if (mBuffer.size() > 512) {
++                ALOGW("%s: line too long, dropped", __func__);
++                mBuffer.clear();
++            }
++        }
++    }
++}
++
++void GnssHwListener::consumeLine(const std::string& line) {
++    HostFix fix;
++    if (!parseHostFix(line, &fix)) {
++        if (!line.empty()) {
++            ALOGW("%s: not a host fix: %s", __func__, line.c_str());
++        }
++        return;
++    }
++
++    GnssLocation loc;
++    loc.elapsedRealtime = nowElapsedRealtime();
++    loc.timestampMillis = fix.timeMs;
++    loc.latitudeDegrees = fix.latitude;
++    loc.longitudeDegrees = fix.longitude;
++    loc.horizontalAccuracyMeters = fix.horizontalAccuracy.value_or(kDefaultHorizontalAccuracy);
++    loc.gnssLocationFlags = GnssLocation::HAS_LAT_LONG | GnssLocation::HAS_HORIZONTAL_ACCURACY;
++    if (fix.altitude) {
++        loc.altitudeMeters = *fix.altitude;
++        loc.gnssLocationFlags |= GnssLocation::HAS_ALTITUDE;
++        if (fix.verticalAccuracy) {
++            loc.verticalAccuracyMeters = *fix.verticalAccuracy;
++            loc.gnssLocationFlags |= GnssLocation::HAS_VERTICAL_ACCURACY;
++        }
++    }
++    if (fix.speed) {
++        loc.speedMetersPerSec = *fix.speed;
++        loc.speedAccuracyMetersPerSecond = 1;
++        loc.gnssLocationFlags |= GnssLocation::HAS_SPEED | GnssLocation::HAS_SPEED_ACCURACY;
++    }
++    if (fix.bearing) {
++        loc.bearingDegrees = *fix.bearing;
++        loc.bearingAccuracyDegrees = 30;
++        loc.gnssLocationFlags |= GnssLocation::HAS_BEARING | GnssLocation::HAS_BEARING_ACCURACY;
++    }
++
++    for (std::string& s : nmeaForFix(fix)) {
++        mSink.onGnssNmeaCb(fix.timeMs, std::move(s));
++    }
++    mSink.onGnssLocationCb(std::move(loc));
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssHwListener.h b/gnss/GnssHwListener.h
+new file mode 100644
+index 0000000..bc040cc
+--- /dev/null
++++ b/gnss/GnssHwListener.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ * Copyright (C) 2026 The Waydroid project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "HostFix.h"
++#include "IDataSink.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++
++class GnssHwListener {
++public:
++    explicit GnssHwListener(IDataSink& sink);
++    ~GnssHwListener();
++
++    void consume(const char* buf, size_t sz);
++
++private:
++    void consumeLine(const std::string& line);
++
++    IDataSink&  mSink;
++    std::string mBuffer;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssMeasurementInterface.cpp b/gnss/GnssMeasurementInterface.cpp
+new file mode 100644
+index 0000000..a640262
+--- /dev/null
++++ b/gnss/GnssMeasurementInterface.cpp
+@@ -0,0 +1,203 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <chrono>
++#include <aidl/android/hardware/gnss/IGnss.h>
++#include <utils/SystemClock.h>
++
++#include <debug.h>
++#include "GnssMeasurementInterface.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++namespace {
++using Clock = std::chrono::steady_clock;
++
++void updateGnssDataTime(GnssData& data) {
++    using namespace std::chrono;
++
++    const int64_t nowNs = time_point_cast<nanoseconds>(
++            system_clock::now()).time_since_epoch().count();
++    const int64_t fullBiasNs = (nowNs % 15331) * ((nowNs & 1) ? -1 : 1);
++
++    data.elapsedRealtime.flags = ElapsedRealtime::HAS_TIMESTAMP_NS |
++                                 ElapsedRealtime::HAS_TIME_UNCERTAINTY_NS;
++    data.elapsedRealtime.timestampNs = ::android::elapsedRealtimeNano();
++    data.elapsedRealtime.timeUncertaintyNs = 1000000.0;
++
++    data.clock.gnssClockFlags = GnssClock::HAS_FULL_BIAS;
++    data.clock.timeNs = nowNs + fullBiasNs;
++    data.clock.fullBiasNs = fullBiasNs;
++    data.clock.biasUncertaintyNs = 5.26068202130163;
++}
++
++GnssMeasurement makeGnssMeasurement(const bool enableCorrVecOutputs,
++                                    const int svid,
++                                    const int state,
++                                    const int64_t receivedSvTimeInNs,
++                                    const int64_t receivedSvTimeUncertaintyInNs,
++                                    const double cN0DbHz,
++                                    const double pseudorangeRateMps,
++                                    const double pseudorangeRateUncertaintyMps,
++                                    const int accumulatedDeltaRangeState,
++                                    const double accumulatedDeltaRangeM,
++                                    const double accumulatedDeltaRangeUncertaintyM,
++                                    const int multipathIndicator,
++                                    const int constellation) {
++    GnssMeasurement m;
++
++    m.flags = GnssMeasurement::HAS_CARRIER_FREQUENCY;
++    m.svid = svid;
++
++    m.signalType.constellation = static_cast<GnssConstellationType>(constellation);
++    m.signalType.carrierFrequencyHz = 1.59975e+09;
++    m.signalType.codeType = "UNKNOWN";
++
++    m.timeOffsetNs = 0;
++    m.state = GnssMeasurement::STATE_UNKNOWN | state;
++    m.receivedSvTimeInNs = receivedSvTimeInNs;
++    m.receivedSvTimeUncertaintyInNs = receivedSvTimeUncertaintyInNs;
++    m.antennaCN0DbHz = cN0DbHz;
++    m.basebandCN0DbHz = cN0DbHz - 4;
++    m.pseudorangeRateMps = pseudorangeRateMps;
++    m.pseudorangeRateUncertaintyMps = pseudorangeRateUncertaintyMps;
++    m.accumulatedDeltaRangeState = accumulatedDeltaRangeState;
++    m.accumulatedDeltaRangeM = accumulatedDeltaRangeM;
++    m.accumulatedDeltaRangeUncertaintyM = accumulatedDeltaRangeUncertaintyM;
++    m.multipathIndicator = static_cast<GnssMultipathIndicator>(multipathIndicator);
++
++    if (enableCorrVecOutputs) {
++        const CorrelationVector correlationVector1 = {
++                .frequencyOffsetMps = 10,
++                .samplingWidthM = 30,
++                .samplingStartM = 0,
++                .magnitude = {0, 5000, 10000, 5000, 0, 0, 3000, 0}};
++
++        const CorrelationVector correlationVector2 = {
++                .frequencyOffsetMps = 20,
++                .samplingWidthM = 30,
++                .samplingStartM = -10,
++                .magnitude = {0, 3000, 5000, 3000, 0, 0, 1000, 0}};
++
++        m.correlationVectors = {correlationVector1, correlationVector2};
++        m.flags = GnssMeasurement::HAS_CORRELATION_VECTOR;
++    }
++
++    return m;
++}
++
++}  // namsepace
++
++GnssMeasurementInterface::~GnssMeasurementInterface() {
++    closeImpl();
++}
++
++ndk::ScopedAStatus GnssMeasurementInterface::setCallback(
++        const std::shared_ptr<IGnssMeasurementCallback>& callback,
++        const bool /*enableFullTracking*/,
++        const bool enableCorrVecOutputs) {
++    return setCallbackImpl(callback, enableCorrVecOutputs, 1000);
++}
++
++ndk::ScopedAStatus GnssMeasurementInterface::close() {
++    closeImpl();
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssMeasurementInterface::setCallbackWithOptions(
++        const std::shared_ptr<IGnssMeasurementCallback>& callback,
++        const Options& options) {
++    return setCallbackImpl(callback, options.enableCorrVecOutputs, options.intervalMs);
++}
++
++void GnssMeasurementInterface::closeImpl() {
++    bool needJoin;
++
++    {
++        std::lock_guard<std::mutex> lock(mMtx);
++        if (mThread.joinable()) {
++            mRunning = false;
++            mThreadNotification.notify_all();
++            needJoin = true;
++        } else {
++            needJoin = false;
++        }
++    }
++
++    if (needJoin) {
++        mThread.join();
++    }
++}
++
++ndk::ScopedAStatus GnssMeasurementInterface::setCallbackImpl(
++        const std::shared_ptr<IGnssMeasurementCallback>& callback,
++        const bool enableCorrVecOutputs,
++        const int intervalMs) {
++    if (!callback) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    if (intervalMs <= 0) {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++
++    mGnssData.resize(1);
++    mGnssData[0].measurements.resize(7);
++    mGnssData[0].measurements[0] = makeGnssMeasurement(enableCorrVecOutputs, 22,  47, 3927349114,      29, 29.9917297363281,  245.509362821673,  0.148940800975766, 1,  6620.74237064615,  0.00271145859733223, 0, 1);
++    mGnssData[0].measurements[1] = makeGnssMeasurement(enableCorrVecOutputs, 23,  47, 3920005435,      14, 36.063377380371,  -731.947951627658, 0.0769754027959242, 1,  -23229.096048105,  0.00142954161856323, 0, 1);
++    mGnssData[0].measurements[2] = makeGnssMeasurement(enableCorrVecOutputs, 25,  47, 3923720994,      56, 24.5171585083007, -329.789995021822,  0.277918601850871, 1, -15511.1976492851,  0.00509250536561012, 0, 1);
++    mGnssData[0].measurements[3] = makeGnssMeasurement(enableCorrVecOutputs, 31,  47, 3925772934,      11, 37.9193840026855,  -380.23772244582, 0.0602980729893803, 1, -11325.9094456612,  0.00115450704470276, 0, 1);
++    mGnssData[0].measurements[4] = makeGnssMeasurement(enableCorrVecOutputs, 32,  47, 3919018415,      21, 32.8980560302734,  581.800347848025,  0.109060249597082, 1,  15707.8963147985,  0.00205808319151401, 0, 1);
++    mGnssData[0].measurements[5] = makeGnssMeasurement(enableCorrVecOutputs, 10, 227, 69142929947304, 127, 23.432445526123,    259.17838762857,   0.31591691295607, 4,  8152.78081298147, 3.40282346638528E+38, 0, 3);
++    mGnssData[0].measurements[6] = makeGnssMeasurement(enableCorrVecOutputs, 2,  227, 69142935176327,  41, 33.180908203125,  -53.8773853795901,  0.104984458760586, 1, -1708.08166640048,  0.00196184404194355, 0, 3);
++
++    const Clock::duration interval = std::chrono::milliseconds(intervalMs);
++
++    closeImpl();
++
++    std::lock_guard<std::mutex> lock(mMtx);
++    mRunning = true;
++    mThread = std::thread([this, callback, interval](){
++        std::unique_lock<std::mutex> lock(mMtx);
++        if (!mRunning) {
++            return;
++        }
++
++        Clock::time_point wakeupT = Clock::now() + interval;
++        for (unsigned gnssDataIndex = 0;; gnssDataIndex = (gnssDataIndex + 1) % mGnssData.size(),
++                                          wakeupT += interval) {
++            mThreadNotification.wait_until(lock, wakeupT);
++            if (!mRunning) {
++                return;
++            }
++
++            GnssData& data = mGnssData[gnssDataIndex];
++            updateGnssDataTime(data);
++            callback->gnssMeasurementCb(data);
++        }
++    });
++
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssMeasurementInterface.h b/gnss/GnssMeasurementInterface.h
+new file mode 100644
+index 0000000..7e9aff2
+--- /dev/null
++++ b/gnss/GnssMeasurementInterface.h
+@@ -0,0 +1,62 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <condition_variable>
++#include <mutex>
++#include <thread>
++#include <aidl/android/hardware/gnss/BnGnssMeasurementInterface.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssMeasurementInterface : public BnGnssMeasurementInterface {
++    GnssMeasurementInterface() = default;
++    ~GnssMeasurementInterface();
++
++    ndk::ScopedAStatus setCallback(const std::shared_ptr<IGnssMeasurementCallback>& callback,
++                                   const bool enableFullTracking,
++                                   const bool enableCorrVecOutputs) override;
++    ndk::ScopedAStatus close() override;
++    ndk::ScopedAStatus setCallbackWithOptions(
++            const std::shared_ptr<IGnssMeasurementCallback>& callback,
++            const Options& options) override;
++
++private:
++    void closeImpl();
++    ndk::ScopedAStatus setCallbackImpl(const std::shared_ptr<IGnssMeasurementCallback>& callback,
++                                       bool enableCorrVecOutputs,
++                                       int intervalMs);
++    void stopLocked();
++    void update();
++
++    std::shared_ptr<IGnssMeasurementCallback> mCallback;
++    std::vector<GnssData>                     mGnssData;
++    int                                       mGnssDataIndex = 0;
++    std::condition_variable                   mThreadNotification;
++    bool                                      mRunning = false;
++    std::thread                               mThread;
++    mutable std::mutex                        mMtx;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssNavigationMessageInterface.cpp b/gnss/GnssNavigationMessageInterface.cpp
+new file mode 100644
+index 0000000..e649ea1
+--- /dev/null
++++ b/gnss/GnssNavigationMessageInterface.cpp
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "GnssNavigationMessageInterface.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssNavigationMessageInterface::setCallback(
++        const std::shared_ptr<IGnssNavigationMessageCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssNavigationMessageInterface::close() {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssNavigationMessageInterface.h b/gnss/GnssNavigationMessageInterface.h
+new file mode 100644
+index 0000000..e09c3e5
+--- /dev/null
++++ b/gnss/GnssNavigationMessageInterface.h
+@@ -0,0 +1,36 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <aidl/android/hardware/gnss/BnGnssNavigationMessageInterface.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssNavigationMessageInterface : public BnGnssNavigationMessageInterface {
++    ndk::ScopedAStatus setCallback(
++            const std::shared_ptr<IGnssNavigationMessageCallback>& callback) override;
++    ndk::ScopedAStatus close() override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssPowerIndication.cpp b/gnss/GnssPowerIndication.cpp
+new file mode 100644
+index 0000000..e12b80a
+--- /dev/null
++++ b/gnss/GnssPowerIndication.cpp
+@@ -0,0 +1,86 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <utils/SystemClock.h>
++#include <aidl/android/hardware/gnss/IGnss.h>
++
++#include "GnssPowerIndication.h"
++#include "debug.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++GnssPowerIndication::GnssPowerIndication(std::function<double()> getRunningTime)
++        : mGetRunningTime(std::move(getRunningTime)) {}
++
++ndk::ScopedAStatus GnssPowerIndication::setCallback(
++        const std::shared_ptr<IGnssPowerIndicationCallback>& callback) {
++    mCb = callback;
++
++    callback->setCapabilitiesCb(IGnssPowerIndicationCallback::CAPABILITY_TOTAL |
++                                IGnssPowerIndicationCallback::CAPABILITY_SINGLEBAND_TRACKING |
++                                IGnssPowerIndicationCallback::CAPABILITY_MULTIBAND_TRACKING |
++                                IGnssPowerIndicationCallback::CAPABILITY_SINGLEBAND_ACQUISITION |
++                                IGnssPowerIndicationCallback::CAPABILITY_MULTIBAND_ACQUISITION |
++                                IGnssPowerIndicationCallback::CAPABILITY_OTHER_MODES);
++
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssPowerIndication::requestGnssPowerStats() {
++    if (mCb) {
++        return doRequestGnssPowerStats(*mCb);
++    } else {
++        return ndk::ScopedAStatus::fromExceptionCode(FAILURE(IGnss::ERROR_INVALID_ARGUMENT));
++    }
++}
++
++ndk::ScopedAStatus GnssPowerIndication::doRequestGnssPowerStats(
++        IGnssPowerIndicationCallback& cb) {
++    GnssPowerStats gnssPowerStats;
++
++    const double d = mGetRunningTime();
++
++    if (d > 0.0) {
++        ElapsedRealtime elapsedRealtime = {
++                .flags = ElapsedRealtime::HAS_TIMESTAMP_NS |
++                         ElapsedRealtime::HAS_TIME_UNCERTAINTY_NS,
++                .timestampNs = ::android::elapsedRealtimeNano(),
++                .timeUncertaintyNs = 1000,
++        };
++
++        gnssPowerStats.elapsedRealtime = elapsedRealtime;
++        gnssPowerStats.totalEnergyMilliJoule = 1.500e+3 + d * 22.0;
++        gnssPowerStats.singlebandTrackingModeEnergyMilliJoule = 0.0;
++        gnssPowerStats.multibandTrackingModeEnergyMilliJoule = 1.28e+2 + d * 4.0;
++        gnssPowerStats.singlebandAcquisitionModeEnergyMilliJoule = 0.0;
++        gnssPowerStats.multibandAcquisitionModeEnergyMilliJoule = 3.65e+2 + d * 15.0;
++        gnssPowerStats.otherModesEnergyMilliJoule = {1.232e+2, 3.234e+3};
++    }
++
++    cb.gnssPowerStatsCb(gnssPowerStats);
++
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssPowerIndication.h b/gnss/GnssPowerIndication.h
+new file mode 100644
+index 0000000..0f5a399
+--- /dev/null
++++ b/gnss/GnssPowerIndication.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <functional>
++#include <aidl/android/hardware/gnss/BnGnssPowerIndication.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssPowerIndication : public BnGnssPowerIndication {
++    GnssPowerIndication(std::function<double()> getRunningTime);
++
++    ndk::ScopedAStatus setCallback(
++            const std::shared_ptr<IGnssPowerIndicationCallback>& callback) override;
++    ndk::ScopedAStatus requestGnssPowerStats() override;
++
++private:
++    ndk::ScopedAStatus doRequestGnssPowerStats(IGnssPowerIndicationCallback&);
++
++    const std::function<double()> mGetRunningTime;
++    std::shared_ptr<IGnssPowerIndicationCallback> mCb;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssPsds.cpp b/gnss/GnssPsds.cpp
+new file mode 100644
+index 0000000..329d6a9
+--- /dev/null
++++ b/gnss/GnssPsds.cpp
+@@ -0,0 +1,45 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <aidl/android/hardware/gnss/IGnss.h>
++
++#include "GnssPsds.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssPsds::setCallback(
++        const std::shared_ptr<IGnssPsdsCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssPsds::injectPsdsData(PsdsType /*psdsType*/,
++                                            const std::vector<uint8_t>& psdsData) {
++    if (psdsData.empty()) {
++        return ndk::ScopedAStatus::fromServiceSpecificError(IGnss::ERROR_INVALID_ARGUMENT);
++    } else {
++        return ndk::ScopedAStatus::ok();
++    }
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssPsds.h b/gnss/GnssPsds.h
+new file mode 100644
+index 0000000..6219047
+--- /dev/null
++++ b/gnss/GnssPsds.h
+@@ -0,0 +1,37 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <vector>
++#include <aidl/android/hardware/gnss/BnGnssPsds.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct GnssPsds : public BnGnssPsds {
++    ndk::ScopedAStatus setCallback(const std::shared_ptr<IGnssPsdsCallback>& callback) override;
++    ndk::ScopedAStatus injectPsdsData(PsdsType psdsType,
++                                      const std::vector<uint8_t>& psdsData) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssVisibilityControl.cpp b/gnss/GnssVisibilityControl.cpp
+new file mode 100644
+index 0000000..91aa5f9
+--- /dev/null
++++ b/gnss/GnssVisibilityControl.cpp
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <vector>
++#include "GnssVisibilityControl.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus GnssVisibilityControl::enableNfwLocationAccess(
++        const std::vector<std::string>& /*hostname*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus GnssVisibilityControl::setCallback(
++        const std::shared_ptr<IGnssVisibilityControlCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/GnssVisibilityControl.h b/gnss/GnssVisibilityControl.h
+new file mode 100644
+index 0000000..4b99e97
+--- /dev/null
++++ b/gnss/GnssVisibilityControl.h
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <aidl/android/hardware/gnss/visibility_control/BnGnssVisibilityControl.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++using visibility_control::BnGnssVisibilityControl;
++using visibility_control::IGnssVisibilityControlCallback;
++
++struct GnssVisibilityControl : public BnGnssVisibilityControl {
++    ndk::ScopedAStatus enableNfwLocationAccess(const std::vector<std::string>& hostname) override;
++    ndk::ScopedAStatus setCallback(
++            const std::shared_ptr<IGnssVisibilityControlCallback>& callback) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/HostFix.cpp b/gnss/HostFix.cpp
+new file mode 100644
+index 0000000..a057b27
+--- /dev/null
++++ b/gnss/HostFix.cpp
+@@ -0,0 +1,137 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ * Copyright (C) 2026 The Waydroid project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <time.h>
++
++#include "HostFix.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++namespace {
++constexpr char kPrefix[] = "$WDLOC,";
++
++std::vector<std::string> splitFields(const std::string& s) {
++    std::vector<std::string> out;
++    size_t start = 0;
++    while (true) {
++        const size_t comma = s.find(',', start);
++        out.push_back(s.substr(start, comma == std::string::npos ? std::string::npos
++                                                                 : comma - start));
++        if (comma == std::string::npos) {
++            return out;
++        }
++        start = comma + 1;
++    }
++}
++
++bool toDouble(const std::string& s, double* v) {
++    if (s.empty()) {
++        return false;
++    }
++    char* end = nullptr;
++    *v = strtod(s.c_str(), &end);
++    return end && *end == 0 && isfinite(*v);
++}
++
++std::optional<double> optionalDouble(const std::string& s) {
++    double v;
++    return toDouble(s, &v) ? std::optional<double>(v) : std::nullopt;
++}
++
++std::string withChecksum(const std::string& body) {
++    unsigned char sum = 0;
++    for (char c : body) {
++        sum ^= static_cast<unsigned char>(c);
++    }
++    char tail[8];
++    snprintf(tail, sizeof(tail), "*%02X\r\n", sum);
++    return "$" + body + tail;
++}
++
++std::string dmm(double degrees, int degreeDigits) {
++    degrees = fabs(degrees);
++    const int d = static_cast<int>(degrees);
++    const double m = (degrees - d) * 60.0;
++    char buf[32];
++    snprintf(buf, sizeof(buf), "%0*d%07.4f", degreeDigits, d, m);
++    return buf;
++}
++
++}  // namespace
++
++bool parseHostFix(const std::string& line, HostFix* fix) {
++    if (line.compare(0, sizeof(kPrefix) - 1, kPrefix) != 0) {
++        return false;
++    }
++    const std::vector<std::string> f = splitFields(line.substr(sizeof(kPrefix) - 1));
++    if (f.size() < 3) {
++        return false;
++    }
++    double t, lat, lon;
++    if (!toDouble(f[0], &t) || !toDouble(f[1], &lat) || !toDouble(f[2], &lon) ||
++        lat < -90 || lat > 90 || lon < -180 || lon > 180) {
++        return false;
++    }
++    HostFix out;
++    out.timeMs = static_cast<int64_t>(t);
++    out.latitude = lat;
++    out.longitude = lon;
++    if (f.size() > 3) out.altitude = optionalDouble(f[3]);
++    if (f.size() > 4) out.horizontalAccuracy = optionalDouble(f[4]);
++    if (f.size() > 5) out.verticalAccuracy = optionalDouble(f[5]);
++    if (f.size() > 6) out.speed = optionalDouble(f[6]);
++    if (f.size() > 7) out.bearing = optionalDouble(f[7]);
++    *fix = out;
++    return true;
++}
++
++std::vector<std::string> nmeaForFix(const HostFix& fix) {
++    const time_t secs = static_cast<time_t>(fix.timeMs / 1000);
++    struct tm utc;
++    gmtime_r(&secs, &utc);
++    char hms[32], dmy[32];
++    snprintf(hms, sizeof(hms), "%02d%02d%02d.%02d", utc.tm_hour, utc.tm_min, utc.tm_sec,
++             static_cast<int>((fix.timeMs % 1000) / 10));
++    snprintf(dmy, sizeof(dmy), "%02d%02d%02d", utc.tm_mday, utc.tm_mon + 1, utc.tm_year % 100);
++    const std::string lat = dmm(fix.latitude, 2) + (fix.latitude >= 0 ? ",N" : ",S");
++    const std::string lon = dmm(fix.longitude, 3) + (fix.longitude >= 0 ? ",E" : ",W");
++
++    char speed[16] = "", course[16] = "", alt[16] = "";
++    if (fix.speed) snprintf(speed, sizeof(speed), "%.1f", *fix.speed / 0.514444);
++    if (fix.bearing) snprintf(course, sizeof(course), "%.1f", *fix.bearing);
++    if (fix.altitude) snprintf(alt, sizeof(alt), "%.1f", *fix.altitude);
++
++    return {
++        withChecksum(std::string("GPRMC,") + hms + ",A," + lat + "," + lon + "," + speed +
++                     "," + course + "," + dmy + ",,,A"),
++        withChecksum(std::string("GPGGA,") + hms + "," + lat + "," + lon + ",1,,," + alt +
++                     ",M,,M,,"),
++    };
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/HostFix.h b/gnss/HostFix.h
+new file mode 100644
+index 0000000..d568014
+--- /dev/null
++++ b/gnss/HostFix.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ * Copyright (C) 2026 The Waydroid project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++// One fix per line from the host location bridge, empty fields unknown:
++//   $WDLOC,<fix time, ms since the epoch>,<latitude>,<longitude>,<altitude m>,
++//          <horizontal accuracy m>,<vertical accuracy m>,<speed m/s>,<bearing deg>
++struct HostFix {
++    int64_t timeMs = 0;
++    double latitude = 0;
++    double longitude = 0;
++    std::optional<double> altitude;
++    std::optional<double> horizontalAccuracy;
++    std::optional<double> verticalAccuracy;
++    std::optional<double> speed;
++    std::optional<double> bearing;
++};
++
++bool parseHostFix(const std::string& line, HostFix* fix);
++std::vector<std::string> nmeaForFix(const HostFix& fix);
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/IDataSink.h b/gnss/IDataSink.h
+new file mode 100644
+index 0000000..b9bd1e4
+--- /dev/null
++++ b/gnss/IDataSink.h
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <string>
++#include <vector>
++
++#include <aidl/android/hardware/gnss/IGnssCallback.h>
++#include <aidl/android/hardware/gnss/GnssLocation.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++struct IDataSink {
++    virtual ~IDataSink() {}
++
++    virtual void onGnssStatusCb(IGnssCallback::GnssStatusValue) = 0;
++    virtual void onGnssSvStatusCb(std::vector<IGnssCallback::GnssSvInfo>) = 0;
++    virtual void onGnssNmeaCb(int64_t timestampMs, std::string nmea) = 0;
++    virtual void onGnssLocationCb(GnssLocation location) = 0;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/MeasurementCorrectionsInterface.cpp b/gnss/MeasurementCorrectionsInterface.cpp
+new file mode 100644
+index 0000000..53b565f
+--- /dev/null
++++ b/gnss/MeasurementCorrectionsInterface.cpp
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "MeasurementCorrectionsInterface.h"
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++ndk::ScopedAStatus MeasurementCorrectionsInterface::setCorrections(
++        const MeasurementCorrections& /*corrections*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++ndk::ScopedAStatus MeasurementCorrectionsInterface::setCallback(
++        const std::shared_ptr<IMeasurementCorrectionsCallback>& /*callback*/) {
++    return ndk::ScopedAStatus::ok();
++}
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/MeasurementCorrectionsInterface.h b/gnss/MeasurementCorrectionsInterface.h
+new file mode 100644
+index 0000000..7f28fe1
+--- /dev/null
++++ b/gnss/MeasurementCorrectionsInterface.h
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++#include <aidl/android/hardware/gnss/measurement_corrections/BnMeasurementCorrectionsInterface.h>
++
++namespace aidl {
++namespace android {
++namespace hardware {
++namespace gnss {
++namespace implementation {
++
++using measurement_corrections::BnMeasurementCorrectionsInterface;
++using measurement_corrections::IMeasurementCorrectionsCallback;
++using measurement_corrections::MeasurementCorrections;
++
++struct MeasurementCorrectionsInterface : public BnMeasurementCorrectionsInterface {
++    ndk::ScopedAStatus setCorrections(const MeasurementCorrections& corrections) override;
++    ndk::ScopedAStatus setCallback(
++            const std::shared_ptr<IMeasurementCorrectionsCallback>& callback) override;
++};
++
++}  // namespace implementation
++}  // namespace gnss
++}  // namespace hardware
++}  // namespace android
++}  // namespace aidl
+diff --git a/gnss/android.hardware.gnss-service.waydroid.rc b/gnss/android.hardware.gnss-service.waydroid.rc
+new file mode 100644
+index 0000000..3a6350e
+--- /dev/null
++++ b/gnss/android.hardware.gnss-service.waydroid.rc
+@@ -0,0 +1,7 @@
++service vendor.gnss.waydroid /vendor/bin/hw/android.hardware.gnss-service.waydroid
++    interface aidl android.hardware.gnss.IGnss/default
++    class hal
++    user gps
++    group system gps radio
++    oneshot
++    disabled
+diff --git a/gnss/android.hardware.gnss-service.waydroid.xml b/gnss/android.hardware.gnss-service.waydroid.xml
+new file mode 100644
+index 0000000..7449310
+--- /dev/null
++++ b/gnss/android.hardware.gnss-service.waydroid.xml
+@@ -0,0 +1,10 @@
++<manifest version="1.0" type="device">
++    <hal format="aidl">
++        <name>android.hardware.gnss</name>
++        <version>2</version>
++        <interface>
++            <name>IGnss</name>
++            <instance>default</instance>
++        </interface>
++    </hal>
++</manifest>
+diff --git a/gnss/debug.h b/gnss/debug.h
+new file mode 100644
+index 0000000..cacaf3f
+--- /dev/null
++++ b/gnss/debug.h
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#if 1
++
++#include <log/log.h>
++
++#ifdef FAILURE_DEBUG_PREFIX
++
++#define FAILURE(X) \
++    (ALOGE("%s:%s:%d failure: %s", FAILURE_DEBUG_PREFIX, __func__, __LINE__, #X), X)
++
++#define FAILURE_V(X, FMT, ...) \
++    (ALOGE("%s:%s:%d failure: " FMT, FAILURE_DEBUG_PREFIX, __func__, __LINE__, __VA_ARGS__), X)
++
++#else
++
++#define FAILURE(X) \
++    (ALOGE("%s:%d failure: %s", __func__, __LINE__, #X), X)
++
++#define FAILURE_V(X, FMT, ...) \
++    (ALOGE("%s:%d failure: " FMT, __func__, __LINE__, __VA_ARGS__), X)
++
++#endif
++
++#else
++
++#define FAILURE(X) X
++#define FAILURE_V(X, ...) X
++
++#endif
+diff --git a/gnss/main.cpp b/gnss/main.cpp
+new file mode 100644
+index 0000000..6ec091b
+--- /dev/null
++++ b/gnss/main.cpp
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (C) 2020 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <android/binder_manager.h>
++#include <android/binder_process.h>
++#include <log/log.h>
++
++#include "Gnss.h"
++
++int main(int /* argc */, char* /* argv */ []) {
++    using ::aidl::android::hardware::gnss::implementation::Gnss;
++
++    ABinderProcess_setThreadPoolMaxThreadCount(2);
++    ABinderProcess_startThreadPool();
++
++    const auto gnss = ndk::SharedRefBase::make<Gnss>();
++
++    {
++        const std::string instance = std::string(Gnss::descriptor) + "/default";
++        if (AServiceManager_registerLazyService(gnss->asBinder().get(),
++                                                instance.c_str()) != STATUS_OK) {
++          ALOGE("%s:%d: Could not register '%s'", __func__, __LINE__, instance.c_str());
++          return android::NO_INIT;
++        }
++    }
++
++    ABinderProcess_joinThreadPool();
++    return 0;   // lazy HALs do exit.
++}
+diff --git a/product.mk b/product.mk
+index 91d9d58..c700003 100644
+--- a/product.mk
++++ b/product.mk
+@@ -37,3 +37,9 @@ PRODUCT_COPY_FILES += \
+ # PC mode
+ PRODUCT_PACKAGES += \
+     pc.xml
++
++# Location: a GNSS HAL fed with the host's location (gnss/), so apps get the
++# host location service's fixes through the gps provider; the host keeps the
++# only connection to the GNSS hardware.
++PRODUCT_PACKAGES += \
++    android.hardware.gnss-service.waydroid
+-- 
+2.53.0
+

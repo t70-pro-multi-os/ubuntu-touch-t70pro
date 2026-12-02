@@ -1,0 +1,509 @@
+From 8097874c8d7055ff9672c5bb8c088fb3db6edc50 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 00:38:00 +0900
+Subject: [PATCH] hwcomposer: the host's gralloc buffers over linux-dmabuf
+
+With gralloc "android" the hwcomposer hands the host compositor gralloc
+handles over android_wlegl, which only a libhybris compositor has. A host
+whose GPU runs a mainline driver draws with Mesa: its compositor takes
+dma-bufs. Each buffer then goes over linux-dmabuf, described by the
+mapper's standard metadata the way Mesa reads it (u_gralloc's IMapper
+path): the DRM format, the modifier and every plane's offset and stride.
+
+MediaTek's decoders write HAL_PIXEL_FORMAT_NV12_BLK, NV12 in 16x32 tiles:
+DRM_FORMAT_NV12 with DRM_FORMAT_MOD_MTK_16L_32S_TILE, which panfrost
+samples. A mapper that calls it linear, or does not answer, gets that
+modifier from a table, and planes from the stride when it gives none. UFO
+and the 10-bit tile formats have no DRM format: such a buffer is refused,
+as is a format or modifier the compositor did not advertise, instead of
+being sent.
+
+Each kind of buffer is logged once: what the mapper answered, what was
+sent, and the dma-buf's exporter. With android_wlegl the same line is
+written when persist.waydroid.log_buffer_formats is set, to read off a
+device what a dma-buf compositor would get.
+
+Protected layers keep their own subsurface (protected overlay); over
+linux-dmabuf they carry no mark, the compositor knows them by the heap that
+exported them. Nothing maps or samples them, and the CPU readback now
+refuses them too.
+
+minigbm buffers go over with all their planes as well.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/gralloc_handler.cpp | 362 ++++++++++++++++++++++++++++++++-
+ hwcomposer/task-scene.cpp      |   3 +-
+ hwcomposer/wayland-hwc.cpp     |  17 +-
+ 3 files changed, 373 insertions(+), 9 deletions(-)
+
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index 1f0eb07..535645a 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -25,8 +25,16 @@
+ 
+ #include "gralloc_handler.h"
+ 
++#include <algorithm>
+ #include <cstdint>
++#include <cstdio>
+ #include <memory>
++#include <mutex>
++#include <set>
++#include <sstream>
++#include <string>
++#include <tuple>
++#include <vector>
+ 
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -198,13 +206,341 @@ std::unique_ptr<buffer> create_dmabuf_wl_buffer(wl_conn *conn, const buffer_meta
+     return buf;
+ }
+ 
++namespace {
++/* MediaTek's buffer formats outside AOSP's list (its graphics_mtk_defs.h). */
++constexpr uint32_t kMtkFormatNv12Blk = 0x7F000001;       /* NV12 in tiles: V4L2 MM21 */
++constexpr uint32_t kMtkFormatNv12BlkFcm = 0x7F000002;    /* the same, field mode */
++constexpr uint32_t kMtkFormatNv12Blk10BitH = 0x7F000004; /* 10 bits in tiles */
++constexpr uint32_t kMtkFormatNv12Blk10BitV = 0x7F000005;
++constexpr uint32_t kMtkFormatUfo10BitH = 0x7F000006;     /* compressed, 10 bits */
++constexpr uint32_t kMtkFormatUfo10BitV = 0x7F000007;
++constexpr uint32_t kMtkFormatYuyv = 0x10c;
++constexpr uint32_t kMtkFormatUfo = 0x10f;                /* compressed */
++constexpr uint32_t kMtkFormatNv12 = 0x110;
++constexpr uint32_t kMtkFormatI420 = 0x32315669;
++/* DRM_FORMAT_MOD_MTK_16L_32S_TILE: NV12 in 16x32 luma tiles and 16x16 chroma
++ * tiles, what MediaTek's decoders write. Mesa's panfrost samples it. */
++constexpr uint64_t kModifierMtk16L32S = 0x0b00000000000001ULL;
++
++struct dmabuf_plane {
++    int fd;
++    uint32_t offset;
++    uint32_t stride;
++};
++
++struct dmabuf_description {
++    uint32_t fourcc = 0;
++    uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
++    std::vector<dmabuf_plane> planes;
++};
++
++std::string fourcc_name(uint32_t fourcc) {
++    if (!fourcc)
++        return "none";
++    std::string name;
++    for (int shift = 0; shift < 32; shift += 8) {
++        char c = static_cast<char>((fourcc >> shift) & 0xff);
++        name += (c >= 32 && c < 127) ? c : '?';
++    }
++    return name;
++}
++
++/* The DRM format of a HAL format, for a mapper that does not tell. */
++uint32_t fourcc_of_hal_format(uint32_t format) {
++    switch (format) {
++        case HAL_PIXEL_FORMAT_RGBA_8888: return DRM_FORMAT_ABGR8888;
++        case HAL_PIXEL_FORMAT_RGBX_8888: return DRM_FORMAT_XBGR8888;
++        case HAL_PIXEL_FORMAT_BGRA_8888: return DRM_FORMAT_ARGB8888;
++        case HAL_PIXEL_FORMAT_RGB_888: return DRM_FORMAT_BGR888;
++        case HAL_PIXEL_FORMAT_RGB_565: return DRM_FORMAT_RGB565;
++        case HAL_PIXEL_FORMAT_RGBA_1010102: return DRM_FORMAT_ABGR2101010;
++        case HAL_PIXEL_FORMAT_RGBA_FP16: return DRM_FORMAT_ABGR16161616F;
++        case HAL_PIXEL_FORMAT_YV12: return DRM_FORMAT_YVU420;
++        case HAL_PIXEL_FORMAT_YCRCB_420_SP: return DRM_FORMAT_NV21;
++        case HAL_PIXEL_FORMAT_YCBCR_422_I:
++        case kMtkFormatYuyv: return DRM_FORMAT_YUYV;
++        case kMtkFormatNv12:
++        case kMtkFormatNv12Blk:
++        case kMtkFormatNv12BlkFcm: return DRM_FORMAT_NV12;
++        case kMtkFormatI420: return DRM_FORMAT_YUV420;
++        default: return 0;
++    }
++}
++
++/* Bytes per pixel of the one-plane formats, 0 for the others. */
++uint32_t bytes_per_pixel(uint32_t fourcc) {
++    switch (fourcc) {
++        case DRM_FORMAT_ABGR8888:
++        case DRM_FORMAT_XBGR8888:
++        case DRM_FORMAT_ARGB8888:
++        case DRM_FORMAT_XRGB8888:
++        case DRM_FORMAT_ABGR2101010: return 4;
++        case DRM_FORMAT_ABGR16161616F: return 8;
++        case DRM_FORMAT_BGR888:
++        case DRM_FORMAT_RGB888: return 3;
++        case DRM_FORMAT_RGB565:
++        case DRM_FORMAT_BGR565:
++        case DRM_FORMAT_YUYV: return 2;
++        default: return 0;
++    }
++}
++
++/* Who allocated a dma-buf: its exporter's name (a secure heap names itself). */
++std::string dmabuf_exporter(int fd) {
++    char path[64];
++    snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", fd);
++    FILE *f = fopen(path, "re");
++    if (!f)
++        return "?";
++    std::string name = "?";
++    char line[256];
++    while (fgets(line, sizeof(line), f)) {
++        if (strncmp(line, "exp_name:", 9) == 0) {
++            name = line + 9;
++            name.erase(0, name.find_first_not_of(" \t"));
++            name.erase(name.find_last_not_of(" \t\n") + 1);
++            break;
++        }
++    }
++    fclose(f);
++    return name;
++}
++
++/* What a buffer of the host's gralloc (or any) is as a dma-buf, from the
++ * mapper's standard metadata, read the way Mesa reads it for the GPU
++ * (u_gralloc's IMapper path): the DRM format, the modifier and every plane's
++ * place. handle is an imported one. The report says what the mapper answered
++ * and what was made of it. False when the buffer has no DRM description. */
++bool describe_gralloc_buffer(buffer_handle_t handle, const buffer_metadata &metadata,
++                             dmabuf_description *out, std::string *report) {
++    auto &mapper = android::GraphicBufferMapper::get();
++    std::ostringstream text;
++
++    uint32_t fourcc = 0;
++    android::status_t fourcc_status = mapper.getPixelFormatFourCC(handle, &fourcc);
++    uint64_t modifier = 0;
++    android::status_t modifier_status = mapper.getPixelFormatModifier(handle, &modifier);
++    std::vector<android::ui::PlaneLayout> layouts;
++    android::status_t layouts_status = mapper.getPlaneLayouts(handle, &layouts);
++    uint64_t usage = 0;
++    mapper.getUsage(handle, &usage);
++
++    text << "HAL format 0x" << std::hex << metadata.format << std::dec << " " << metadata.width << "x"
++         << metadata.height << " stride " << metadata.pixel_stride << " usage 0x" << std::hex << usage
++         << std::dec << " fds " << handle->numFds;
++    if (handle->numFds > 0)
++        text << " exporter '" << dmabuf_exporter(handle->data[0]) << "'";
++    text << "; mapper: fourcc '" << fourcc_name(fourcc) << "' (" << fourcc_status << ") modifier 0x"
++         << std::hex << modifier << std::dec << " (" << modifier_status << ") planes " << layouts.size()
++         << " (" << layouts_status << ")";
++    for (const auto &layout : layouts)
++        text << " [offset " << layout.offsetInBytes << " stride " << layout.strideInBytes << " "
++             << layout.widthInSamples << "x" << layout.heightInSamples << "]";
++
++    bool ok = true;
++    switch (metadata.format) {
++        case kMtkFormatUfo:
++        case kMtkFormatUfo10BitH:
++        case kMtkFormatUfo10BitV:
++        case kMtkFormatNv12Blk10BitH:
++        case kMtkFormatNv12Blk10BitV:
++            /* Compressed, or 10 bits in tiles: no GPU reads these. */
++            text << "; no DRM format for this one";
++            ok = false;
++            break;
++        default:
++            break;
++    }
++
++    if (fourcc_status != android::OK || !fourcc)
++        fourcc = fourcc_of_hal_format(metadata.format);
++    if (!fourcc) {
++        text << "; unknown format";
++        ok = false;
++    }
++    if (modifier_status != android::OK)
++        modifier = DRM_FORMAT_MOD_LINEAR;
++    if (metadata.format == kMtkFormatNv12Blk || metadata.format == kMtkFormatNv12BlkFcm) {
++        /* The tiles are the format; a mapper that says linear NV12, or
++         * nothing, means them. */
++        fourcc = DRM_FORMAT_NV12;
++        if (modifier == DRM_FORMAT_MOD_LINEAR || modifier == DRM_FORMAT_MOD_INVALID)
++            modifier = kModifierMtk16L32S;
++    }
++    out->fourcc = fourcc;
++    out->modifier = modifier;
++    out->planes.clear();
++
++    if (ok && layouts_status == android::OK && !layouts.empty()) {
++        int fd_index = 0;
++        for (size_t i = 0; i < layouts.size(); i++) {
++            /* As Mesa takes it: a later plane at offset 0 is in the next
++             * dma-buf of the handle, any other in the same one. */
++            if (i > 0 && layouts[i].offsetInBytes == 0)
++                fd_index++;
++            if (fd_index >= handle->numFds) {
++                text << "; plane " << i << " has no fd";
++                ok = false;
++                break;
++            }
++            out->planes.push_back({handle->data[fd_index], static_cast<uint32_t>(layouts[i].offsetInBytes),
++                                   static_cast<uint32_t>(layouts[i].strideInBytes)});
++        }
++    } else if (ok && handle->numFds > 0) {
++        /* No layout from the mapper: what the format and the stride say. */
++        uint32_t bpp = bytes_per_pixel(fourcc);
++        if (bpp) {
++            out->planes.push_back({handle->data[0], 0, metadata.pixel_stride * bpp});
++            text << "; plane guessed from the stride";
++        } else if (fourcc == DRM_FORMAT_NV12 && modifier == kModifierMtk16L32S) {
++            /* Luma rows up to a whole 32-row tile, chroma right after. */
++            uint32_t stride = (metadata.pixel_stride + 15) & ~15u;
++            uint32_t rows = (metadata.height + 31) & ~31u;
++            out->planes.push_back({handle->data[0], 0, stride});
++            out->planes.push_back({handle->data[0], stride * rows, stride});
++            text << "; planes guessed from the stride";
++        } else {
++            text << "; no plane layout";
++            ok = false;
++        }
++    } else if (ok) {
++        text << "; no fd";
++        ok = false;
++    }
++
++    if (ok) {
++        text << "; as dma-buf: '" << fourcc_name(out->fourcc) << "' modifier 0x" << std::hex << out->modifier
++             << std::dec;
++        for (const auto &plane : out->planes)
++            text << " [offset " << plane.offset << " stride " << plane.stride << "]";
++    }
++    *report = text.str();
++    return ok;
++}
++
++/* Each kind of buffer once in the log: what the mapper says about the
++ * formats of the host's gralloc is read off a device this way. */
++void report_gralloc_buffer_once(const buffer_metadata &metadata, const dmabuf_description &desc,
++                                const std::string &outcome, const std::string &report) {
++    static std::mutex lock;
++    static std::set<std::tuple<uint32_t, uint32_t, uint64_t, size_t, std::string>> seen;
++    std::lock_guard<std::mutex> guard(lock);
++    if (seen.size() > 256
++            || !seen.emplace(metadata.format, desc.fourcc, desc.modifier, desc.planes.size(), outcome).second)
++        return;
++    ALOGI("gralloc buffer %s: %s", outcome.c_str(), report.c_str());
++}
++
++/* Whether the compositor takes dma-bufs of this format and modifier. With
++ * no modifier listed for the format it only takes the layout the format
++ * implies: *sent is then DRM_FORMAT_MOD_INVALID, for a linear buffer. */
++bool host_takes_dmabuf(wl_conn *conn, uint32_t fourcc, uint64_t modifier, uint64_t *sent) {
++    *sent = modifier;
++    auto it = conn->modifiers.find(fourcc);
++    if (it != conn->modifiers.end() && !it->second.empty())
++        return std::find(it->second.begin(), it->second.end(), modifier) != it->second.end();
++    *sent = DRM_FORMAT_MOD_INVALID;
++    return conn->formats.count(fourcc) == 1 && modifier == DRM_FORMAT_MOD_LINEAR;
++}
++
++/* A wl_buffer of every plane of a described dma-buf. */
++std::unique_ptr<buffer> create_described_wl_buffer(wl_conn *conn, const buffer_metadata& metadata,
++                                                   const dmabuf_description &desc, uint64_t modifier,
++                                                   buffer_handle_t handle,
++                                                   const wl_buffer_listener *listener, void *listener_data) {
++    std::unique_ptr<buffer> buf { new buffer() };
++    buf->conn = conn;
++    buf->metadata = metadata;
++    buf->handle = handle;
++
++    zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(conn->dmabuf);
++    for (size_t i = 0; i < desc.planes.size(); i++)
++        zwp_linux_buffer_params_v1_add(params, desc.planes[i].fd, i, desc.planes[i].offset, desc.planes[i].stride,
++                                       modifier >> 32, modifier & 0xffffffff);
++    zwp_linux_buffer_params_v1_add_listener(params, &params_listener, nullptr);
++    buf->wl_buffer = zwp_linux_buffer_params_v1_create_immed(params, metadata.width, metadata.height, desc.fourcc, 0);
++    zwp_linux_buffer_params_v1_destroy(params);
++    if (!buf->wl_buffer)
++        return nullptr;
++    if (listener)
++        wl_buffer_add_listener(buf->wl_buffer, listener, listener_data);
++    else
++        wl_buffer_add_listener(buf->wl_buffer, &buffer_listener, nullptr);
++    return buf;
++}
++
++/* A buffer of the host's gralloc for a compositor without android_wlegl: the
++ * host's GPU runs a mainline driver, its compositor draws with Mesa and takes
++ * dma-bufs. Nothing here maps or samples the buffer, so a protected one (a
++ * secure decoder's output) goes through as it is; the compositor knows it by
++ * the heap that exported it. */
++std::unique_ptr<buffer> create_gralloc_dmabuf_wl_buffer(wl_conn *conn, const buffer_metadata& metadata,
++                                                        buffer_handle_t handle,
++                                                        const wl_buffer_listener *listener, void *listener_data) {
++    for (int i = 0; i < handle->numFds; i++) {
++        if (fcntl(handle->data[i], F_GETFD) == -1) {
++            ALOGE("create_gralloc_dmabuf_wl_buffer: handle %p fd[%d]=%d invalid (%s), refusing buffer",
++                  handle, i, handle->data[i], strerror(errno));
++            return nullptr;
++        }
++    }
++
++    /* The mapper answers for handles it imported (MediaTek's faults on
++     * others); the layer's may be one of another process. */
++    auto &mapper = android::GraphicBufferMapper::get();
++    buffer_handle_t imported = nullptr;
++    if (mapper.importBufferNoValidate(handle, &imported) != android::OK || !imported) {
++        ALOGE("create_gralloc_dmabuf_wl_buffer: import failed for %p", handle);
++        return nullptr;
++    }
++
++    dmabuf_description desc;
++    std::string report;
++    uint64_t modifier = DRM_FORMAT_MOD_INVALID;
++    std::unique_ptr<buffer> buf;
++    if (!describe_gralloc_buffer(imported, metadata, &desc, &report)) {
++        report_gralloc_buffer_once(metadata, desc, "has no dma-buf description", report);
++    } else if (!host_takes_dmabuf(conn, desc.fourcc, desc.modifier, &modifier)) {
++        report_gralloc_buffer_once(metadata, desc, "is not a format the compositor takes", report);
++    } else {
++        report_gralloc_buffer_once(metadata, desc, "as dma-buf", report);
++        /* libwayland dups the fds as the planes are added */
++        buf = create_described_wl_buffer(conn, metadata, desc, modifier, handle, listener, listener_data);
++    }
++    mapper.freeBuffer(imported);
++    return buf;
++}
++
++/* With android_wlegl the handle goes over as it is; what the mapper would
++ * say about it is still worth a line when asked for
++ * (persist.waydroid.log_buffer_formats), to read off a device what a
++ * dma-buf compositor would get. */
++void report_gralloc_buffer_if_asked(const buffer_metadata& metadata, buffer_handle_t handle) {
++    static const bool asked = property_get_bool("persist.waydroid.log_buffer_formats", false);
++    if (!asked)
++        return;
++    auto &mapper = android::GraphicBufferMapper::get();
++    buffer_handle_t imported = nullptr;
++    if (mapper.importBufferNoValidate(handle, &imported) != android::OK || !imported)
++        return;
++    dmabuf_description desc;
++    std::string report;
++    bool described = describe_gralloc_buffer(imported, metadata, &desc, &report);
++    report_gralloc_buffer_once(metadata, desc, described ? "over android_wlegl" : "has no dma-buf description", report);
++    mapper.freeBuffer(imported);
++}
++} // namespace
++
+ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_metadata& metadata, buffer_handle_t handle,
+                                                  const wl_buffer_listener *listener, void *listener_data)
+ {
+     if (!conn->android_wlegl) {
+-        ALOGE("create_android_wl_buffer called without android_wlegl");
++        if (conn->dmabuf)
++            return create_gralloc_dmabuf_wl_buffer(conn, metadata, handle, listener, listener_data);
++        ALOGE("create_android_wl_buffer called without android_wlegl or linux-dmabuf");
+         return nullptr;
+     }
++    report_gralloc_buffer_if_asked(metadata, handle);
+ 
+     std::unique_ptr<buffer> buf { new buffer() };
+     buf->conn = conn;
+@@ -315,7 +651,17 @@ std::unique_ptr<buffer> create_buffer_gbm(wl_conn *conn, const buffer_metadata&
+ }
+ std::unique_ptr<buffer> create_buffer_cros(wl_conn *conn, const buffer_metadata& metadata, buffer_handle_t handle) {
+     auto *cros_handle = reinterpret_cast<const cros_gralloc_handle *>(handle);
+-    return create_dmabuf_wl_buffer(conn, metadata, cros_handle->fds[0], cros_handle->format, cros_handle->strides[0], cros_handle->offsets[0], cros_handle->format_modifier, handle);
++    if (cros_handle->num_planes <= 1)
++        return create_dmabuf_wl_buffer(conn, metadata, cros_handle->fds[0], cros_handle->format, cros_handle->strides[0], cros_handle->offsets[0], cros_handle->format_modifier, handle);
++
++    /* Every plane (NV12's chroma, YV12's two). minigbm keeps one fd per
++     * plane in the handle, the same dma-buf when the planes share one. */
++    dmabuf_description desc;
++    desc.fourcc = cros_handle->format;
++    desc.modifier = cros_handle->format_modifier;
++    for (uint32_t i = 0; i < cros_handle->num_planes && i < DRV_MAX_PLANES; i++)
++        desc.planes.push_back({cros_handle->fds[i], cros_handle->offsets[i], cros_handle->strides[i]});
++    return create_described_wl_buffer(conn, metadata, desc, desc.modifier, handle, nullptr, nullptr);
+ }
+ std::unique_ptr<buffer> create_buffer_android(wl_conn *conn, const buffer_metadata& metadata, buffer_handle_t handle) {
+     return create_android_wl_buffer(conn, metadata, handle);
+@@ -323,7 +669,7 @@ std::unique_ptr<buffer> create_buffer_android(wl_conn *conn, const buffer_metada
+ // SHM cannot present gralloc-android buffers, so fail loudly instead of
+ // falling back to it and rendering garbage.
+ std::unique_ptr<buffer> create_buffer_missing_android_wlegl(wl_conn *conn __unused, const buffer_metadata& metadata, buffer_handle_t handle) {
+-    ALOGE("GRALLOC_ANDROID selected but Wayland compositor does not advertise android_wlegl; refusing SHM fallback for format=%u stride=%u %ux%u handle=%p",
++    ALOGE("GRALLOC_ANDROID selected but Wayland compositor advertises neither android_wlegl nor linux-dmabuf; refusing SHM fallback for format=%u stride=%u %ux%u handle=%p",
+           metadata.format, metadata.pixel_stride, metadata.width, metadata.height, handle);
+     return nullptr;
+ }
+@@ -350,6 +696,10 @@ bool is_protected_buffer(buffer_handle_t handle) {
+ bool cpu_render_to_pixels(buffer *buffer) {
+     const auto &metadata = buffer->metadata;
+ 
++    /* Protected content is not for the CPU either. */
++    if (is_protected_buffer(buffer->handle))
++        return false;
++
+     switch (metadata.format) {
+         case HAL_PIXEL_FORMAT_RGBA_8888:
+         case HAL_PIXEL_FORMAT_RGBX_8888:
+@@ -483,9 +833,11 @@ gralloc_handler::create_buffer_func gralloc_handler::select_create_buffer_impl(w
+     } else if (gralloc_type == GrallocType::GRALLOC_CROS && conn->dmabuf) {
+         return create_buffer_cros;
+     } else if (gralloc_type == GrallocType::GRALLOC_ANDROID) {
+-        if (conn->android_wlegl)
++        /* The handle itself over android_wlegl (a libhybris compositor), or
++         * its dma-buf by what the mapper says of it */
++        if (conn->android_wlegl || conn->dmabuf)
+             return create_buffer_android;
+-        ALOGE("GRALLOC_ANDROID requested, but android_wlegl is unavailable on the Wayland compositor");
++        ALOGE("GRALLOC_ANDROID requested, but the Wayland compositor has neither android_wlegl nor linux-dmabuf");
+         return create_buffer_missing_android_wlegl;
+     } else {
+         return create_buffer_generic;
+diff --git a/hwcomposer/task-scene.cpp b/hwcomposer/task-scene.cpp
+index 2d05907..ce28c2a 100644
+--- a/hwcomposer/task-scene.cpp
++++ b/hwcomposer/task-scene.cpp
+@@ -140,7 +140,8 @@ std::shared_ptr<buffer> create_solid_buffer(wl_conn *conn, uint32_t argb, int32_
+ }
+ 
+ /* Import a producer buffer the way this gralloc reaches the host: the
+- * Android handle over android_wlegl (Halium), or its dmabuf. */
++ * Android handle over android_wlegl (Halium; as a dma-buf when the host's
++ * compositor has no android_wlegl), or its dmabuf. */
+ std::shared_ptr<buffer> import_scene_buffer(waydroid_hwc_composer_device_1 *pdev, wl_conn *conn,
+                                             const scene_post_layer &l) {
+     buffer_metadata md {};
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index e520258..d4d27ae 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -3565,7 +3565,9 @@ registry_handle_global(void *data, struct wl_registry *registry,
+                (strcmp(interface, "android_wlegl") == 0)) {
+         conn->android_wlegl = (struct android_wlegl*)wl_registry_bind(registry, id,
+                 &android_wlegl_interface, 1);
+-    } else if ((conn->dpy->gtype == GrallocType::GRALLOC_GBM || conn->dpy->gtype == GrallocType::GRALLOC_CROS) &&
++    } else if ((conn->dpy->gtype == GrallocType::GRALLOC_GBM || conn->dpy->gtype == GrallocType::GRALLOC_CROS ||
++                /* the host's gralloc without android_wlegl: its dma-bufs */
++                conn->dpy->gtype == GrallocType::GRALLOC_ANDROID) &&
+                (strcmp(interface, "zwp_linux_dmabuf_v1") == 0)) {
+         if (version < 3)
+             return;
+@@ -4005,9 +4007,18 @@ static bool wl_conn_open(struct wl_conn *conn) {
+     conn->registry = wl_display_get_registry(conn->display);
+     wl_registry_add_listener(conn->registry, &registry_listener, conn);
+     wl_display_roundtrip(conn->display);
++    /* Once more for what linux-dmabuf sends after it is bound: the formats
++     * and modifiers the compositor takes are known before the first buffer
++     * is checked against them. */
++    if (conn->dmabuf)
++        wl_display_roundtrip(conn->display);
+ 
+-    if (conn->dpy->gtype == GrallocType::GRALLOC_ANDROID && !conn->android_wlegl)
+-        ALOGE("GRALLOC_ANDROID requested, but the Wayland compositor did not advertise android_wlegl");
++    if (conn->dpy->gtype == GrallocType::GRALLOC_ANDROID && !conn->android_wlegl) {
++        if (conn->dmabuf)
++            ALOGI("No android_wlegl on the Wayland compositor: gralloc buffers go over linux-dmabuf");
++        else
++            ALOGE("GRALLOC_ANDROID requested, but the Wayland compositor advertised neither android_wlegl nor linux-dmabuf");
++    }
+ 
+     if (pthread_create(&conn->wayland_thread, nullptr, wl_conn_thread, conn) != 0) {
+         ALOGE("Couldn't create wayland thread");
+-- 
+2.53.0
+
