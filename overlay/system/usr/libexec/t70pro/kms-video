@@ -1,0 +1,73 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Video in graphics mode K: Ubuntu's own programs decode on the SoC's V4L2
+# decoder (mtk-vcodec-dec, served by the Android container's v3avpud through
+# /dev/vcu) with GStreamer's video4linux2 plugin, and show the decoder's
+# dma-bufs (NV12 in MediaTek's 16x32 tiles, DRM modifier 0x0b00000000000001)
+# through Mesa: panfrost imports them as external images and detiles on the
+# GPU. Mode H keeps gst-hybris (Android's MediaCodec) and libhybris.
+#
+#   kms-video env          mode K's video environment, VAR=value lines from
+#                          /usr/share/t70pro/gfx-mode-kms-video.env; nothing
+#                          in mode H
+#   kms-video run CMD...   CMD with that environment (mode K only)
+#   kms-video nodes        the decoder's device nodes, one per line
+#   kms-video access       mode K, as root: lets group video open the
+#                          decoder's nodes (an ACL; owner, group and mode
+#                          stay Android's). udev runs it for each node
+#                          (73-t70pro-video-decoder.rules), and
+#                          t70pro-kms-video.service once the mode is known.
+#
+# For the user manager (67-t70-kms-video) and login shells
+# (/etc/profile.d/t70pro-kms-video.sh); by hand, e.g.
+#   kms-video run gst-launch-1.0 playbin uri=file:///home/phablet/Videos/a.mp4
+# The device check is /usr/libexec/t70pro/kms-video-check.
+set -u
+# udev runs this without a PATH.
+PATH=${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export PATH
+envfile=/usr/share/t70pro/gfx-mode-kms-video.env
+decoder=mtk-vcodec-dec
+
+lines() {
+    /usr/libexec/t70pro/gfx-mode is kms || return 0
+    grep -Ev '^[[:space:]]*(#|$)' "$envfile"
+}
+
+# /dev/videoN of every V4L2 device whose name is the decoder's.
+nodes() {
+    for name in /sys/class/video4linux/video*/name; do
+        [ -r "$name" ] || continue
+        [ "$(cat "$name")" = "$decoder" ] || continue
+        node=/dev/$(basename "$(dirname "$name")")
+        [ -c "$node" ] && echo "$node"
+    done
+    return 0
+}
+
+case "${1:-}" in
+env)
+    lines ;;
+run)
+    shift
+    [ $# -gt 0 ] || { echo "usage: kms-video run CMD..." >&2; exit 2; }
+    vars=$(lines)
+    [ -n "$vars" ] || { echo "kms-video: not graphics mode K" >&2; exit 1; }
+    for v in $vars; do
+        export "$v"
+    done
+    exec "$@" ;;
+nodes)
+    nodes ;;
+access)
+    /usr/libexec/t70pro/gfx-mode is kms || exit 0
+    status=0
+    for node in $(nodes); do
+        setfacl -m g:video:rw "$node" || status=1
+    done
+    exit $status ;;
+*)
+    echo "usage: kms-video env | run CMD... | nodes | access" >&2
+    exit 2 ;;
+esac

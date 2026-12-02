@@ -1,0 +1,18 @@
+# Graphics mode K: group video may open the V4L2 video decoder
+# (/usr/libexec/t70pro/kms-video access), for a decoder node that udev added
+# before t70pro-gpu-mode.service published the mode. udev does the same for
+# nodes that appear later (73-t70pro-video-decoder.rules). Nothing in mode H.
+[Unit]
+Description=T70 Pro: the video decoder for Ubuntu's programs (graphics mode K)
+Documentation=file:///usr/libexec/t70pro/kms-video
+After=t70pro-gpu-mode.service systemd-udevd.service
+ConditionPathExists=/run/t70pro/gfx-mode
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/libexec/t70pro/gfx-mode is kms
+ExecStart=/usr/libexec/t70pro/kms-video access
+
+[Install]
+WantedBy=multi-user.target
