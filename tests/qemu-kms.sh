@@ -767,6 +767,12 @@ for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
     echo "session: $(loginctl show-session "$s" -p Name -p Seat -p VTNr -p Type -p Class -p State -p Service | sort | tr '\n' ' ')"
 done
 echo "refused sessions: $(journalctl -b --no-pager | grep -cE 'VT number out of range|Seat has no VTs but VT number not 0')"
+# systemd breaks an ordering cycle by dropping a start job of its choice.
+# This only sees the cycles of this boot: the Android container's unit is
+# masked here, and what is ordered against it is checked on the image by
+# tests/image-units-check.sh.
+echo "ordering cycles: $(journalctl -b --no-pager | grep -cE 'Found ordering cycle|ordering cycle')"
+journalctl -b --no-pager | grep -E 'Found ordering cycle|Found dependency on|deleted to break ordering cycle' | head -n 12 | sed 's/^/cycle: /'
 # For reading only: a PAM session opened for phablet without a password
 # (machinectl, systemctl -M phablet@) logs the same lines as a failed login.
 echo "pam_fscrypt errors: $(journalctl -b --no-pager | grep -cE 'pam_fscrypt.*(AUTHTOK data missing|Required key not available)')"
@@ -800,6 +806,7 @@ EOF
     expect '^lightdm: active' "lightdm is not running"
     expect '^session: Class=(user|greeter) .*Seat=seat0 .*State=active Type=wayland VTNr=[1-9]' "no active seat0 Wayland session on a VT"
     expect '^refused sessions: 0$' "logind refused a session"
+    expect '^ordering cycles: 0$' "systemd found an ordering cycle between units (cycle: lines)"
     # An encrypted home is open once its user is logged in.
     if grep -q '^home: .* is encrypted' "$report" && grep -q '^session: Class=user ' "$report"; then
         expect '^home unlocked: Yes' "the login did not unlock the encrypted home"
