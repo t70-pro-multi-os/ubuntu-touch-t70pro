@@ -99,6 +99,8 @@ off() {
     for d in $(panfrost_devfreqs); do
         w "$d/min_freq" 0
     done
+    # back to the setting of t70pro-gpu-mode gpu-floor
+    [ -x /usr/libexec/t70pro/gpu-floor ] && /usr/libexec/t70pro/gpu-floor > /dev/null
     [ -e "$dvfsrc/userspace/set_freq" ] && w "$dvfsrc/userspace/set_freq" 0
     echo "perf-max: off"
 }
