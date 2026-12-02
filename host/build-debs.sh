@@ -392,12 +392,51 @@ install_mir2_dev() {
     in_chroot sh -ec "cd /build/mir2-dev-debs && apt-get install -y -q --no-install-recommends --allow-downgrades ./*.deb"
 }
 
+# use_lut_fork <source being built>: this port's lomiri-ui-toolkit in place of
+# the archive's, for those of its packages the build dependencies installed.
+# The rootfs has the port's build of the toolkit (lut_rev), and what links
+# against it has to be built against it: the toolkit's packages declare
+# "this version or later" to their users (dh_makeshlibs -V), so a package
+# built the day the archive moved ahead of lut_rev depends on a toolkit the
+# rootfs does not have (2026-12-02: lomiri built against the archive's
+# ...369 could not be installed next to the port's ...368+t70pro1).
+use_lut_fork() {
+    [ "$1" != lomiri-ui-toolkit ] || return 0
+    local installed v p d a f found=()
+    installed=$(in_chroot dpkg-query -W -f '${Package} ${source:Package} ${db:Status-Status}\n' |
+        awk '$2 == "lomiri-ui-toolkit" && $3 == "installed" {print $1}')
+    [ -n "$installed" ] || return 0
+    [ -d "$work/lomiri-ui-toolkit" ] ||
+        fetch t70pro-lomiri-ui-toolkit "$lut_url" "$lut_rev" "$work/lomiri-ui-toolkit"
+    v=$(dpkg-parsechangelog -l "$work/lomiri-ui-toolkit/debian/changelog" -S Version)
+    for p in $installed; do
+        f=""
+        for d in "$work" "$repo"; do
+            for a in arm64 all; do
+                [ -f "$d/${p}_${v}_$a.deb" ] && { f="$d/${p}_${v}_$a.deb"; break 2; }
+            done
+        done
+        [ -n "$f" ] || { echo "use_lut_fork: no ${p} ${v}; build lomiri-ui-toolkit first" >&2; exit 1; }
+        found+=("$f")
+    done
+    rm -rf "$work/lut-debs"; mkdir -p "$work/lut-debs"
+    cp "${found[@]}" "$work/lut-debs/"
+    in_chroot sh -ec "cd /build/lut-debs && apt-get install -y -q --no-install-recommends --allow-downgrades ./*.deb"
+    # Still build dependencies: they go when the build's are removed.
+    # shellcheck disable=SC2086
+    in_chroot apt-mark auto $installed > /dev/null
+    echo "use_lut_fork: $1 builds against lomiri-ui-toolkit $v ($(echo $installed | wc -w) packages)"
+}
+
 # build <source tree in the chroot under /build> [DEB_BUILD_OPTIONS] [DEB_BUILD_PROFILES]
 build() {
     local src="$1" options="${2:-}" profiles="${3:-}"
     in_chroot sh -ec "cd /build/$src
         export DEB_BUILD_PROFILES='$profiles'
-        mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' debian/control
+        mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' debian/control"
+    use_lut_fork "$src"
+    in_chroot sh -ec "cd /build/$src
+        export DEB_BUILD_PROFILES='$profiles'
         DEB_BUILD_OPTIONS='$options' dpkg-buildpackage -b -uc -us -j\$(nproc)
         apt-get purge -y -q \$(dpkg-parsechangelog -S Source)-build-deps
         apt-get autoremove -y -q --purge"
