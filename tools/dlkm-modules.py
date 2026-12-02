@@ -38,8 +38,8 @@ GPU stack and what needs it), and "blocked", those modules' file names.
 Every other vendor_dlkm module must load without the excluded ones; when one
 needs them (thermal_interface and mtk_peak_power_budget link the GPU-DVFS
 wrapper in a kernel_device_modules before 6c9eaa1 and 3ac5d42) the lists
-are not written, with a warning, and a panfrost boot keeps the container off
-as before.
+are not written, with a warning, and a panfrost boot keeps the container
+off.
 
 modules/panfrost.vendor_dlkm.add names modules only that mode loads, each
 with the excluded module whose place in modules.load it takes (ged_ge.ko for

@@ -1,8 +1,9 @@
 #!/bin/sh
-# Read-only check of lomiri-system-settings t70pro7's VPN work on the tablet,
-# run as phablet over adb shell: `adb push vpn-device-check.sh /tmp/ && adb
-# shell sh /tmp/vpn-device-check.sh; adb shell rm /tmp/vpn-device-check.sh`.
-# It changes nothing: no tailscale set, no service started, no notification.
+# Read-only check of lomiri-system-settings' VPN pages and helpers on the
+# tablet, run as phablet over adb shell: `adb push vpn-device-check.sh /tmp/
+# && adb shell sh /tmp/vpn-device-check.sh; adb shell rm
+# /tmp/vpn-device-check.sh`. It changes nothing: no tailscale set, no service
+# started, no notification.
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 h() { echo; echo "== $*"; }

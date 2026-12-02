@@ -5,13 +5,14 @@
 The keyboard (maliit-server) plays its key clicks with
 media.role=feedbacksound, a role the sound indicator and the volume keys do
 not touch: they set the alert (ringer and notifications), multimedia, alarm
-and phone roles. So the clicks stayed at one level, even with the volume all
-the way down or in silent mode. Android's key clicks are the System stream,
-whose volume is the ringer's (STREAM_SYSTEM is aliased to STREAM_RING), so
-this keeps the feedbacksound role at the alert role's volume, and at zero
-while that is muted or at zero and in silent mode (module-stream-restore runs
-with restore_muted=false, so a volume, not a mute), through PulseAudio's
-stream-restore D-Bus API, which also updates the keyboard's open stream.
+and phone roles. By themselves the clicks stay at one level, even with the
+volume all the way down or in silent mode. Android's key clicks are the
+System stream, whose volume is the ringer's (STREAM_SYSTEM is aliased to
+STREAM_RING), so this keeps the feedbacksound role at the alert role's
+volume, and at zero while that is muted or at zero and in silent mode
+(module-stream-restore runs with restore_muted=false, so a volume, not a
+mute), through PulseAudio's stream-restore D-Bus API, which also updates the
+keyboard's open stream.
 The droid sink then plays it with the stock System gain less Android's
 sound effect offset (pulseaudio-modules-droid, patch 3002).
 """

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run on the Mac with the tablet on adb. Read-only checks, nothing installed:
+# Run on a host with the tablet on adb. Read-only checks, nothing installed:
 # pushes the page harness (devharness.tar.gz, about 1 MB) and the sound
 # check script to /tmp on the tablet, runs the offscreen page checks against
 # the real backends and the sound check, then removes them.

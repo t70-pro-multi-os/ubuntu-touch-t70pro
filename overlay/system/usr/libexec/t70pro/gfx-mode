@@ -17,8 +17,8 @@
 # The boot-time mode switch writes the mode to /run/t70pro/gfx-mode: one
 # line, "kms" for mode K, before display-manager.service starts (and before
 # the first user manager, whose environment 65-t70-gfx-mode chooses).
-# Anything else, or no file, is mode H, so a boot without the switch is the
-# boot it was before.
+# Anything else, or no file, is mode H, so a boot without the switch is a
+# mode H boot.
 state=/run/t70pro/gfx-mode
 mode=hwc
 if [ -r "$state" ] && [ "$(head -n 1 "$state" | tr -d '[:space:]')" = kms ]; then

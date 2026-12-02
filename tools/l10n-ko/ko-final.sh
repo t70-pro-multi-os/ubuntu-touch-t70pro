@@ -1,6 +1,6 @@
 #!/bin/bash
-# Final check: each pushed head equals the local commit, and its ko.po passes
-# msgfmt -c with no fuzzy or untranslated entries.
+# Checks that each fork's remote branch equals the local one, and that its
+# ko.po passes msgfmt -c with no fuzzy or untranslated entries.
 check() { # dir branch repo
     local d=$1 b=$2 r=$3 remote local
     remote=$(git ls-remote "https://github.com/t70-pro-multi-os/$r.git" "refs/heads/$b" | cut -c1-12)

@@ -16,7 +16,6 @@
 # and the update.zip. It prints the SHA-256 of what goes on the device and
 # ends with "RELEASE-END ok" or "RELEASE-END failed: <step>".
 #
-# This replaces the ad-hoc rcN-build.sh scripts the RC builds were made with.
 # Checks use here-strings and grep on files: "cmd | grep -q" fails under
 # pipefail when grep stops reading early.
 set -uo pipefail

@@ -22,7 +22,7 @@ if ! grep -q "^hci_vhci " /proc/modules; then
     if modinfo -F parm "$ko" 2> /dev/null | grep -q "^suspend_notifier:"; then
         insmod "$ko" suspend_notifier=0 || exit 1
     else
-        # A kernel from before the option: as it always was.
+        # A kernel whose hci_vhci has no such option: load it without.
         echo "bt-vhci-load: $ko has no suspend_notifier option" >&2
         insmod "$ko" || exit 1
     fi

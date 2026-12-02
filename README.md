@@ -85,7 +85,7 @@ partitions at run time.
   - libhybris: UBports' packaging at a commit with patch 0025 (the EGL ws
     display shared between surfaceless and default displays; without it
     QtWebEngine falls back to llvmpipe), which the 26.04-1.x archive does not
-    ship yet.
+    ship.
   - hybris-vulkan: [hybris-vulkan](https://github.com/t70-pro-multi-os/hybris-vulkan),
     the Khronos Vulkan loader diverted in place of libvulkan1-hybris's and the
     Termux Vulkan wrapper ported to libhybris as an ICD for the stock Mali
@@ -104,9 +104,10 @@ partitions at run time.
   - pulseaudio-modules-droid: [pulseaudio-modules-droid-packaging](https://github.com/t70-pro-multi-os/pulseaudio-modules-droid-packaging), branch `t70pro`,
     UBports' packaging with a patch for MediaTek's HAL: the HAL applies the
     gain of the Android volume index its AudioPolicyManager sends, which
-    nothing sent, so the loudness did not follow PulseAudio's volume; it is
-    now held at the top index on each routing. In a call the HAL drops a
-    voice volume set before the call path is routed; it is set again after.
+    nothing sends here, so the loudness would not follow PulseAudio's volume;
+    the patch holds it at the top index on each routing. In a call the HAL
+    drops a voice volume set before the call path is routed; it is set again
+    after.
   - Libertine: [libertine](https://github.com/t70-pro-multi-os/libertine), branch `t70pro`,
     upstream with chroot containers extracting the Ubuntu base tarball as
     before Python 3.14, whose default `data` filter refuses its absolute
@@ -117,10 +118,10 @@ partitions at run time.
   - lxc-android-config: [lxc-android-config](https://github.com/t70-pro-multi-os/lxc-android-config), branch `t70pro`,
     upstream with the AppArmor cache wipe (`apparmor.service`'s
     ExecStartPre) returning success when the system is not system-image
-    based. It returned 1, and images installed without system-image have a
-    channel but no build number in `/etc/system-image`, so
-    `apparmor.service` failed on every boot and no profile in
-    `/etc/apparmor.d` was loaded (snapd and click load their own).
+    based. Upstream's returns 1, and images installed without system-image
+    have a channel but no build number in `/etc/system-image`, so
+    `apparmor.service` fails on every boot and no profile in
+    `/etc/apparmor.d` is loaded (snapd and click load their own).
     Its `writable-paths` also syncs `/usr/share/polkit-1/actions`, where
     snapd adds the polkit actions of snaps.
   - ayatana-indicator-sound: [ayatana-indicator-sound-packaging](https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging),
@@ -147,8 +148,8 @@ partitions at run time.
     `/run/media/<user>`, as a click in the repository's `clicks/`.
   - Mir: Mir 2.28.0 with UBports' packaging,
     [mir2-packaging](https://github.com/t70-pro-multi-os/mir2-packaging),
-    branch `t70pro`, plus a fix for Lomiri aborting while typing: Mir freed
-    a deactivated input method context while maliit still used it
+    branch `t70pro`, plus a fix for Lomiri aborting while typing: Mir frees
+    a deactivated input method context while maliit still uses it
     ("Implementation of resource ... of zwp_input_method_context_v1 is NULL").
   - maliit-framework: [maliit-framework-packaging](https://github.com/t70-pro-multi-os/maliit-framework-packaging),
     branch `t70pro`: maliit destroys an input method context after its
@@ -156,8 +157,8 @@ partitions at run time.
   - lomiri-app-launch: [lomiri-app-launch](https://github.com/t70-pro-multi-os/lomiri-app-launch),
     branch `t70pro`: a process that moved out of its app's systemd unit but
     is still the unit's main process belongs to the app. Chromium and every
-    Electron app move into a scope of their own, and Lomiri showed them as
-    "Unknown App".
+    Electron app move into a scope of their own, and without this Lomiri
+    shows them as "Unknown App".
   - OpenStore: the [OpenStore app](https://gitlab.com/theopenstore/openstore-app)
     v4.2.0 as a click for ubuntu-touch-26.04-1.x, built as upstream's 26.04
     CI does (Qt 6) with `patches/openstore-app` (the Qt 6 snapd library,
@@ -342,11 +343,3 @@ identities) there; removing the directory turns it off.
   (`overlay/system/usr/share/halium-overlay/system/etc/init/init.disabled.rc`).
 - `cgroups.json` in the Halium overlay marks Android's cgroup v1
   controllers optional, since Ubuntu runs the unified hierarchy only.
-
-## Status
-
-Everything builds from source on an arm64 host, with no stock binary in the
-boot images or the system. Under QEMU the recovery starts from the stock
-`super` layout, enters fastbootd and writes the system into `system_a`,
-leaving the stock partitions untouched. The device itself has not booted
-this build yet.

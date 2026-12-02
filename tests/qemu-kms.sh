@@ -46,13 +46,12 @@
 # the output scale that comes from its deviceinfo (grid unit 14: 1.75, a
 # 1280x800 scene; "check" fails with another), a touch screen and no
 # keyboard or pointer device, and for the second round a passphrase of
-# letters and digits typed on the on-screen keyboard. A test at scale 1 with
-# a keyboard attached passed while the tablet's login screen could not be
-# used: Mir placed touches without the scale (nothing below or right of
-# 1280x800 could be touched, so no key of the on-screen keyboard), and
-# plugging in the keyboard cover took the focus from the password prompt
-# (the usage mode changes with the first pointer device). Both show only
-# under these conditions.
+# letters and digits typed on the on-screen keyboard. At scale 1 with a
+# keyboard attached two faults of the login screen do not show: Mir placing
+# touches without the scale (nothing below or right of 1280x800 can be
+# touched, so no key of the on-screen keyboard), and the keyboard cover
+# taking the focus from the password prompt when it is plugged in (the usage
+# mode changes with the first pointer device).
 #
 # What the test changes, and where. The image's files are used as they are,
 # except for a copy of rootfs.img in <work>/disk.img:
@@ -127,7 +126,7 @@
 # (vendor.gralloc-v2 on ged_ge's /proc/ged and the dma-buf heaps), so
 #   tests/qemu-kms.sh ssh <state> /usr/libexec/t70pro/gralloc-check
 # allocates through the stock allocator; protected buffers need the tablet's
-# secure heap. The session checks above were made without the container.
+# secure heap. The session checks above do not need the container.
 #
 # QEMU's virtio-gpu has no GL here (no virglrenderer in QEMU on macOS), so
 # Mesa falls back from the card's driver to llvmpipe on dumb buffers. Mir's

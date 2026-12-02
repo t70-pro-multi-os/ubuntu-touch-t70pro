@@ -39,8 +39,8 @@ service console /system/bin/sh_HYBRIS_DISABLED
 # (module-droid-card, with module-droid-hidl serving Android). The Android 16
 # AIDL service starts with class hal and creates the MediaTek speech driver
 # at once, holding the single-open /dev/ccci_aud, so PulseAudio's speech path
-# got EBUSY and calls had no voice (2026-11-26). The HIDL HALs before Android
-# 13 opened the hardware only for a client.
+# gets EBUSY and calls have no voice. The HIDL HALs before Android 13 opened
+# the hardware only for a client.
 service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio.service-aidl.mediatek_HYBRIS_DISABLED
     disabled
     oneshot
@@ -48,7 +48,7 @@ service vendor.audio-hal-aidl /vendor/bin/hw/android.hardware.audio.service-aidl
 
 # T70: usb-moded sets up the USB gadget through configfs. The AIDL gadget HAL
 # aborts with "configfs setup not done yet" every few seconds, and each
-# restart dropped ADB (2026-11-26).
+# restart drops ADB.
 service vendor.usb_gadget_default /vendor/bin/hw/android.hardware.usb.gadget_HYBRIS_DISABLED
     disabled
     oneshot

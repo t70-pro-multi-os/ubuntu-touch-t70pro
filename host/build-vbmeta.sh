@@ -9,8 +9,8 @@
 # chained footer. The stock vbmeta_a says 3096576 bytes for init_boot; the
 # Halium initrd is 6 MB, so with it the bootloader would hand the kernel a
 # cut-off ramdisk. This vbmeta has the descriptors of this build's images and
-# chains boot at rollback location 3, as stock does, with verification flags
-# 0 (the layout the SD card trial booted from slot B with).
+# chains boot at rollback location 3, as stock does, with verification
+# flags 0.
 #
 # The T70 is unlocked (orange state): the bootloader goes on past a key it
 # does not know, so the key only has to sign this image and is made for each

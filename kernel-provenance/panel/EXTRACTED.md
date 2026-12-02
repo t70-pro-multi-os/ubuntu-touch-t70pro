@@ -1,6 +1,6 @@
 # panel-along_cyx_cv101wu_lh1038b: values taken from the stock binary
 
-Input: `~/ubuntu-touch-t70pro/vendor-ramdisk-overlay/lib/modules/panel-along_cyx_cv101wu_lh1038b.ko`
+Input: `panel-along_cyx_cv101wu_lh1038b.ko` of the stock V1.08 vendor_boot's first stage modules
 (copied unchanged to `stock/`; arm64 ELF relocatable, 98936 bytes,
 built with the same clang as the T70 kernel: "Android (12833971 ...) clang 19.0.1 b3a530ec").
 

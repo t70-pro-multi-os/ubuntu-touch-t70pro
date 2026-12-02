@@ -11,7 +11,7 @@ T = {
     "Contact not associated with any phone number.": "이 연락처에 전화번호가 없습니다.",
     "All calls": "모든 전화",
     "Some calls": "일부 전화",
-    # wrong before
+    # corrections
     "Forward to": "전환할 번호",
     "Off": "꺼짐",
     "Phone": "전화",

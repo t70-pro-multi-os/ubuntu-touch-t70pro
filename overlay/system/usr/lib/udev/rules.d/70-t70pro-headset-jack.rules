@@ -7,18 +7,18 @@
 # GKI kernel) and falls back to that input device (droid-extevdev.c).
 #
 # PulseAudio runs as the session's user and opens /dev/input/event* one by
-# one until it finds that device; RC8p logged "failed to open
-# /dev/input/event0 for reading" (and event1). Give the user of the active
-# session on the seat (phablet, or lightdm while its greeter runs) access
-# to this one device, as 70-uaccess.rules does for sound devices: a logind
-# ACL that follows the session, whatever group the node gets (65-android.rules
-# sets android_input on "add" only; a "change" event leaves it at
+# one until it finds that device, and has no access to them ("failed to open
+# /dev/input/event0 for reading"). Give the user of the active session on
+# the seat (phablet, or lightdm while its greeter runs) access to this one
+# device, as 70-uaccess.rules does for sound devices: a logind ACL that
+# follows the session, whatever group the node gets (65-android.rules sets
+# android_input on "add" only; a "change" event leaves it at
 # 50-udev-default's input). The keypad, power key, touchscreen and pen keep
 # their root:android_input.
 #
-# by-id/t70pro-headset-jack is a fixed path to this device, for the droid
-# card's evdev_device argument once it is confirmed on the device (then
-# PulseAudio would open it alone instead of trying every input device).
+# by-id/t70pro-headset-jack is a fixed path to this device, usable as the
+# droid card's evdev_device argument (PulseAudio then opens it alone instead
+# of trying every input device).
 #
 # Before 71-seat.rules and 73-seat-late.rules, which act on TAG uaccess.
 ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{phys}=="ALSA", ATTRS{name}=="*Headset Jack", TAG+="uaccess", SYMLINK+="input/by-id/t70pro-headset-jack"

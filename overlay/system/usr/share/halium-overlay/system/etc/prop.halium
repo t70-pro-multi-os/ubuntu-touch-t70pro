@@ -9,8 +9,9 @@ ro.hardware.egl=mali
 # against stock Android's natural orientation, the panel turned by
 # ro.surface_flinger.primary_display_orientation=ORIENTATION_270 (portrait).
 # Lomiri uses the panel itself as its primary orientation (Landscape), so
-# the viewfinder and photos came out turned by 90 degrees (2026-11-26).
-# Against the panel, Qt's orientation is (360 - android - 270) mod 360.
+# with the HAL's values the viewfinder and photos come out turned by 90
+# degrees. Against the panel, Qt's orientation is (360 - android - 270) mod
+# 360.
 aal.camera.orientations.0=0
 aal.camera.orientations.1=180
 aal.camera.orientations.2=0

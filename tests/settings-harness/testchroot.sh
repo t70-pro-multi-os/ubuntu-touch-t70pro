@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A throwaway chroot with my built packages installed, to load the pages
+# A throwaway chroot with the built packages installed, to load the pages
 # offscreen without the tablet (no PulseAudio, ofono or snapd there).
 #   testchroot.sh setup      copy the build chroot, install the debs
 #   testchroot.sh run <cmd>  run a command in it (bind mounts while it runs)

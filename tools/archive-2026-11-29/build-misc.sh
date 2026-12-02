@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds my worktrees' packages in my own chroot (a reflink copy of
-# build-debs.sh's), the way build-debs.sh's build() does.
+# Builds packages from work trees in a chroot of their own (a reflink copy
+# of build-debs.sh's), the way build-debs.sh's build() does.
 #   build-misc.sh <out dir> <package>...   packages: ais lss extras phone cellular
 set -euo pipefail
 chroot=$HOME/.cache/t70pro/debs-chroot-misc

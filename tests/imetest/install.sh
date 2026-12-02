@@ -1,6 +1,6 @@
 #!/bin/bash
-# Test packages in the private chroot (after the builds): the new Mir and
-# qtmir from /ime-repo, fcitx5 with the t70pro-input defaults, clients.
+# Test packages in the private chroot (after the builds): the Mir and qtmir
+# under test from /ime-repo, fcitx5 with the t70pro-input defaults, clients.
 set -euo pipefail
 C=~/.cache/t70pro/debs-chroot-ime
 for m in proc dev dev/pts sys; do mountpoint -q "$C/$m" || sudo mount --bind "/$m" "$C/$m"; done

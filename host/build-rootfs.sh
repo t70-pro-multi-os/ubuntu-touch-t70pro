@@ -63,7 +63,7 @@
 #
 # The recipe adds the locales whose Lomiri translation is at least 70% done;
 # T70_EXTRA_LOCALES (comma separated, default ko_KR) adds more whatever
-# their coverage (Korean was at 58.8% in November 2026).
+# their coverage (Korean is below the threshold).
 #
 # The recipes come from a branch that also runs without fakemachine: with no
 # /dev/kvm (e.g. in a VM) debos needs --disable-fakemachine and root.

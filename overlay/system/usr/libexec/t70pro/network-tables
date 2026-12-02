@@ -19,7 +19,7 @@ own packets are routed through main (rules 5210.. "fwmark ... lookup main",
 The MediaTek RIL sets the data address a second time with the SIOCSIFADDR
 ioctl and no netmask, so the kernel gives it a classful prefix and puts a
 subnet route into main, e.g. 10.0.0.0/8 dev ccmni1 for a 10.x carrier
-address. That sent every 10.x destination (LANs, Tailscale subnets) to the
+address. That sends every 10.x destination (LANs, Tailscale subnets) to the
 carrier, Wi-Fi or not. Android has the same route but only in the mobile
 network's table, so here it is moved out of main into the interface's
 table.

@@ -2,15 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Make the snap auto-connections snapd missed.
 
-On the boots before t70-gki-modules.service loaded squashfs in time, snapd
-started without the snap mounts. It could not read the installed snaps'
-meta/snap.yaml ("missing file /snap/mesa-2404/1836/meta/snap.yaml"), so it
-knew none of their plugs and slots, and the snaps installed during those
-boots got no auto-connections: telegram-desktop lacked gpu-2404,
-gnome-46-2404 and the themes ("Content snap GPU wrapper ... not found:
-ensure slot is connected"), tailscale even network and network-bind (its
-daemon restarted every few seconds). snapd auto-connects a plug only when
-its snap, or the snap of a matching slot, is installed or refreshed.
+When snapd starts without the snap mounts (squashfs not loaded in time), it
+cannot read the installed snaps' meta/snap.yaml ("missing file
+/snap/<snap>/<revision>/meta/snap.yaml"), so it knows none of their plugs
+and slots, and snaps installed then get no auto-connections: a desktop app
+is left without its GPU, GNOME and theme content snaps ("Content snap GPU
+wrapper ... not found: ensure slot is connected"), a daemon without network
+and network-bind. snapd auto-connects a plug only when its snap, or the snap
+of a matching slot, is installed or refreshed.
 
 This makes snapd's own auto-connection decision (snapd 2.78:
 overlord/ifacestate autoConnectChecker.check and addAutoConnections,

@@ -11,8 +11,7 @@
 #       exec_background /system/bin/lmkd --reinit
 #
 # In the container both abort in libmemevents' static constructor (the
-# memevents BPF programs are not loaded here), once per boot. Seen on
-# 2026-12-02, the first boot that recorded crash dumps: SIGABRT of
-# "/system/bin/lmkd --boot_completed" in coredumpctl.
+# memevents BPF programs are not loaded here), once per boot (SIGABRT of
+# "/system/bin/lmkd --boot_completed").
 #
 # This file replaces Android's, so nothing starts lmkd.

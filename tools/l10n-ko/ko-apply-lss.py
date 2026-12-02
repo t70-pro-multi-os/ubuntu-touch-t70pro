@@ -11,7 +11,7 @@ kolib = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kolib)
 
 T = {
-    # --- fuzzy entries (the build skipped them, so English showed) ---
+    # --- fuzzy entries (a build leaves them out, so English shows) ---
     "System information": "시스템 정보",
     "Enable dark mode for the environment": "시스템에 어두운 모드 사용",
     "Enable dark mode for apps": "앱에 어두운 모드 사용",
@@ -136,7 +136,7 @@ T = {
     "near": "근거리", "field": "무선", "pdf": "pdf", "collate": "한 부씩 인쇄", "greyscale": "흑백",
     "color": "컬러", "laser": "레이저", "usb": "usb", "adb": "adb", "rndis": "rndis", "openvpn": "openvpn",
 
-    # --- translated, but wrong or broken ---
+    # --- corrections ---
     "You need a passcode or passphrase set to use Developer Mode.": "개발자 모드를 사용하려면 PIN 또는 비밀번호를 설정해야 합니다.",
     "Lock security": "잠금 보안",
     "Serial": "일련번호",
@@ -367,7 +367,7 @@ T = {
     "hidden": "숨김", "layout": "레이아웃", "device": "기기", "spellcheck": "맞춤법", "capitalization": "대문자",
 }
 
-# Strings of sources that were missing from the po (and from POTFILES.in).
+# Strings of sources that are in neither the po nor POTFILES.in.
 NEW = [
     ("Install printing support", "인쇄 지원 설치", ["plugins/printing/CupsSetupDialog.qml:60"], []),
     ("To support printing, an optional component has to be installed.", "인쇄하려면 추가 구성 요소를 설치해야 합니다.", ["plugins/printing/CupsSetupDialog.qml:61"], []),

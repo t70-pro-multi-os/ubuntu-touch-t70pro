@@ -24,8 +24,8 @@
 #                    images' descriptors and the stock dtbo's (dtbo_b stays
 #                    stock: the UEFI that also boots from slot B checks the
 #                    device tree against stock), as host/build-vbmeta.sh. The
-#                    bootloader loads init_boot by vbmeta's size for it, and
-#                    the one slot B has now may be smaller than these images.
+#                    bootloader loads init_boot by vbmeta's size for it,
+#                    which must not be smaller than this image.
 #
 # The hooks:
 #   local-premount  stops the boot unless the last systempart= and datapart=

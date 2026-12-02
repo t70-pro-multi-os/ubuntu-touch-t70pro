@@ -33,7 +33,7 @@ out/                                    generated (build.sh)
   t70pro-mt6789.L.dtb      base tree compiled with dtc -L (only for compare.py)
   t70pro-merged.dtb        base + overlay applied with fdtoverlay (applies cleanly)
   base-src/                the patched mt6789.dts and mt6366_mt6789.dtsi (read the full T70 SoC source here)
-  compare/                 normalized `dtc -s` decompiles of mine and stock
+  compare/                 normalized `dtc -s` decompiles, built and stock
 ```
 
 ## Build and check
@@ -46,11 +46,11 @@ out/                                    generated (build.sh)
 Inputs (read only): `KERNEL` (default `~/t70pro-kernel`, dt-bindings),
 `MODULES` (default `~/mtk-src/onn-kernel_device_modules-6.12`), `STOCK_DTS`
 (default `~/t70-stock/dts`, only for compare.py).  cpp/dtc flags are the
-kernel's dtbs rule (as in `~/t70-stock/dtc-mtk.sh`): `cpp -nostdinc -undef
--D__DTS__ -x assembler-with-cpp` with the onn and kernel include paths, then
-`dtc -@`.  build.sh copies the two onn files the patches touch into
-`out/base-src`, applies the patches there and compiles; the onn tree is not
-modified.
+kernel's dtbs rule (as in `../stock-modules/dtc-mtk.sh`): `cpp -nostdinc
+-undef -D__DTS__ -x assembler-with-cpp` with the onn and kernel include
+paths, then `dtc -@`.  build.sh copies the two onn files the patches touch
+into `out/base-src`, applies the patches there and compiles; the onn tree is
+not modified.
 
 To put it into the onn kernel tree instead: `patch -p1 < base/0001-*.patch`,
 `patch -p1 < base/0002-*.patch`, copy `base/mediatek/bat_setting/t70pro/` to
@@ -61,29 +61,18 @@ To put it into the onn kernel tree instead: `patch -p1 < base/0001-*.patch`,
 
 ## Comparison result
 
-`compare.py` output (2026-11-27):
+For each of the two trees `compare.py` prints the node, property and byte
+counts of the built blob ("mine") and of the stock one, the number of phandle
+cells it compared by target path, and the result of three checks: the count
+of real differences (order-only ones apart), the `dtc -s` diff lines after
+phandle renumbering, and whether the blobs are byte-identical.  It ends with
+the total of real differences and diff lines, and exits 0 when that is 0.
 
-```
-== base: out/t70pro-mt6789.dtb vs ~/t70-stock/dts/dtb.0
-   mine : 902 nodes, 4739 properties, 191988 bytes
-   stock: 902 nodes, 4739 properties, 191988 bytes
-   phandle cells compared by target path: 1466
-   1. real differences: 0
-      order-only differences (not counted): 0
-   2. dtc -s diff lines after phandle renumbering: 0  (7446 lines each)
-   3. byte-identical: yes
-== overlay: out/t70pro.dtbo vs ~/t70-stock/dts/dtbo.0
-   mine : 349 nodes, 935 properties, 43172 bytes
-   stock: 349 nodes, 935 properties, 43172 bytes
-   phandle cells compared by target path: 85
-   1. real differences: 0
-      order-only differences (not counted): 0
-   2. dtc -s diff lines after phandle renumbering: 0  (1983 lines each)
-   3. byte-identical: no
-      byte-identical with both strings blocks in dtc layout: yes
-      the only difference is where the strings block holds ['himax,stylus-func']
-TOTAL: 0 real differences / dtc -s diff lines
-```
+The base tree (902 nodes, 4739 properties, 191988 bytes, 1466 phandle cells)
+passes all three checks.  The overlay (349 nodes, 935 properties, 43172
+bytes, 85 phandle cells) has no real difference and no diff line, and is
+byte-identical once both strings blocks are in dtc's layout: the only
+difference is where the strings block holds `himax,stylus-func`.
 
 How compare.py works:
 
@@ -102,21 +91,19 @@ How compare.py works:
 - **Check 3 (bytes)**: raw identity, and identity after rebuilding both
   strings blocks the way dtc lays them out.
 
-The one byte-level difference in the overlay: `dtbo.0` was taken from a
-dtbo.img in which `himax,stylus-func = <1>` (pen on) had been added to
+The one byte-level difference in the overlay: the reference `dtbo.0` is the
+stock overlay with `himax,stylus-func = <1>` (pen on) added to
 `himax_ts@48`.  The original stock dtbo has no such property: in `dtbo.0` it
 is the first property of its node and its name is the last entry of the
 strings block, which is what libfdt's `fdt_setprop` does when it adds a new
 property to an existing blob.  dtc instead stores the name at first use.  The
 source keeps the property (first in the node, as intended) so the tree is
 identical; only the strings block order differs, and compare.py shows that
-reordering it makes the blobs identical.  Cross-check: the older
-`~/teclast-t70pro/analysis/stock-fdt/effective.dtb` (stock base + stock
-overlay) equals `out/t70pro-merged.dtb` except for exactly this one property.
+reordering it makes the blobs identical.
 
-A negative test was run: pointing one `pinctrl-0` of `&mtkfb` at the wrong
-pin state gives 1 real difference and 2 `dtc -s` diff lines, so the
-phandle-by-path comparison does catch wrong references.
+A wrong reference shows: with one `pinctrl-0` of `&mtkfb` pointed at the
+wrong pin state, compare.py reports 1 real difference and 2 `dtc -s` diff
+lines, so the phandle-by-path comparison catches wrong references.
 
 ## SoC base tree: the onn-vs-stock difference
 
@@ -188,7 +175,7 @@ Nothing was taken over as a raw decompile: every value is in normal dts form,
 pinmux values use `PINMUX_GPIOn__FUNC_*` from `mt6789-pinfunc.h`, and
 references use labels recovered from `__symbols__`.
 
-## Notes and open points
+## Notes
 
 - The split of the 230 base items into "MediaTek drift" and "onn's own edit"
   is an inference (from onn's own dtsi defaults, the Xiaomi snapshot, and what
@@ -201,7 +188,8 @@ references use labels recovered from `__symbols__`.
   `gpio-controller` on `husb311`, the HUSB311 `pd,id-vdo-data` with Richtek's
   vendor ID, `camera_af_hw_node` naming RT5133 supplies while rt5133 is
   disabled, and spi0's gt9896s pinctrl names around a focaltech client.
-- The file split (touch/camera dtsi, cust.dtsi) and the comments are mine; the
-  binary only fixes the order of blocks and properties, not Teclast's files.
+- The file split (touch/camera dtsi, cust.dtsi) and the comments are this
+  port's; the binary only fixes the order of blocks and properties, not
+  Teclast's files.
 - Column meanings of `gpio_init_default` are not documented in the kernel
   (no kernel driver parses it); values are copied as is.

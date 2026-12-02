@@ -1,9 +1,0 @@
-Calls as a section of the Cellular page
-
-CallsSection.qml has the calls of each SIM (call waiting, call
-forwarding, the carrier's services) for the Cellular page to load
-below the SIM's network settings, as Android has them. The Phone page
-is no longer in the list (it stays for settings:///system/phone);
-dialpad tones are on the Sound page.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

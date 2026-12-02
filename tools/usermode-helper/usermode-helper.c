@@ -5,11 +5,11 @@
  * user-mode helper call, with the caller's argv (argv[0] is the program the
  * caller asked for).
  *
- * GKI leaves the path empty so that no helper runs at all; that also kept
+ * GKI leaves the path empty so that no helper runs at all, which also keeps
  * every crash dump from reaching systemd-coredump (core_pattern
  * |/usr/lib/systemd/systemd-coredump ...). This runs exactly that one and
  * refuses every other call (modprobe, request-key, poweroff, ...), so they
- * fail as they did before.
+ * fail as they do with the empty path.
  */
 #include <string.h>
 #include <unistd.h>

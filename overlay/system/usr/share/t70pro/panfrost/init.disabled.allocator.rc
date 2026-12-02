@@ -1,6 +1,6 @@
 
-# T70 Pro, GPU mode panfrost, an image without ged_ge.ko (a kernel build
-# before that module): added after init.disabled.rc of this directory by
+# T70 Pro, GPU mode panfrost, an image whose kernel build has no ged_ge.ko:
+# added after init.disabled.rc of this directory by
 # /usr/libexec/t70pro/gpu-panfrost-android. Android's buffer allocator keeps
 # each buffer's data through /proc/ged; with neither ged nor ged_ge loaded
 # every buffer handle it gave out would carry -1 for that file, so it does

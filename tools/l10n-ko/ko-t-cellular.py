@@ -9,7 +9,7 @@ T = {
     "4G calling (VoLTE)": "4G 통화(VoLTE)",
     "5g": "5g",
     "nr": "nr",
-    # wrong before
+    # corrections
     "For outgoing calls, use:": "전화를 걸 때 사용할 SIM:",
     "You can change the SIM for individual calls, or for contacts in the address book.":
         "통화마다 또는 주소록의 연락처마다 사용할 SIM을 바꿀 수 있습니다.",

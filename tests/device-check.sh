@@ -1,7 +1,8 @@
 #!/bin/sh
-# RC6 on the tablet: read-only checks of what RC6 changed. Run as phablet
-# over adb shell; prints a report and changes nothing (snap run --shell only
-# enters a snap's namespace, as opening the app does).
+# Read-only checks on the tablet: kernel options, session environment, input
+# method, default apps, fonts, crash dumps, proxy. Run as phablet over adb
+# shell; prints a report and changes nothing (snap run --shell only enters a
+# snap's namespace, as opening the app does).
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 h() { echo; echo "== $*"; }

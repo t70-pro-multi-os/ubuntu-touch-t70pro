@@ -4,7 +4,7 @@
 # its 240 dpi panel.
 # PrimaryOrientation: the panel scans out 2240x1400 upright with the keyboard
 # along the long edge; without it the halium default (Portrait) wins and
-# Lomiri turns the shell sideways (seen 2026-11-25).
+# Lomiri turns the shell sideways.
 T70Pro:
   Vendor: Teclast
   PrettyName: T70 Pro
@@ -21,10 +21,10 @@ T70Pro:
   VibrateDurationExtraMs: 30
   # config: a copy of the stock audio policy in the 1.0 format; the
   # Android 16 audio HAL keeps reading the stock 7.0 file in /vendor/etc.
-  # output_fast=false: the droid card makes a second sink for the "fast"
-  # mix port (AUDIO_OUTPUT_FLAG_FAST, 2 x 256-frame periods), which
-  # PulseAudio took as the default sink, so music, ringtones and everything
-  # else played through the HAL's low-latency handler. Sailfish has a policy
+  # output_fast=false: otherwise the droid card makes a second sink for the
+  # "fast" mix port (AUDIO_OUTPUT_FLAG_FAST, 2 x 256-frame periods), which
+  # PulseAudio takes as the default sink, so music, ringtones and everything
+  # else play through the HAL's low-latency handler. Sailfish has a policy
   # that sends only short sounds there; Ubuntu Touch has none. Stock plays
   # media through the primary/deep-buffer path, so only the primary sink.
   # mtk_gain_table: each stream plays at the stock digital gain of its
@@ -41,12 +41,11 @@ T70Pro:
   # itself (usr/share/t70pro/gfx-mode-hwc.env, MIR_XWAYLAND_OPTION); in mode K
   # Xwayland runs without it, on Mesa.
   XwaylandShm: false
-  # The rear LED is on flashlights_cp2155 (stock A: only that driver is bound;
+  # The rear LED is on flashlights_cp2155 (on stock only that driver is bound;
   # the lm3643 in the device tree has none). Its flashlight_torch sysfs node
   # wants "type ct part status" and leaves duty and safety timeout unset, so
-  # the LED goes out by itself (B 2026-11-25 kernel log: the driver's work
-  # switched it off again about 100 ms after the sysfs write; no light seen).
-  # The camera HAL programs all three, as on stock.
+  # the LED goes out by itself: the driver's work switches it off again right
+  # after the sysfs write. The camera HAL programs all three, as on stock.
   FlashlightBackend: camera-hal
   # repowerd (t70pro-perf): stock Android puts the top app and its render
   # threads on the big cores (top-app uclamp.min, FPSGO) and boosts app

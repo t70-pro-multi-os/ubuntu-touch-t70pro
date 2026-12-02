@@ -12,8 +12,8 @@
 # (drivers/usb/gadget/function/f_fs.c: ffs_closed() -> unregister_gadget_item()).
 # Android's init attaches it again when adbd sets sys.usb.ffs.ready=1
 # (init.usb.configfs.rc). On Ubuntu Touch only usb-moded attaches the gadget,
-# and only while it sets up a mode (cable plugged in, mode changed), so adb
-# stayed gone until the cable was plugged in again.
+# and only while it sets up a mode (cable plugged in, mode changed), so
+# without this adb stays gone until the cable is plugged in again.
 #
 # Started by 72-t70-usb-gadget-rebind.rules when the controller loses its
 # gadget driver. It writes the controller back only while usb-moded reports a

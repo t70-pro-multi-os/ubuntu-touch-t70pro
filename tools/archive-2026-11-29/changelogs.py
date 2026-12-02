@@ -1,4 +1,4 @@
-"""Prepends changelog entries to my worktrees' debian/changelog.
+"""Prepends a changelog entry to a package's debian/changelog.
   changelogs.py <package> <changelog path>"""
 import re
 import sys

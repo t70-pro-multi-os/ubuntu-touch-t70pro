@@ -18,13 +18,13 @@ system and radio, and groups only for the AIDs the rootfs builder creates
 02-add_user_to_groups.chroot, which add phablet to them), some renamed
 android_*. udev resolves names when it loads the rules and drops an
 assignment it cannot resolve ("Unknown user 'gps', ignoring." at every
-start), so the node kept root:root. Here a name that exists on the host with
+start), so the node keeps root:root. Here a name that exists on the host with
 Android's number stays, a renamed one is mapped, and any other is written as
 Android's number, which udev takes without a lookup.
 
 Only /dev lines are converted (udev does not set sysfs attribute owners).
 udev's KERNEL matches the kernel name (event3, pcmC0D0p), never a path with
-a directory (input/event3), so such lines were dead rules: dma_heap/<name>
+a directory (input/event3), so such lines are dead rules: dma_heap/<name>
 becomes a SUBSYSTEM=="dma_heap" match, the others are left out and listed in
 the output's header (Ubuntu Touch's own rules set those nodes:
 50-udev-default, 65-android, 70-uaccess). HOST_POLICY keeps Ubuntu Touch's
@@ -107,7 +107,7 @@ HOST_POLICY = {
 # root:root 0600 with 70-uaccess for the session user's devices). Android's
 # owners lock out host daemons that run as root without CAP_DAC_OVERRIDE: with
 # tun as system:vpn 0660 the Tailscale snap's daemon (its AppArmor profile has
-# no dac_override) could not open /dev/net/tun.
+# no dac_override) cannot open /dev/net/tun.
 HOST_OWNED = ("tun", "hidraw*")
 
 

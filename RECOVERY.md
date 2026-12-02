@@ -9,7 +9,7 @@ headers.
 
 ## 1. The build machine
 
-An arm64 Linux host; it has been an [OrbStack](https://orbstack.dev) machine
+An arm64 Linux host, for example an [OrbStack](https://orbstack.dev) machine
 on an Apple Silicon Mac:
 
 ```
@@ -125,15 +125,14 @@ The T70 build has no long-lived keys to keep: host/build-vbmeta.sh makes a new
 AVB key for each build (the bootloader is unlocked, orange state), and Kleaf
 signs the modules it builds with a key made for that build. The stock vendor
 modules' signer certificates the kernel trusts are public and committed
-(kernel-6.12 certs/t70pro-stock-module-signers.pem). Keys of other projects
-(LineageOS builds for other devices) are not used here.
+(kernel-6.12 certs/t70pro-stock-module-signers.pem).
 
-### Pitfalls met before
+### Pitfalls
 
 - A tree out of the source directory (OUT_DIR elsewhere) with Siso 1.5.8
   fails the kernel .config step: use `SOONG_NINJA=ninja`.
 - `cmd | grep -q` under `set -o pipefail` fails when grep stops early: use
-  here-strings (`grep -q x <<< "$var"`). It stopped a release build once.
+  here-strings (`grep -q x <<< "$var"`).
 - host/build-debs.sh empties `<chroot>/build` with sudo: never bind-mount a
   work tree there.
 - Kernel Image options go in kleaf/kernel-6.12 arch/arm64/configs/t70pro-halium.config

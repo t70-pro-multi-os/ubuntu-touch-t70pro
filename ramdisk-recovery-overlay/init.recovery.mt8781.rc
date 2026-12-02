@@ -1,5 +1,5 @@
 # Recovery's init imports /init.recovery.${ro.hardware}.rc. On the T70
 # ro.hardware is mt8781 (the bootconfig says mt6789), and the stock
 # recovery ships the same file under both names: without this one the
-# recovery set up no USB gadget and fastbootd never appeared on the host.
+# recovery sets up no USB gadget and fastbootd never appears on the host.
 import /init.recovery.mt6789.rc

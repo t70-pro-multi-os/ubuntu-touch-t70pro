@@ -21,8 +21,8 @@
 #                  on the upstream commit it packages, plus 0026 (the native
 #                  buffer of client-allocated android_wlegl buffers, a new
 #                  call only lomiri-system-compositor's overlay planes use);
-#                  the 26.04-1.x archive still serves the 2026-10-13 build,
-#                  with which QtWebEngine falls back to llvmpipe
+#                  the 26.04-1.x archive's build lacks 0025, and without it
+#                  QtWebEngine falls back to llvmpipe
 #   hybris-vulkan  t70-pro-multi-os/ubuntu-touch-apps hybris-vulkan/: the Khronos Vulkan loader
 #                  and the libhybris (Mali) wrapper ICD, for X11 programs as
 #                  well as Wayland ones
@@ -56,12 +56,12 @@
 #   ayatana-indicator-bluetooth
 #                  lexia/t70pro-ayatana-indicator-bluetooth: UBports'
 #                  packaging with its pairing agent exported without the
-#                  system bus name the image's policy does not grant (BlueZ
-#                  had an agent that did not exist, so bonded devices could
-#                  not reconnect without Settings open), bonded devices
-#                  trusted, the paired devices with one-tap connect and
-#                  battery level in the phone menu, the last audio device
-#                  connected when Bluetooth turns on, Korean prompts
+#                  system bus name the image's policy does not grant (with
+#                  it BlueZ has an agent that does not exist, and bonded
+#                  devices cannot reconnect without Settings open), bonded
+#                  devices trusted, the paired devices with one-tap connect
+#                  and battery level in the phone menu, the last audio
+#                  device connected when Bluetooth turns on, Korean prompts
 #   libertine      lexia/t70pro-libertine: upstream with chroot containers
 #                  extracting the Ubuntu base tarball as before Python 3.14,
 #                  whose default 'data' filter refuses its absolute symlinks
@@ -129,9 +129,9 @@
 #   lxc-android-config
 #                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
 #                  cache wipe (apparmor.service's ExecStartPre) succeeding when
-#                  there is nothing to do; it failed on images with no
+#                  there is nothing to do; upstream's fails on images with no
 #                  system-image build number, as the fake OTA ones are, and
-#                  then no profile in /etc/apparmor.d loaded at boot
+#                  then no profile in /etc/apparmor.d loads at boot
 #                  and the polkit actions directory synced in writable-paths
 #                  (snapd adds the polkit actions of snaps there)
 #   ofono-apndb-plugin
@@ -143,8 +143,8 @@
 #                  MCC/MNC pairs in all), unless the carrier has an APN of
 #                  type mms; and, once when ofonod starts, a SIM's stored MMS
 #                  context that earlier provisioning left empty removed, so
-#                  oFono provisions it again. The MMS context had no APN,
-#                  MMSC or proxy, and MMS never downloaded
+#                  oFono provisions it again. Without these the MMS context
+#                  has no APN, MMSC or proxy, and MMS never downloads
 #   lomiri-appimage
 #                  t70-pro-multi-os/ubuntu-touch-apps lomiri-appimage/: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
@@ -153,7 +153,7 @@
 #                  (upstream main, Qt 5), in place of the OpenStore's 1.1.4: it
 #                  finds removable media where Ubuntu 26.04's udisks2 mounts
 #                  them, /run/media/<user> (upstream 778ce428); 1.1.4 looks in
-#                  /media/<user> only, so SD cards and USB drives did not show
+#                  /media/<user> only, so SD cards and USB drives do not show
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -223,7 +223,8 @@ schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
 schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 # Upstream main at the archive's commit (a694cdc) with the component status
 # connections of AsyncLoader and PageWrapper tied to the loader or wrapper
-# (the messaging app crashed at start when its bottom edge went away).
+# (otherwise the messaging app crashes at start when its bottom edge goes
+# away).
 lut_url=https://github.com/t70-pro-multi-os/lomiri-ui-toolkit.git
 lut_rev=1844a756c8885742d202cfa7b6b73b985407f930
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
@@ -237,7 +238,7 @@ waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
 waydroid_packaging_rev=000a889c8b853a2ea53502685272a66fe709aa53
 # Upstream waydroid-sensors master with timestamps, units and batch()
-# fixed (UBports' 26.04 build is from May 2026), built for 26.04.
+# fixed (UBports' 26.04 build predates the fixes), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
 waydroid_sensors_rev=552a532634f523860c82c36d83f4d4ce64ff6333
 korean_url=https://github.com/t70-pro-multi-os/ubuntu-touch-korean.git
@@ -507,9 +508,10 @@ for p in "${packages[@]}"; do
             build maliit-framework nocheck ;;
         lomiri-app-launch)
             fetch lomiri-app-launch "$lal_url" "$lal_rev" "$work/lomiri-app-launch"
-            # Upstream (3981d49) fails helper-test, liblal-cpp-test, list-apps
-            # and desktop-hook-test in the 26.04 chroot with or without the
-            # patch (click manifests, app lists); the patch's PID test passes.
+            # nocheck: upstream (3981d49) does not pass helper-test,
+            # liblal-cpp-test, list-apps and desktop-hook-test in a 26.04
+            # chroot, with or without the patch (click manifests, app lists);
+            # the patch has a PID test of its own.
             build lomiri-app-launch nocheck ;;
         qtmir)
             fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
@@ -535,15 +537,16 @@ for p in "${packages[@]}"; do
             build waydroid-sensors ;;
         lomiri-ui-toolkit)
             fetch t70pro-lomiri-ui-toolkit "$lut_url" "$lut_rev" "$work/lomiri-ui-toolkit"
-            # The full suite needs Xvfb and takes long; the AsyncLoader,
-            # PageWrapper, BottomEdge, AdaptivePageLayout, PageStack and
-            # SplitView suites pass, run on their own. No documentation package.
+            # nocheck: the full suite needs Xvfb and takes long; the
+            # AsyncLoader, PageWrapper, BottomEdge, AdaptivePageLayout,
+            # PageStack and SplitView suites can be run on their own.
+            # nodoc: no documentation package.
             build lomiri-ui-toolkit 'nocheck nodoc' 'nocheck nodoc' ;;
         lomiri)
             fetch lomiri "$lomiri_url" "$lomiri_rev" "$work/lomiri"
-            # The full QML suite takes hours; the suites the T70 changes
-            # touch (Drawer, Launcher, the stages, Shell, the home screen)
-            # pass, run on their own.
+            # nocheck: the full QML suite takes hours; the suites the T70
+            # changes touch (Drawer, Launcher, the stages, Shell, the home
+            # screen) can be run on their own.
             build lomiri nocheck ;;
         lomiri-notifications)
             fetch lomiri-notifications "$lomiri_notifications_url" "$lomiri_notifications_rev" "$work/lomiri-notifications"
@@ -589,8 +592,8 @@ for p in "${packages[@]}"; do
             build ayatana-indicator-bluetooth ;;
         libertine)
             fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
-            # Upstream's test_libertine_container_manager fails on 26.04
-            # (Python 3.14) with or without the patch.
+            # nocheck: upstream's test_libertine_container_manager does not
+            # pass on 26.04 (Python 3.14), with or without the patch.
             build libertine nocheck ;;
         lomiri-keyboard)
             fetch t70pro-lomiri-keyboard "$keyboard_url" "$keyboard_rev" "$work/lomiri-keyboard"

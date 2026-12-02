@@ -9,7 +9,7 @@ T = {
     "English\n(Colemak)": "영어\n(Colemak)",
     "Macedonian": "마케도니아어",
     "Thai": "태국어",
-    # wrong before
+    # corrections
     "Paste": "붙여넣기",
     "Swipe to move selection": "밀어서 선택 영역 이동",
     "Swipe to move cursor": "밀어서 커서 이동",

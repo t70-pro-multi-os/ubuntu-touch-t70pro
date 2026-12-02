@@ -40,6 +40,6 @@ fi
 # mtk_lpm_dbg_common disables console suspend on load, which forces a VT
 # switch on every suspend attempt. Turn it back on once the module is in.
 # T70: the stock module is mtk_lpm_dbg_common_v1_legacy (console_suspend=N
-# on stock Android A as well).
+# on stock Android as well).
 while [ ! -d /sys/module/mtk_lpm_dbg_common_v1 ] && [ ! -d /sys/module/mtk_lpm_dbg_common_v1_legacy ]; do sleep 0.5; done
 echo Y > /sys/module/printk/parameters/console_suspend

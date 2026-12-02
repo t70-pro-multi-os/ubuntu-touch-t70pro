@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packs the page runners with the pages and QML modules of my built packages
+# Packs the page runners with the pages and QML modules of the built packages
 # (not installed: unpacked into a folder the runners' import path names
 # first), for the offscreen checks on the tablet.
 #   mk-device-harness.sh  ->  ~/tmp-misc/devharness.tar.gz

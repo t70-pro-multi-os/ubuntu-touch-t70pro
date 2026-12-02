@@ -1,8 +1,0 @@
-Cellular: the calls of each SIM
-
-The page loads the Phone settings plugin's CallsSection.qml (call
-waiting, call forwarding, the carrier's services for each SIM) below
-the SIM's network settings, now that the Phone page is no longer in the
-list on its own.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

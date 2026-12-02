@@ -10,7 +10,7 @@ The build tools unpack and repack the rootfs without --xattrs
 the packages set (snap-confine, ping, gst-ptp-helper and others) are lost.
 Ubuntu Touch's snap-confine-workaround puts snap-confine's back on a tmpfs
 copy, which needs CONFIG_TMPFS_XATTR; the T70's GKI kernel has none, and
-snapd failed to start. This writes every xattr the tarball records (pax
+snapd fails to start. This writes every xattr the tarball records (pax
 SCHILY.xattr.*) onto the same path in the image with debugfs, without
 mounting it, and checks each one back.
 """

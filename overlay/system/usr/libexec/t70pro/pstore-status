@@ -4,8 +4,8 @@
 # read it: the module parameters (root-only in sysfs), what the pstore
 # filesystem holds before systemd-pstore archives it, and the kernel's
 # pstore/ramoops lines before MediaTek's log volume pushes them out of the
-# ring buffer. Read-only. On 11-29/11-30 the tablet restarted many times
-# without a pstore record; this shows whether ramoops registers at all.
+# ring buffer. Read-only. It shows whether ramoops registers at all, for
+# restarts that leave no pstore record.
 echo "ramoops parameters:"
 for p in /sys/module/ramoops/parameters/*; do
     [ -r "$p" ] && echo "  ${p##*/}=$(cat "$p" 2>&1)"

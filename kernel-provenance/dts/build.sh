@@ -9,7 +9,7 @@
 #
 # The base tree is onn's mt6789.dts with base/*.patch applied (copied to
 # out/base-src first; the onn tree is not modified).  cpp/dtc flags are those of
-# the kernel's dtbs rule, as in ~/t70-stock/dtc-mtk.sh.
+# the kernel's dtbs rule, as in ../stock-modules/dtc-mtk.sh.
 #
 # Environment: KERNEL (android16-6.12 tree, for dt-bindings), MODULES (onn
 # kernel_device_modules-6.12).

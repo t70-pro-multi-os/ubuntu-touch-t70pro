@@ -15,7 +15,7 @@ T = {
     "Super + S": "Super + S",
     "Shows or hides the side stage.": "사이드 스테이지를 표시하거나 숨깁니다.",
     "Moves app between main stage and side stage.": "앱을 메인 스테이지와 사이드 스테이지 사이에서 옮깁니다.",
-    # wrong before
+    # corrections
     "Password: ": "비밀번호: ",
     "Failed to authenticate": "인증하지 못했습니다",
     "Guest Session": "게스트 세션",
