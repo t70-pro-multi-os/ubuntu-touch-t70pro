@@ -1,11 +1,10 @@
 # The T70 Pro's pen (himax-stylus) comes from the same Himax controller as
 # the touchscreen (mtk-tpd), in the same portrait coordinates: the same
 # calibration as 71-t70-touchscreen.rules.
+#
+# The pen and the touchscreen stay separate input devices (libinput gives
+# virtual devices without a phys path a group each), so libinput does no
+# touch arbitration between them: touches are never dropped because of a
+# pen, and palm rejection is left to applications, which get pen and touch
+# events apart through the tablet and touch protocols.
 ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="himax-stylus", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1"
-
-# Palm rejection: libinput pairs a pen with the touchscreen of its device
-# group and ignores touches while the pen is near the screen (touch
-# arbitration). Both are virtual input devices without a phys path, so
-# libinput's own group rule (80-libinput-device-groups.rules) leaves them
-# apart; this file runs after it.
-ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="mtk-tpd|himax-stylus", ENV{LIBINPUT_DEVICE_GROUP}="t70pro-himax"
