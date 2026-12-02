@@ -9,12 +9,17 @@
 # 65-t70-gfx-mode gives Lomiri in the user session. Export the same
 # variables (/usr/share/t70pro/gfx-mode-kms.env: Mir's KMS display and evdev
 # input platforms, logind as the console, Mesa's EGL) and run COMMAND, the
-# greeter of mode H (lomiri-greeter-wrapper, Lomiri in greeter mode).
+# greeter of mode H (lomiri-greeter-wrapper, Lomiri in greeter mode). With
+# client buffers on the display's planes, also what the session's Lomiri
+# reads for that (/run/t70pro/kms-planes.env, /usr/libexec/t70pro/kms-planes),
+# after the file above so its display platform and pass-through win.
 set -eu
 env_file=/usr/share/t70pro/gfx-mode-kms.env
 [ "$#" -gt 0 ] || { echo "usage: kms-greeter COMMAND [ARG...]" >&2; exit 2; }
 # KEY=VALUE lines without quoting, as 65-t70-gfx-mode passes them to systemd.
 vars=$(grep -Ev '^[[:space:]]*(#|$)' "$env_file")
+vars="$vars
+$(/usr/libexec/t70pro/kms-planes env || true)"
 set -f
 for assignment in $vars; do
     export "$assignment"

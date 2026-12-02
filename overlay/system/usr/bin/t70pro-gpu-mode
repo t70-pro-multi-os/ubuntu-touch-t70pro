@@ -37,6 +37,25 @@
 #                                        390 MHz; off: the governor chooses.
 #                                        At once when panfrost is loaded, and
 #                                        on the boots after
+#   t70pro-gpu-mode kms-planes off|on    panfrost with Lomiri: on, client
+#                                        buffers the GPU must not read
+#                                        (protected video) go to a plane below
+#                                        Lomiri's frame, through Mir's
+#                                        atomic-kms platform and the SoC's
+#                                        secure blitter
+#                                        (/usr/libexec/t70pro/kms-planes); off
+#                                        (the default): Mir's gbm-kms
+#                                        platform, such buffers stay black.
+#                                        For the next boots, and in a panfrost
+#                                        boot for the Lomiri that starts next
+#                                        (systemctl restart lightdm). Needs
+#                                        Mir's atomic-kms with the plane sink
+#                                        and a first framebuffer of the mode's
+#                                        size (mir2-packaging patches 4007,
+#                                        4013, 4014) and qtmir's hole
+#                                        placement; "on" is refused while the
+#                                        installed Mir has no such sink
+#                                        (kms-planes check)
 #
 # Way back from a panfrost boot: "t70pro-gpu-mode kbase" and restart (adb or
 # ssh over USB). panfrost-once needs nothing: any restart, also a forced one
@@ -48,18 +67,20 @@ conf=/etc/writable/t70pro
 max_param=/sys/module/panfrost/parameters/devfreq_max_mhz
 gpu_devfreq=/sys/class/devfreq/13000000.gpu
 
-usage() { sed -n '4,45p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '4,64p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 show() {
     echo "this boot: $(cat /run/t70pro/gpu-mode 2> /dev/null || echo kbase)" \
         "(gfx-mode $(cat /run/t70pro/gfx-mode 2> /dev/null || echo hwc))," \
-        "session $(cat /run/t70pro/gpu-session 2> /dev/null || echo lomiri)"
+        "session $(cat /run/t70pro/gpu-session 2> /dev/null || echo lomiri)," \
+        "kms-planes $([ -e /run/t70pro/kms-planes.env ] && echo on || echo off)"
     echo "next boot: $(head -n 1 "$conf/gpu" 2> /dev/null || echo kbase)," \
         "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo lomiri)," \
         "tests $(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)," \
         "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)," \
         "gpu-max $(head -n 1 "$conf/gpu-max" 2> /dev/null || echo safe)," \
-        "gpu-floor $(head -n 1 "$conf/gpu-floor" 2> /dev/null || echo cap)"
+        "gpu-floor $(head -n 1 "$conf/gpu-floor" 2> /dev/null || echo cap)," \
+        "kms-planes $(head -n 1 "$conf/kms-planes" 2> /dev/null || echo off)"
     if [ -r "$gpu_devfreq/max_freq" ]; then
         echo "GPU now: $(cat "$gpu_devfreq/cur_freq" 2> /dev/null) Hz," \
             "from $(cat "$gpu_devfreq/min_freq" 2> /dev/null) Hz" \
@@ -105,6 +126,21 @@ gpu-floor)
     case "${2:-}" in cap|off) ;; *) usage ;; esac
     store gpu-floor "$2"
     /usr/libexec/t70pro/gpu-floor "$2" > /dev/null || echo "gpu-floor $2 failed" >&2
+    show ;;
+kms-planes)
+    case "${2:-}" in off|on) ;; *) usage ;; esac
+    if [ "$2" = on ] && ! /usr/libexec/t70pro/kms-planes check; then
+        echo "kms-planes: not switched on; the setting is unchanged" >&2
+        exit 1
+    fi
+    store kms-planes "$2"
+    /usr/libexec/t70pro/kms-planes publish
+    if [ -e /run/t70pro/kms-planes.env ]; then
+        systemctl restart --no-block t70pro-kms-planes.service ||
+            echo "t70pro-kms-planes.service did not start" >&2
+    else
+        systemctl stop --no-block t70pro-kms-planes.service || true
+    fi
     show ;;
 *) usage ;;
 esac

@@ -1,0 +1,120 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Graphics mode K: client buffers on the display's planes, the way protected
+# video (Widevine L1) reaches the screen without the GPU. Lomiri's Mir server
+# runs on its atomic-kms platform, puts such a buffer on the plane below its
+# own frame and has the SoC's secure blitter convert it for the display
+# first (/usr/share/t70pro/gfx-mode-kms-planes.env).
+#
+#   /etc/writable/t70pro/kms-planes   off (the default) | on
+#                                     (t70pro-gpu-mode kms-planes on|off)
+#
+#   kms-planes check      whether the installed Mir can do this: its
+#                         atomic-kms platform has the sink for the plane
+#                         below; says why not and fails otherwise
+#   kms-planes publish    as root: /run/t70pro/kms-planes.env with the lines
+#                         of gfx-mode-kms-planes.env when this boot is mode K
+#                         with Lomiri, the setting is on and "check" passes;
+#                         no such file otherwise. t70pro-gpu-mode.service
+#                         runs it at boot, t70pro-gpu-mode after a change.
+#   kms-planes env        that file's VAR=value lines; nothing without it
+#   kms-planes start [seconds]
+#                         as root: lets the session's and the login screen's
+#                         users (phablet, lightdm) call the Android
+#                         container's blitter service and starts it, once
+#                         the container's property service is there (waits
+#                         up to 120 seconds)
+#   kms-planes stop       as root: stops that service
+#
+# /run/t70pro/kms-planes.env is read when Lomiri starts: by
+# lomiri-full-greeter.service (EnvironmentFile, after the user manager's
+# environment from 65-t70-gfx-mode, so its display platform wins) and by
+# kms-greeter for the login screen; t70pro-kms-planes.service, which runs
+# "start", has it as its condition. A change applies to the Lomiri that
+# starts next (systemctl restart lightdm), and to the blitter service at
+# once.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+setting=/etc/writable/t70pro/kms-planes
+envfile=/usr/share/t70pro/gfx-mode-kms-planes.env
+published=/run/t70pro/kms-planes.env
+properties=/dev/socket/property_service
+mir_platforms=/usr/lib/aarch64-linux-gnu/mir/server-platform
+
+word() {
+    w=$(head -n 1 "$1" 2> /dev/null) || w=
+    set -- $w
+    printf '%s' "${1:-}"
+}
+
+wanted() {
+    [ "$(word "$setting")" = on ] &&
+        /usr/libexec/t70pro/gfx-mode is kms &&
+        [ "$(word /run/t70pro/gpu-session)" != headless ]
+}
+
+# Mir's atomic-kms platform module with the sink for client buffers on the
+# plane below Lomiri's frame: the line that sink logs when it finds such a
+# plane is in the module. A Mir without the sink also clears the screen with
+# a framebuffer smaller than this panel's mode, which the kernel refuses, so
+# atomic-kms would leave the panel dark (gfx-mode-kms-planes.env).
+check() {
+    for lib in "$mir_platforms"/graphics-atomic-kms.so.*; do
+        [ -f "$lib" ] || continue
+        grep -qF "client buffers can be shown on plane" "$lib" && return 0
+    done
+    echo "kms-planes: Mir's atomic-kms platform ($mir_platforms) has no sink" \
+        "for client buffers on the plane below Lomiri's frame;" \
+        "the display stays on gbm-kms" >&2
+    return 1
+}
+
+# The Android container's property service, which the blitter service's init
+# script watches; up to $1 seconds after the container started.
+properties_up() {
+    n=$(( $1 * 5 ))
+    while [ ! -e "$properties" ]; do
+        [ "$n" -gt 0 ] || return 1
+        n=$((n - 1))
+        sleep 0.2
+    done
+}
+
+case "${1:-}" in
+check)
+    check
+    exit ;;
+publish)
+    if wanted && check; then
+        mkdir -p /run/t70pro
+        grep -Ev '^[[:space:]]*(#|$)' "$envfile" > "$published.new" &&
+            mv -f "$published.new" "$published"
+    else
+        rm -f "$published"
+    fi ;;
+env)
+    [ -r "$published" ] && grep -Ev '^[[:space:]]*(#|$)' "$published"
+    exit 0 ;;
+start)
+    properties_up "${2:-120}" || {
+        echo "kms-planes: no Android property service ($properties)" >&2
+        exit 1
+    }
+    # The service serves no caller until it has this list (comma separated
+    # uids): the users whose Mir server loads the converter module.
+    uids=
+    for user in phablet lightdm; do
+        uid=$(id -u "$user" 2> /dev/null) || continue
+        uids=${uids:+$uids,}$uid
+    done
+    [ -n "$uids" ] || { echo "kms-planes: neither phablet nor lightdm is a user" >&2; exit 1; }
+    setprop sys.securevideoblit.allow_uids "$uids" &&
+        setprop sys.securevideoblit.enable 1 ;;
+stop)
+    [ -e "$properties" ] || exit 0
+    setprop sys.securevideoblit.enable 0 ;;
+*)
+    echo "usage: kms-planes check | publish | env | start [seconds] | stop" >&2
+    exit 2 ;;
+esac
