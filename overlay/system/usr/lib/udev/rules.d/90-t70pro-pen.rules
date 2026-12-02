@@ -2,9 +2,11 @@
 # the touchscreen (mtk-tpd), in the same portrait coordinates: the same
 # calibration as 71-t70-touchscreen.rules.
 #
-# The pen and the touchscreen stay separate input devices (libinput gives
-# virtual devices without a phys path a group each), so libinput does no
-# touch arbitration between them: touches are never dropped because of a
-# pen, and palm rejection is left to applications, which get pen and touch
-# events apart through the tablet and touch protocols.
-ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="himax-stylus", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1"
+# libinput pairs a pen with the touchscreen and ignores touches while it
+# counts the pen as in proximity (touch arbitration), as ChromeOS and Android
+# do in their own input stacks; the pairing does not depend on the device
+# group. libinput leaves this pen alone (LIBINPUT_IGNORE_DEVICE), so no pen
+# state reported by the controller can hold back the touchscreen. A rule of
+# the same name in /etc/udev/rules.d without that property gives the pen to
+# libinput.
+ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="himax-stylus", ENV{LIBINPUT_CALIBRATION_MATRIX}="0 1 0 -1 0 1", ENV{LIBINPUT_IGNORE_DEVICE}="1"
