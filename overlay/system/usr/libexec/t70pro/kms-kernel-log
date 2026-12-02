@@ -20,9 +20,14 @@ set -u
 cap=$((64 * 1024 * 1024))
 log=$(cat /run/t70pro/gpu-log 2> /dev/null)
 if [ -z "$log" ] || [ ! -d "$log" ]; then
+    # gpu-panfrost names the boot's log directory. Where it did not, this
+    # does, for the login screen's logs as well (kms-greeter-log starts
+    # later and reads the same file).
     log=/var/log/t70pro-gpu/$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/boot_id)
+    mkdir -p "$log" /run/t70pro || exit 1
+    echo "$log" > /run/t70pro/gpu-log
+    ln -sfn "$log" /var/log/t70pro-gpu/latest
 fi
-mkdir -p "$log" || exit 1
 chmod 0755 "$log"
 out=$log/kernel.log
 

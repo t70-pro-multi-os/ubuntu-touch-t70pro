@@ -18,6 +18,7 @@ ko=/android/system_dlkm/lib/modules/hci_vhci.ko
 param=/sys/module/hci_vhci/parameters/suspend_notifier
 
 if ! grep -q "^hci_vhci " /proc/modules; then
+    [ -f "$ko" ] || { echo "bt-vhci-load: no $ko" >&2; exit 1; }
     if modinfo -F parm "$ko" 2> /dev/null | grep -q "^suspend_notifier:"; then
         insmod "$ko" suspend_notifier=0 || exit 1
     else
