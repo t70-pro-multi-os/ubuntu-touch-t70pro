@@ -46,6 +46,9 @@
 #   (vulkaninfo, vkcube), vkmark, libdrm-tests (modetest), drm-info
 #                                    the panfrost GPU mode's tests
 #                                    (/usr/libexec/t70pro/gpu-panfrost-test)
+#   glmark2-es2-wayland              the same GLES benchmark under Lomiri in
+#                                    both GPU modes (--off-screen), to compare
+#                                    the two drivers
 #   mesa-vulkan-panvk-v9             PanVK, Vulkan on the Mali-G57 in graphics
 #                                    mode K (host/build-debs.sh); its manifest is
 #                                    outside the loader's search path and only
@@ -86,7 +89,8 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     ubuntu-touch-korean wl-clipboard xclip
     systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64
     swapspace
-    kmscube glmark2-es2-drm mesa-utils-bin vulkan-tools vkmark libdrm-tests drm-info
+    kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
+    libdrm-tests drm-info
     mesa-vulkan-panvk-v9
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
