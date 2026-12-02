@@ -6,6 +6,7 @@ Description=T70 Pro: Tailscale's firewall rules with the system's legacy iptable
 After=network.target snap.tailscale.tailscaled.service
 
 [Service]
+Environment=SNAP_REEXEC=0
 ExecStart=/usr/libexec/t70pro/tailscale-netfilter
 Restart=always
 RestartSec=5

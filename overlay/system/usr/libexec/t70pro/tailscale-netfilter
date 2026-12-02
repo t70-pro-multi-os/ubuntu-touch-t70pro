@@ -48,7 +48,9 @@ warned = set()
 
 
 def run(args, stdin=None):
-    return subprocess.run(args, input=stdin, capture_output=True, text=True)
+    env = os.environ.copy()
+    env.setdefault("SNAP_REEXEC", "0")
+    return subprocess.run(args, input=stdin, capture_output=True, text=True, env=env)
 
 
 def log(msg):
