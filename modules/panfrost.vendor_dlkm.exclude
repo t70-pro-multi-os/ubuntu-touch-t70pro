@@ -35,5 +35,11 @@ mtk_fpsgo_v3.ko
 vip_engine.ko
 # Needs vip_engine (set_task_priority): optional helpers of the video codec
 # drivers (thread priority, group-aware scheduling). mtk-vcodec-dec and
-# mtk-vcodec-enc do not link to it and run without it.
+# mtk-vcodec-enc do not link to it and run without it: the encoder's worker
+# thread then gets its priority from sched_setscheduler itself
+# (mtk_vcodec_util_api.c), and the decoder's group-aware CPU hint is off on
+# this SoC in both modes (its device-tree node has no vdec-cpu-hint-mode).
+# The decoder, the VCU, the secure heaps and GenieZone, cmdq-sec-drv,
+# mtk_disp_sec, widevine_driver, mdp_drv_mt6789 and vdec-fmt need none of
+# this list: hardware decoding and the secure video path stay.
 mtk-vcodec-sys-api.ko
