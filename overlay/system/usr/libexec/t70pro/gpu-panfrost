@@ -150,6 +150,7 @@ df=/sys/class/devfreq/13000000.gpu
 if [ -r "$df/max_freq" ]; then
     say "frequency scaling: $(cat "$df/governor"), now $(cat "$df/cur_freq") Hz," \
         "up to $(cat "$df/max_freq") Hz of $(cat "$df/available_frequencies")"
+    say "$(/usr/libexec/t70pro/gpu-floor 2>&1)"
 else
     say "no frequency scaling ($df): the GPU stays at the clock above"
 fi

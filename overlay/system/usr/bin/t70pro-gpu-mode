@@ -29,6 +29,14 @@
 #                                        a number of MHz. At once when
 #                                        panfrost is loaded, and on the boots
 #                                        after
+#   t70pro-gpu-mode gpu-floor cap|off    panfrost: the lowest GPU frequency.
+#                                        cap (the default): the same as the
+#                                        highest, so the GPU runs at its limit
+#                                        whenever it runs and the first frames
+#                                        after a pause are not drawn at
+#                                        390 MHz; off: the governor chooses.
+#                                        At once when panfrost is loaded, and
+#                                        on the boots after
 #
 # Way back from a panfrost boot: "t70pro-gpu-mode kbase" and restart (adb or
 # ssh over USB). panfrost-once needs nothing: any restart, also a forced one
@@ -40,7 +48,7 @@ conf=/etc/writable/t70pro
 max_param=/sys/module/panfrost/parameters/devfreq_max_mhz
 gpu_devfreq=/sys/class/devfreq/13000000.gpu
 
-usage() { sed -n '4,37p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '4,45p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 show() {
     echo "this boot: $(cat /run/t70pro/gpu-mode 2> /dev/null || echo kbase)" \
@@ -50,9 +58,11 @@ show() {
         "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo lomiri)," \
         "tests $(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)," \
         "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)," \
-        "gpu-max $(head -n 1 "$conf/gpu-max" 2> /dev/null || echo safe)"
+        "gpu-max $(head -n 1 "$conf/gpu-max" 2> /dev/null || echo safe)," \
+        "gpu-floor $(head -n 1 "$conf/gpu-floor" 2> /dev/null || echo cap)"
     if [ -r "$gpu_devfreq/max_freq" ]; then
         echo "GPU now: $(cat "$gpu_devfreq/cur_freq" 2> /dev/null) Hz," \
+            "from $(cat "$gpu_devfreq/min_freq" 2> /dev/null) Hz" \
             "up to $(cat "$gpu_devfreq/max_freq") Hz" \
             "(devfreq_max_mhz $(cat "$max_param" 2> /dev/null || echo "not in this kernel"))"
     fi
@@ -89,7 +99,14 @@ gpu-max)
     store gpu-max "$2"
     if [ -w "$max_param" ]; then
         echo "$mhz" > "$max_param" || echo "writing $mhz to $max_param failed" >&2
+        # the floor follows the new limit
+        /usr/libexec/t70pro/gpu-floor > /dev/null || echo "gpu-floor failed" >&2
     fi
+    show ;;
+gpu-floor)
+    case "${2:-}" in cap|off) ;; *) usage ;; esac
+    store gpu-floor "$2"
+    /usr/libexec/t70pro/gpu-floor "$2" > /dev/null || echo "gpu-floor $2 failed" >&2
     show ;;
 *) usage ;;
 esac
