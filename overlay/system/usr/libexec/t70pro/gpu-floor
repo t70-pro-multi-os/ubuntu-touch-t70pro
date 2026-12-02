@@ -19,8 +19,9 @@
 # which is where a swipe begins. With the floor at the limit there is no
 # ramp. An idle GPU costs the same either way: it is off.
 #
-# Thermal limits and gpu-max still apply: devfreq never lets the lowest
-# frequency exceed the highest one it allows at the moment.
+# The floor asked for is the top of the frequency table. devfreq never lets
+# the lowest frequency exceed the highest it allows at the moment, so the
+# floor follows gpu-max and the thermal limits by itself.
 set -u
 df=/sys/class/devfreq/13000000.gpu
 
@@ -34,11 +35,10 @@ cap) ;;
 esac
 [ -w "$df/min_freq" ] || { echo "gpu-floor $word: no $df/min_freq (panfrost without frequency scaling)"; exit 0; }
 if [ "$word" = cap ]; then
-    # The limit with nothing of ours in the way: the floor is taken away first.
-    echo 0 > "$df/min_freq" || exit 1
-    want=$(cat "$df/max_freq") || exit 1
+    want=$(tr ' ' '\n' < "$df/available_frequencies" | sort -n | tail -n 1)
+    [ -n "$want" ] || exit 1
 else
     want=0
 fi
 echo "$want" > "$df/min_freq" || exit 1
-echo "gpu-floor $word: lowest frequency $(cat "$df/min_freq") Hz, highest $(cat "$df/max_freq") Hz"
+echo "gpu-floor $word: lowest frequency asked for $(cat "$df/min_freq") Hz, highest allowed $(cat "$df/max_freq") Hz"

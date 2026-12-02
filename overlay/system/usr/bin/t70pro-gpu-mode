@@ -99,8 +99,6 @@ gpu-max)
     store gpu-max "$2"
     if [ -w "$max_param" ]; then
         echo "$mhz" > "$max_param" || echo "writing $mhz to $max_param failed" >&2
-        # the floor follows the new limit
-        /usr/libexec/t70pro/gpu-floor > /dev/null || echo "gpu-floor failed" >&2
     fi
     show ;;
 gpu-floor)
