@@ -1,0 +1,14 @@
+# The kernel log of a graphics mode K boot, kept in the boot's log
+# directory. Not enabled: the t70pro-gpu-mode generator pulls it in when the
+# GPU mode is panfrost.
+[Unit]
+Description=T70 Pro: the kernel log in graphics mode K
+Documentation=file:///usr/libexec/t70pro/kms-kernel-log
+# After the service that makes the boot's log directory; the kernel's buffer
+# still has the boot from its first line at that point.
+After=t70pro-gpu-panfrost.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/t70pro/kms-kernel-log
+Nice=10

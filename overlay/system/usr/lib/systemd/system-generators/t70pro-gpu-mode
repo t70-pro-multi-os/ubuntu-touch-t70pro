@@ -43,6 +43,8 @@
 #   makes lightdm require the container and wait for its composer.
 #   t70pro-kms-greeter-log.service keeps the login screen's logs in the
 #   boot's log directory until a session has started.
+# - t70pro-kms-kernel-log.service keeps the kernel log in the boot's log
+#   directory (/var/log/t70pro-gpu/latest/kernel.log), with either session.
 # - gpu-test run: t70pro-gpu-test.service runs the GPU tests after the load;
 #   run-reboot then restarts the tablet if the next boot is kbase again
 #   (panfrost-once), for an unattended round.
@@ -167,4 +169,6 @@ if [ "$session" != headless ]; then
     ln -sf /usr/lib/systemd/system/t70pro-kms-greeter-log.service \
         "$normal/multi-user.target.wants/t70pro-kms-greeter-log.service"
 fi
+ln -sf /usr/lib/systemd/system/t70pro-kms-kernel-log.service \
+    "$normal/multi-user.target.wants/t70pro-kms-kernel-log.service"
 exit 0

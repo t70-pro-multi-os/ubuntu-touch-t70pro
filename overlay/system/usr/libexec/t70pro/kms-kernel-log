@@ -1,0 +1,53 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Graphics mode K: the kernel log of the boot, kept in the boot's log
+# directory (t70pro-kms-kernel-log.service).
+#
+# The kernel's log buffer is 2 MiB and this kernel fills it in minutes, so
+# what panfrost, the display driver and the regulators said during a mode K
+# boot was gone by the time someone could run dmesg (first boots of this
+# mode, 2026-12-02: the driver's messages around the display going off and on
+# were only in a copy made by hand, with sudo, a few minutes in). journald
+# does not read the kernel log here (lxc-android-config sets ReadKMsg=no).
+#
+#   /var/log/t70pro-gpu/latest/kernel.log
+#
+# has all of it from the start of the buffer on, readable by everyone like
+# the rest of that directory. It is flushed to the disk every 5 seconds: a
+# boot of this mode that is stuck is left with the power key. At 64 MiB the
+# copy stops and says so (kernel-log.txt, and the kernel log itself).
+set -u
+cap=$((64 * 1024 * 1024))
+log=$(cat /run/t70pro/gpu-log 2> /dev/null)
+if [ -z "$log" ] || [ ! -d "$log" ]; then
+    log=/var/log/t70pro-gpu/$(date +%Y%m%d-%H%M%S)-$(cut -c1-8 /proc/sys/kernel/random/boot_id)
+fi
+mkdir -p "$log" || exit 1
+chmod 0755 "$log"
+out=$log/kernel.log
+
+say() {
+    echo "$(date +%H:%M:%S) $*" >> "$log/kernel-log.txt"
+    chmod 0644 "$log/kernel-log.txt"
+    echo "t70pro-kms-kernel-log: $*" > /dev/kmsg 2> /dev/null
+}
+
+: >> "$out" && chmod 0644 "$out" || exit 1
+dmesg --follow >> "$out" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2> /dev/null; sync -f "$out" 2> /dev/null; exit 0' TERM INT
+say "copying the kernel log to $out"
+
+while kill -0 "$pid" 2> /dev/null; do
+    sleep 5 &
+    wait $!
+    sync -f "$out" 2> /dev/null || sync
+    size=$(stat -c %s "$out" 2> /dev/null || echo 0)
+    if [ "$size" -ge "$cap" ]; then
+        kill "$pid" 2> /dev/null
+        say "stopped at $size bytes (limit $cap)"
+        exit 0
+    fi
+done
+say "dmesg ended"
+exit 1
