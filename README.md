@@ -32,6 +32,7 @@ at run time.
 | `tests/qemu-ged-ge.sh` | `ged_ge`, the kernel module behind Android's buffer allocator in the panfrost GPU mode, under QEMU: `/proc/ged` as MediaTek's user space uses it, and never loaded with `ged` |
 | `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
 | `tests/gpu-bench/` | Tests of the GPU benchmark kit (`t70pro-gpu-bench`): `run-tests.sh` runs it against fake roots of both graphics stacks with fake programs; `vm-check.sh` runs it against the real benchmark programs in the Lomiri VM |
+| `tests/switches/` | `t70pro-switches` on a fake root with stock values: `python3 -B -m unittest discover -s tests/switches -v` |
 
 Nothing proprietary is kept here or used to build. The module lists are the
 stock configuration as text; the modules themselves come from the Kleaf
@@ -302,6 +303,16 @@ met is kept but set aside. A round is three boots of the tablet, as root:
 K, and `t70pro-gpu-bench run` in mode H again; `t70pro-gpu-bench compare`
 then writes the report (`t70pro-gpu-bench --help` has the rest).
 `sh tests/gpu-bench/run-tests.sh` tests the kit on any Linux machine.
+`t70pro-switches` lists, on the tablet, the functions of the stock graphics
+stack and of the board's drivers whose code is there and which a switch turns
+on or off (Android properties, configuration files, environment variables,
+device tree properties, module parameters, sysfs, procfs and debugfs files,
+kernel command-line parameters, kernel options), with the live value and a
+verdict: ON, OFF (with how to turn it on), ABSENT, UNREADABLE or UNKNOWN. The
+table is `overlay/system/usr/share/t70pro/switches.json`. `t70pro-switches
+--off` shows only what is off, `sudo t70pro-switches` also reads what needs
+root, `--save` keeps the report in `/var/log/t70pro/`, and `--output FILE`
+writes it to `FILE`. It only reads.
 
 Bugs on the Android side (the HALs) show in neither the journal nor
 `dmesg` after the fact: journald does not read the kernel log here and

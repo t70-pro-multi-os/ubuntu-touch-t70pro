@@ -1,0 +1,3304 @@
+{
+ "schema": "t70pro-switches/1",
+ "about": "Functions of the stock graphics stack and of the board's drivers whose code is on the system and which a switch turns on or off, with the switch, how to read it and the values that mean on and off. t70pro-switches reads it.",
+ "fields": {
+  "id": "unique name",
+  "area": "one of the areas",
+  "function": "what the switch turns on or off",
+  "mode": "kbase, panfrost or any: the GPU mode in which the switch exists and acts",
+  "root": "true when reading it needs root (a file or log source can say so for itself)",
+  "switch": "how to read the switch (kind and its fields)",
+  "sources": "instead of switch: several switches; combine decides precedence (first), OR (any) or agreement (all)",
+  "on": "values that mean on (compared without case)",
+  "off": "values that mean off",
+  "other": "verdict for a value outside on and off (default UNKNOWN)",
+  "unset": "verdict when the switch is not set (default OFF)",
+  "test": "present: set means on; nonzero: a number other than 0 means on; any-set: a name pattern, any match means on; bracket: the value in [brackets] is compared; regex: on and off are regular expressions, the last matching line decides",
+  "ignore": "values that do not count as set (dropped in any-set, or fall through to the next source)",
+  "stock": "the stock value",
+  "turn_on": "how to turn it on",
+  "risk": "what turning it on can cost",
+  "absent": "why it shows as ABSENT",
+  "combine": "how sources combine: first (precedence, default), any (ON if any source is ON) or all (all sources must agree, else UNKNOWN)",
+  "requires": "id of another entry that must be ON for this switch to act; otherwise the unset verdict applies",
+  "hazard": "true when the switch turns on a hardware hazard rather than a feature to enable"
+ },
+ "kinds": {
+  "android-property": "name (* patterns allowed): read through getprop from the Android container",
+  "env": "name (* patterns allowed) in the environment of the named processes",
+  "file-key": "key in a file; format assign (KEY=VALUE), yaml (Key: value), xml (element whose attribute match is the key, value in attribute attr) or line (a line that is the key)",
+  "file": "path (* patterns allowed) exists",
+  "file-contains": "the file contains needle",
+  "dt-property": "a property under /proc/device-tree: strings, big-endian cells, or present for an empty one",
+  "dt-status": "status of a device tree node (okay when absent)",
+  "dt-helper": "the value of key in a node's helper-name-proj/helper-value-proj or helper-name/helper-value lists",
+  "dt-compatible": "a property (or status when property is omitted) of the first node whose compatible list has name",
+  "module-param": "a module parameter under /sys/module",
+  "sysfs": "a sysfs file (exists: true checks only that the path exists)",
+  "procfs": "a procfs file",
+  "debugfs": "a debugfs file",
+  "devnode": "a device node or socket exists",
+  "module": "the kernel module is loaded (/sys/module/name)",
+  "kconfig": "an option of /proc/config.gz",
+  "kthread": "a kernel thread or process of that name runs",
+  "log": "lines of log files (path with * patterns) matched by the on and off expressions",
+  "cmdline": "a named key=value parameter from /proc/cmdline or /proc/bootconfig",
+  "build-time": "a fixed setting in a driver built from source"
+ },
+ "areas": {
+  "compositor": "Lomiri's system compositor (Mir) and how it hands buffers to the MediaTek composer",
+  "allocator": "Android's graphics buffer allocator, gralloc_extra and the dma-buf heaps",
+  "hwc": "MediaTek's hardware composer on the Android side",
+  "pq": "MediaTek picture quality: the PQ service, its properties and cust_pq.xml",
+  "display": "The kernel display driver: device tree options of the display engines and the panel",
+  "brightness": "Backlight and brightness paths",
+  "loader": "The drivers that Android's EGL, Vulkan and OpenCL loaders open, and what libEGL passes on",
+  "protected": "Protected video: properties, heaps and Mali's protected memory",
+  "mali": "Mali driver configuration: files, environment, properties and DFC options",
+  "profiling": "Instrumentation and render-stage recording in the Mali driver",
+  "gpud": "MediaTek's GPU debug and workaround layer (libgpud)",
+  "kbase": "The Mali kernel driver (kbase): parameters, sysfs, debugfs, device tree and kernel options",
+  "gpufreq": "MediaTek's GPU frequency driver",
+  "ged": "MediaTek's GPU extension driver (GED): DVFS and boosts",
+  "power": "Frame pacing (FPSGO), the PowerHAL and the GPU service",
+  "charger": "Charger IC and charging algorithms",
+  "input": "Touch panel and pen",
+  "audio": "Speaker amplifiers and the audio configuration",
+  "board": "Other board functions"
+ },
+ "entries": [
+  {
+   "id": "compositor-device-composition",
+   "area": "compositor",
+   "function": "Lomiri's and the apps' buffers go to the MediaTek composer as layers (overlay planes, client buffers scanned out directly, protected buffers on a plane) instead of one layer that GL composes",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MIR_ANDROID_HWC2_DEVICE_COMPOSITION",
+     "processes": [
+      "lomiri-system-compositor"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/etc/deviceinfo/devices/T70Pro.yaml",
+     "key": "MirAndroidPlatformHwc2DeviceComposition",
+     "format": "yaml"
+    },
+    {
+     "kind": "file",
+     "path": "/var/lib/lomiri-system-compositor/hwc2-device-composition",
+     "test": "present",
+     "root": false
+    }
+   ],
+   "off": [
+    "0",
+    "false",
+    "no",
+    "off"
+   ],
+   "other": "ON",
+   "unset": "OFF",
+   "stock": "stock Android composes with overlay planes; the port image sets none of the three switches",
+   "turn_on": "sudo touch /var/lib/lomiri-system-compositor/hwc2-device-composition and restart the session; more than one layer on the device also needs compositor-z-order",
+   "risk": "the compositor falls back to GL after three frames in a row that the device refuses"
+  },
+  {
+   "id": "compositor-z-order",
+   "area": "compositor",
+   "function": "The libhybris HWC2 compat layer has hwc2_compat_layer_set_z_order, which more than one device layer needs (without it only frames of exactly one layer go to the device)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "log",
+    "path": "/var/log/lightdm/*.log"
+   },
+   "test": "regex",
+   "on": [
+    "z-order available"
+   ],
+   "off": [
+    "z-order not available"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "not applicable (a port component)",
+   "turn_on": "a libhybris whose libhwc2_compat_layer.so has hwc2_compat_layer_set_z_order, in the system image"
+  },
+  {
+   "id": "compositor-flip-width-height",
+   "area": "compositor",
+   "function": "Overlay planes are allowed: MirAndroidPlatformServerFlipWidthAndHeight=true turns device composition off, for devices whose Mir coordinates differ from the composer's",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/etc/deviceinfo/devices/T70Pro.yaml",
+    "key": "MirAndroidPlatformServerFlipWidthAndHeight",
+    "format": "yaml"
+   },
+   "on": [
+    "false"
+   ],
+   "off": [
+    "true"
+   ],
+   "unset": "ON",
+   "stock": "not applicable (a port setting); unset",
+   "turn_on": "leave the key out of the deviceinfo file"
+  },
+  {
+   "id": "compositor-force-hwc2",
+   "area": "compositor",
+   "function": "Mir uses libhybris' HWC2 path (HWC1 otherwise)",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MIR_ANDROID_FORCE_HWC2",
+     "processes": [
+      "lomiri-system-compositor"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/etc/default/lsc-wrapper.d/10-force-hwc2.conf",
+     "key": "MIR_ANDROID_FORCE_HWC2",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "not applicable (a port setting); the port exports 1",
+   "turn_on": "export MIR_ANDROID_FORCE_HWC2=1 in /etc/default/lsc-wrapper.d/10-force-hwc2.conf"
+  },
+  {
+   "id": "compositor-backpressure",
+   "area": "compositor",
+   "function": "Mir waits for the composer's back-pressure (an invalidate after a missed frame)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/etc/deviceinfo/devices/T70Pro.yaml",
+    "key": "MirAndroidPlatformServerBackpressure",
+    "format": "yaml"
+   },
+   "on": [
+    "true"
+   ],
+   "off": [
+    "false"
+   ],
+   "unset": "OFF",
+   "stock": "SurfaceFlinger runs without it (debug.sf.disable_backpressure=1)",
+   "turn_on": "MirAndroidPlatformServerBackpressure: true in the deviceinfo file; off matches stock"
+  },
+  {
+   "id": "allocator-display-afbc",
+   "area": "allocator",
+   "function": "AFBC compression of window buffers that the GPU draws and the display reads (RGBA8888, RGBX8888, RGB888, BGRA8888, RGBA1010102); the composer (disp_support_decompress), the kernel (FBDC) and the overlay engine (AFBC 1.2) read it",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "debug.mediatek.disp_decompress"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop)",
+   "turn_on": "setprop debug.mediatek.disp_decompress 1 in the container, then restart the compositor so that buffers are allocated again",
+   "risk": "the overlay engine takes 32x8 AFBC blocks only, while the allocator's table also allows 16x16"
+  },
+  {
+   "id": "allocator-afbc-veto",
+   "area": "allocator",
+   "function": "The allocator keeps AFBC formats (true or 1 here removes every AFBC format, also without gpud)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.debug.gpud.gralloc.fbc.disable"
+   },
+   "on": [
+    "false",
+    "0"
+   ],
+   "off": [
+    "true",
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset",
+   "turn_on": "leave the property unset"
+  },
+  {
+   "id": "allocator-uncached",
+   "area": "allocator",
+   "function": "Debug setting: buffers that the CPU reads often go to the uncached heap too",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.debug.gpud.gralloc.heap.uncache"
+   },
+   "on": [
+    "true",
+    "1"
+   ],
+   "off": [
+    "false",
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "a debug setting that makes CPU reads slower"
+  },
+  {
+   "id": "allocator-gralloc-extra",
+   "area": "allocator",
+   "function": "gralloc_extra queries are answered (1 selects software 3D mode, where every query reports 'not supported' and composer and codec metadata break)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk.gpu.sw3d"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "0",
+   "turn_on": "leave it at 0"
+  },
+  {
+   "id": "heap-protected-video",
+   "area": "allocator",
+   "function": "dma-buf heap for protected video buffers (Mali's protected heap, the allocator's PROTECTED buffers)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "devnode",
+    "path": "/dev/dma_heap/mtk_svp_region-aligned",
+    "owner": "/dev/dma_heap"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "present (from its device tree node)",
+   "turn_on": "the secure heap driver creates it from its device tree node"
+  },
+  {
+   "id": "heap-2d-fr",
+   "area": "allocator",
+   "function": "dma-buf heap for protected buffers with usage bit 30 (mtk_2d_fr_region); without it those buffers have nowhere to go (kernel 6.12 has no /dev/ion fallback)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "devnode",
+    "path": "/dev/dma_heap/mtk_2d_fr_region",
+    "owner": "/dev/dma_heap"
+   },
+   "test": "present",
+   "unset": "ABSENT",
+   "stock": "absent: the stock device tree has no node for it",
+   "absent": "the TEE firmware defines no mtk_2d_fr region; the port does not change the TEE"
+  },
+  {
+   "id": "hwc-display-afbc",
+   "area": "hwc",
+   "function": "The composer puts compressed (AFBC) layers on the display's overlay engine",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.hwc.disp_support_decompress"
+   },
+   "on": [
+    "1",
+    "-1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ON",
+   "stock": "unset, which takes the MT6789 table value 1",
+   "turn_on": "setprop vendor.debug.hwc.disp_support_decompress 1"
+  },
+  {
+   "id": "hwc-full",
+   "area": "hwc",
+   "function": "The full MediaTek composer runs (a non-zero value selects simple-hwc, which the image does not have)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk_ovl_bringup"
+   },
+   "on": [
+    "0"
+   ],
+   "other": "OFF",
+   "unset": "ON",
+   "stock": "0",
+   "turn_on": "ro.vendor.mtk_ovl_bringup=0"
+  },
+  {
+   "id": "hwc-smart-composition",
+   "area": "hwc",
+   "function": "Smart composition: the composer caches groups of layers that do not change, to save overlay bandwidth",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.hwc.is_smart_composition_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset, which takes the MT6789 table value 0",
+   "turn_on": "setprop vendor.debug.hwc.is_smart_composition_support 1, then restart the composer service",
+   "risk": "MediaTek's table for MT6789 has it off"
+  },
+  {
+   "id": "hwc-hdr-display",
+   "area": "hwc",
+   "function": "The composer lists HDR formats (ro.vendor.mtk_hdr_video_support is the second source)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.surface_flinger.has_HDR_display"
+   },
+   "on": [
+    "true",
+    "1"
+   ],
+   "off": [
+    "false",
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "false (vendor build.prop)",
+   "turn_on": "ro.surface_flinger.has_HDR_display=true in the image's properties (vendor.debug.hwc.hdr comes too late); the panel reports no HDR luminance"
+  },
+  {
+   "id": "hwc-hdr-video",
+   "area": "hwc",
+   "function": "HDR in the composer, second source (MDP HDR tone mapping in DpFramework is on by default)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk_hdr_video_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "ro.vendor.mtk_hdr_video_support=1 in the image's properties"
+  },
+  {
+   "id": "hwc-stylus-mode",
+   "area": "hwc",
+   "function": "The composer's low-latency pen mode (setStylusMode) is allowed; nothing on the Ubuntu side calls composer_ext setStylusMode",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk_support_stylus"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1 (vendor build.prop)",
+   "turn_on": "ro.vendor.mtk_support_stylus=1"
+  },
+  {
+   "id": "hwc-platform-bits",
+   "area": "hwc",
+   "function": "Platform bits of the composer: middle-core pinning (0x100), video on middle cores (0x200), longer SurfaceFlinger target times for video and camera (0x400, 0x800), extra vsync (0x4000), DRM brightness (0x8000), no new thread (0x100000), FBT cache hits (0x200000)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.mtk.hwc.HWC_PLAT_SWITCH_*"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "ignore": [
+    "0",
+    "-1"
+   ],
+   "stock": "all unset; the MT6789 default bits are 0x11",
+   "turn_on": "setprop the bit's vendor.mtk.hwc.HWC_PLAT_SWITCH_* property, then restart the composer"
+  },
+  {
+   "id": "hwc-debug",
+   "area": "hwc",
+   "function": "Composer debug overrides (forced composition, MDP bypass, platform bits), most of them read again at every composer dump",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.hwc.*"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "ignore": [
+    "-1"
+   ],
+   "stock": "all unset",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "pq-service",
+   "area": "pq",
+   "function": "MediaTek's PQ service runs in the Android container",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "init.svc.vender.mediatek.hardware.pq_aidl-default"
+   },
+   "on": [
+    "running"
+   ],
+   "off": [
+    "stopped"
+   ],
+   "unset": "ABSENT",
+   "stock": "running",
+   "turn_on": "the service starts with the container in the kbase mode",
+   "absent": "the container has not started the PQ service"
+  },
+  {
+   "id": "pq-aal",
+   "area": "pq",
+   "function": "AAL: backlight and contrast that follow the picture and the ambient light (also needs pq-aal-xml and display-aal-dt)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.pq.mtk_aal_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop); cust_pq.xml and the device tree have it on",
+   "turn_on": "ro.vendor.pq.mtk_aal_support=1 in the image's properties, the way prop.halium sets ro.hardware.egl",
+   "risk": "brightness and contrast change with the picture and the ambient light, by the AAL tuning in cust_pq.xml"
+  },
+  {
+   "id": "pq-aal-xml",
+   "area": "pq",
+   "function": "AAL in the PQ feature table",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/cust_pq.xml",
+    "key": "MTK_AAL_SUPPORT",
+    "format": "xml",
+    "match": "FeatureName",
+    "attr": "Enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "Enable=1",
+   "turn_on": "Enable=\"1\" for MTK_AAL_SUPPORT in a copy of cust_pq.xml laid over the stock one"
+  },
+  {
+   "id": "pq-dre30",
+   "area": "pq",
+   "function": "DRE 3.0 local contrast (also needs pq-dre30-xml and display-dre30-dt)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.pq.mtk_dre30_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop)",
+   "turn_on": "ro.vendor.pq.mtk_dre30_support=1 in the image's properties, with pq-dre30-xml and display-dre30-dt"
+  },
+  {
+   "id": "pq-dre30-xml",
+   "area": "pq",
+   "function": "DRE 3.0 in the PQ feature table",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/cust_pq.xml",
+    "key": "MTK_DRE30_SUPPORT",
+    "format": "xml",
+    "match": "FeatureName",
+    "attr": "Enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "Enable=0 (Version=25)",
+   "turn_on": "Enable=\"1\" for MTK_DRE30_SUPPORT in a copy of cust_pq.xml laid over the stock one"
+  },
+  {
+   "id": "pq-backlight-smooth",
+   "area": "pq",
+   "function": "Smooth backlight transitions (also needs pq-backlight-smooth-xml)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.pq.mtk_backlight_smooth_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop)",
+   "turn_on": "ro.vendor.pq.mtk_backlight_smooth_support=1 in the image's properties, with pq-backlight-smooth-xml"
+  },
+  {
+   "id": "pq-backlight-smooth-xml",
+   "area": "pq",
+   "function": "Smooth backlight transitions in the PQ feature table",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/cust_pq.xml",
+    "key": "MTK_BACKLIGHT_SMOOTH_SUPPORT",
+    "format": "xml",
+    "match": "FeatureName",
+    "attr": "Enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "Enable=0",
+   "turn_on": "Enable=\"1\" for MTK_BACKLIGHT_SMOOTH_SUPPORT in a copy of cust_pq.xml laid over the stock one"
+  },
+  {
+   "id": "pq-ultra-dimming",
+   "area": "pq",
+   "function": "Ultra dimming: a lower minimum brightness (also needs pq-ultra-dimming-xml)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.pq.mtk_ultra_dimming_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop)",
+   "turn_on": "ro.vendor.pq.mtk_ultra_dimming_support=1 in the image's properties"
+  },
+  {
+   "id": "pq-ultra-dimming-xml",
+   "area": "pq",
+   "function": "Ultra dimming in the PQ feature table",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/cust_pq.xml",
+    "key": "MTK_ULTRA_DIMMING_SUPPORT",
+    "format": "xml",
+    "match": "FeatureName",
+    "attr": "Enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "Enable=1",
+   "turn_on": "Enable=\"1\" for MTK_ULTRA_DIMMING_SUPPORT in a copy of cust_pq.xml laid over the stock one"
+  },
+  {
+   "id": "pq-video-whitelist",
+   "area": "pq",
+   "function": "Video picture-quality path (gralloc_extra query 0x71) and the SCLTM position read",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.pq.mtk_pq_video_whitelist_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop)",
+   "turn_on": "ro.vendor.pq.mtk_pq_video_whitelist_support=1 in the image's properties"
+  },
+  {
+   "id": "pq-game",
+   "area": "pq",
+   "function": "Per-app and game picture quality through the GPU AUX (MDP) path; when 1, debug.mediatek.appgamepq is read too",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk_appgamepq_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "ro.vendor.mtk_appgamepq_support=1 in the image's properties; the AppGamePQ licence table in libaal_sec has no mt6789 entry and AAL is off, so it may still do nothing"
+  },
+  {
+   "id": "display-aal-dt",
+   "area": "display",
+   "function": "The display driver's AAL engine",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/disp_aal0@1400c000/mtk-aal-support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "<1>",
+   "turn_on": "mtk-aal-support = <1> in the disp_aal0 node"
+  },
+  {
+   "id": "display-dre30-dt",
+   "area": "display",
+   "function": "DRE 3.0 histogram path in the display driver",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/disp_aal0@1400c000/mtk-dre30-support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "<0>, the MediaTek reference default",
+   "turn_on": "mtk-dre30-support = <1> in the board overlay, with pq-dre30 and pq-dre30-xml"
+  },
+  {
+   "id": "display-color-matrix",
+   "area": "display",
+   "function": "AOSP colour matrices (night light and others) applied by the display hardware (CCORR); with a single CCORR in linear mode every matrix other than identity is refused",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/disp_ccorr0@1400b000/ccorr-linear"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "<1> (one CCORR per pipe)",
+   "turn_on": "ccorr-linear = <0> in the device tree; the COLOR engine is bypassed while a matrix is set, and the Ubuntu side has no caller of colour matrices",
+   "risk": "the PQ tuning assumes a linear CCORR"
+  },
+  {
+   "id": "display-ovl-wcg",
+   "area": "display",
+   "function": "Wide colour gamut in the overlay engine (per-layer dataspace to the panel's colour space)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-helper",
+    "path": "/proc/device-tree/soc/dispsys_config@14000000",
+    "key": "MTK_DRM_OPT_OVL_WCG"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "MTK_DRM_OPT_OVL_WCG = 1 in the helper values of the device tree; the panel reports colour mode 0, so the composer still sees NATIVE"
+  },
+  {
+   "id": "display-lfr-option",
+   "area": "display",
+   "function": "Display driver LFR option (MTK_DRM_OPT_LFR); LFR acts only when display-lfr-panel is on too",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-helper",
+    "path": "/proc/device-tree/soc/dispsys_config@14000000",
+    "key": "MTK_DRM_OPT_LFR"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1",
+   "turn_on": "MTK_DRM_OPT_LFR = 1 in the helper values of the device tree",
+   "risk": "a video-mode panel can flicker or lose sync when frames are skipped"
+  },
+  {
+   "id": "display-lfr-panel",
+   "area": "display",
+   "function": "Panel driver LFR gate (lfr_enable and lfr_minimum_fps in panel-along_cyx_cv101wu_lh1038b.c, built from source)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "build-time",
+    "name": "panel-along_cyx_cv101wu_lh1038b.c lfr_enable",
+    "value": "0",
+    "owner": "/dev/dri/card0"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "lfr_enable = 1 and lfr_minimum_fps in panel-along_cyx_cv101wu_lh1038b.c (built from source)",
+   "risk": "a video-mode panel can flicker or lose sync when frames are skipped"
+  },
+  {
+   "id": "display-rpo",
+   "area": "display",
+   "function": "Layer scaling on the display side (RSZ0), used by the composer's layering rules; the port's kernel refuses it to generic KMS clients",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-helper",
+    "path": "/proc/device-tree/soc/dispsys_config@14000000",
+    "key": "MTK_DRM_OPT_RPO"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1",
+   "turn_on": "MTK_DRM_OPT_RPO = 1 in the helper values of the device tree"
+  },
+  {
+   "id": "display-esd",
+   "area": "display",
+   "function": "Panel ESD check and recovery (the disp_echk thread runs when the panel driver sets esd_check_enable)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "kthread",
+    "name": "disp_echk",
+    "owner": "/dev/dri/card0"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "not running: the stock panel driver leaves esd_check_enable unset",
+   "turn_on": "esd_check_enable = 1 in the panel driver (built from source)",
+   "risk": "the check reads DCS through the IT6151 bridge; a wrong reply makes it recover a working panel, which flickers"
+  },
+  {
+   "id": "brightness-range",
+   "area": "brightness",
+   "function": "The backlight in its full hardware resolution (11 bits, max-hw-brightness 2047); max-brightness 255 limits it to 256 steps",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/mtk-leds/backlight/max-brightness"
+   },
+   "off": [
+    "255"
+   ],
+   "other": "ON",
+   "unset": "ON",
+   "stock": "<255>, the MediaTek reference default",
+   "turn_on": "remove or raise max-brightness in the board overlay",
+   "risk": "user space that assumes 255 steps"
+  },
+  {
+   "id": "brightness-hwc",
+   "area": "brightness",
+   "function": "Brightness changes go through the composer, in step with frames",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk_backlight_hwc_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (vendor build.prop)",
+   "turn_on": "ro.vendor.mtk_backlight_hwc_support=1 in the image's properties; Ubuntu Touch sets the brightness through sysfs"
+  },
+  {
+   "id": "brightness-silky",
+   "area": "brightness",
+   "function": "Silky brightness: steps smoothed through gamma (also needs persist.vendor.sys.pq.disp_gamma_silky_brightness_by_hwc, composer platform bit 0x8000 and brightness-hwc)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.pq.mtk_silky_brigtness_support"
+   },
+   "on": [
+    "2"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 or unset",
+   "turn_on": "ro.vendor.pq.mtk_silky_brigtness_support=2 with the other three switches"
+  },
+  {
+   "id": "egl-driver",
+   "area": "loader",
+   "function": "Android's libEGL opens the Mali driver directly (meow goes through the MEOW wrapper, which has no plugins on this chip)",
+   "mode": "kbase",
+   "root": false,
+   "sources": [
+    {
+     "kind": "android-property",
+     "name": "persist.graphics.egl"
+    },
+    {
+     "kind": "android-property",
+     "name": "ro.hardware.egl"
+    }
+   ],
+   "on": [
+    "mali"
+   ],
+   "off": [
+    "meow"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "meow; the port sets mali in prop.halium",
+   "turn_on": "ro.hardware.egl=mali in prop.halium"
+  },
+  {
+   "id": "vulkan-driver",
+   "area": "loader",
+   "function": "Android's Vulkan loader opens vulkan.mali.so",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.hardware.vulkan"
+   },
+   "on": [
+    "mali"
+   ],
+   "unset": "OFF",
+   "stock": "mali",
+   "turn_on": "ro.hardware.vulkan=mali"
+  },
+  {
+   "id": "egl-framebuffer-target",
+   "area": "loader",
+   "function": "The RGBA8888 EGL config carries EGL_FRAMEBUFFER_TARGET_ANDROID",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.arm.egl.configs.r8_g8_b8_a8_32bit_fixed.framebuffer_target"
+   },
+   "on": [
+    "true"
+   ],
+   "off": [
+    "false"
+   ],
+   "unset": "ON",
+   "stock": "false (vendor build.prop); unset means true",
+   "turn_on": "ro.vendor.arm.egl.configs.r8_g8_b8_a8_32bit_fixed.framebuffer_target=true in the image's properties, the way prop.halium sets ro.hardware.egl"
+  },
+  {
+   "id": "egl-dmabuf-import",
+   "area": "loader",
+   "function": "Android's libEGL passes the Mali EGL_EXT_image_dma_buf_import and _modifiers on (its allowlist also hides EGL_EXT_protected_surface, EGL_ANDROID_image_crop, EGL_ANDROID_framebuffer_target, EGL_ARM_image_format and EGL_ARM_pixmap_multisample_discard); Lomiri needs them for linux-dmabuf",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-contains",
+    "path": "/system/lib64/libEGL.so",
+    "needle": "EGL_EXT_image_dma_buf_import"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "hidden: the stock libEGL allowlist does not list them",
+   "turn_on": "add the names to the allowlist of Halium's libEGL (gExtensionString) and rebuild the system image",
+   "risk": "protected buffers must not be imported by the GPU"
+  },
+  {
+   "id": "opencl",
+   "area": "loader",
+   "function": "OpenCL 3.0 from the Mali driver is public to Android apps; Linux apps also need a libhybris wrapper for the bionic libOpenCL, which the port does not have",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/public.libraries.txt",
+    "key": "libOpenCL.so",
+    "format": "line"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "listed",
+   "turn_on": "libOpenCL.so in /vendor/etc/public.libraries.txt"
+  },
+  {
+   "id": "opencl-debug",
+   "area": "loader",
+   "function": "OpenCL call tracing, logs and kernel dumps",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "debug.ocl.*"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "all unset",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "protected-video",
+   "area": "protected",
+   "function": "Protected video path: the allocator puts PROTECTED buffers on mtk_svp_region-aligned; in kbase mode, Mali keeps EGL_EXT_protected_content and _surface and the GLES and Vulkan protected features, and the composer has secure layers",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk_sec_video_path_support"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1 (vendor build.prop)",
+   "turn_on": "ro.vendor.mtk_sec_video_path_support=1"
+  },
+  {
+   "id": "protected-factory-test",
+   "area": "protected",
+   "function": "Factory test of the GPU protected mode: the allocator sends every protected buffer to mtk_prot_region; in kbase mode, Mali opens its protected features through it",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.mtk_gpu_prot_dbg"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "a factory test setting; leave it unset"
+  },
+  {
+   "id": "protected-heap-size",
+   "area": "protected",
+   "function": "Size of Mali's Vulkan protected heap (0 turns Vulkan protected memory off; MALI_BASE_PROTECTED_MEMORY_HEAP_SIZE in the environment comes first)",
+   "mode": "kbase",
+   "root": true,
+   "test": "nonzero",
+   "unset": "ON",
+   "stock": "unset, which means 0x6400000 (100 MiB)",
+   "turn_on": "leave it unset",
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_BASE_PROTECTED_MEMORY_HEAP_SIZE",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "android-property",
+     "name": "vendor.mali.base_protected_memory_heap_size"
+    }
+   ]
+  },
+  {
+   "id": "protected-heap-name",
+   "area": "protected",
+   "function": "The dma-buf heap Mali allocates protected memory from (also vendor.mali.osu_protected_memory_heap_name)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/mali_platform.config",
+    "key": "OSU_PROTECTED_MEMORY_HEAP_NAME",
+    "format": "assign"
+   },
+   "on": [
+    "mtk_svp_region-aligned"
+   ],
+   "unset": "OFF",
+   "stock": "mtk_svp_region-aligned",
+   "turn_on": "OSU_PROTECTED_MEMORY_HEAP_NAME=mtk_svp_region-aligned; the heap needs heap-protected-video"
+  },
+  {
+   "id": "protected-core-limit",
+   "area": "protected",
+   "function": "Core count limit for every Mali context, with vendor.mali.base_protected_max_core_count",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.mali.base_protected_tls_max"
+   },
+   "test": "nonzero",
+   "unset": "OFF",
+   "stock": "unset (0)",
+   "turn_on": "no reason to set it"
+  },
+  {
+   "id": "mali-timer-query",
+   "area": "mali",
+   "function": "GPU timestamp frequency, which GL_EXT_disjoint_timer_query and Vulkan calibrated timestamps and timestampPeriod need (also vendor.mali.platform_agt_frequency_khz)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/mali_platform.config",
+    "key": "PLATFORM_AGT_FREQUENCY_KHZ",
+    "format": "assign"
+   },
+   "test": "nonzero",
+   "unset": "OFF",
+   "stock": "13000",
+   "turn_on": "PLATFORM_AGT_FREQUENCY_KHZ=13000"
+  },
+  {
+   "id": "mali-platform-config-path",
+   "area": "mali",
+   "function": "Mali reads its platform configuration from another file than /vendor/etc/mali_platform.config (MALI_PLATFORM_CONFIG in the environment comes first)",
+   "mode": "kbase",
+   "root": true,
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "set the property to the other file",
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_PLATFORM_CONFIG",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "android-property",
+     "name": "vendor.mali.platform.config"
+    }
+   ]
+  },
+  {
+   "id": "mali-debug-config-path",
+   "area": "mali",
+   "function": "Mali reads a debug configuration file, which comes before the platform file (MALI_DEBUG_CONFIG in the environment comes first)",
+   "mode": "kbase",
+   "root": true,
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset, which means /data/data/com.mali.testjava/mali_debug.config",
+   "turn_on": "for debugging only",
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DEBUG_CONFIG",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "android-property",
+     "name": "vendor.mali.debug.config"
+    }
+   ]
+  },
+  {
+   "id": "mali-debug-config-file",
+   "area": "mali",
+   "function": "The default Mali debug configuration file (KEY=value lines without the MALI_ prefix)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "file",
+    "path": "/data/data/com.mali.testjava/mali_debug.config"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "mali-app-config-file",
+   "area": "mali",
+   "function": "Per-process Mali configuration files, which come before the debug file (/data/user/<uid/100000>/<program name>/mali_app.config)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "file",
+    "path": "/data/user/*/*/mali_app.config"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "mali-env",
+   "area": "mali",
+   "function": "Mali configuration through MALI_<name> environment variables, which come before every file and property",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "env",
+    "name": "MALI_*",
+    "processes": [
+     "lomiri-system-compositor",
+     "lomiri"
+    ]
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "mali-properties",
+   "area": "mali",
+   "function": "Mali configuration through vendor.mali.* properties",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.mali.*"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "dfc-pilots",
+   "area": "mali",
+   "function": "DFC: Pilot shaders (uniform expressions computed ahead)",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ALLOW_PILOTS",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ALLOW_PILOTS",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ALLOW_PILOTS",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ALLOW_PILOTS",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "ON",
+   "stock": "unset; the driver's default is on",
+   "turn_on": "MALI_DFC_ALLOW_PILOTS=1 in the process' environment, or DFC_ALLOW_PILOTS=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-warp-throttling",
+   "area": "mali",
+   "function": "DFC: Fewer concurrent warps for some shaders",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ENABLE_WARP_THROTTLING",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ENABLE_WARP_THROTTLING",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ENABLE_WARP_THROTTLING",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ENABLE_WARP_THROTTLING",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "OFF",
+   "stock": "unset; the driver's default is off",
+   "turn_on": "MALI_DFC_ENABLE_WARP_THROTTLING=1 in the process' environment, or DFC_ENABLE_WARP_THROTTLING=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-robustness",
+   "area": "mali",
+   "function": "DFC: Robust buffer access forced in GLES contexts",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ENABLE_ROBUSTNESS",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ENABLE_ROBUSTNESS",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ENABLE_ROBUSTNESS",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ENABLE_ROBUSTNESS",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "OFF",
+   "stock": "unset; the driver's default is off",
+   "turn_on": "MALI_DFC_ENABLE_ROBUSTNESS=1 in the process' environment, or DFC_ENABLE_ROBUSTNESS=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-serialize",
+   "area": "mali",
+   "function": "DFC: Serialized submissions",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ENABLE_SERIALIZE_SUBMISSIONS",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ENABLE_SERIALIZE_SUBMISSIONS",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ENABLE_SERIALIZE_SUBMISSIONS",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ENABLE_SERIALIZE_SUBMISSIONS",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "OFF",
+   "stock": "unset; the driver's default is off",
+   "turn_on": "MALI_DFC_ENABLE_SERIALIZE_SUBMISSIONS=1 in the process' environment, or DFC_ENABLE_SERIALIZE_SUBMISSIONS=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-arm-compression",
+   "area": "mali",
+   "function": "DFC: Arm compression (AFBC, AFRC) in Vulkan devices",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ALLOW_ARM_COMPRESSION",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ALLOW_ARM_COMPRESSION",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ALLOW_ARM_COMPRESSION",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ALLOW_ARM_COMPRESSION",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "ON",
+   "stock": "unset; the driver's default is on",
+   "turn_on": "MALI_DFC_ALLOW_ARM_COMPRESSION=1 in the process' environment, or DFC_ALLOW_ARM_COMPRESSION=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-transaction-elimination",
+   "area": "mali",
+   "function": "DFC: Transaction elimination (CRC) in Vulkan",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ALLOW_TRANSACTION_ELIMINATION",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ALLOW_TRANSACTION_ELIMINATION",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ALLOW_TRANSACTION_ELIMINATION",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ALLOW_TRANSACTION_ELIMINATION",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "ON",
+   "stock": "unset; the driver's default is on",
+   "turn_on": "MALI_DFC_ALLOW_TRANSACTION_ELIMINATION=1 in the process' environment, or DFC_ALLOW_TRANSACTION_ELIMINATION=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-subpass-fusion",
+   "area": "mali",
+   "function": "DFC: Vulkan subpass fusion",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ALLOW_SUBPASS_FUSION",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ALLOW_SUBPASS_FUSION",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ALLOW_SUBPASS_FUSION",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ALLOW_SUBPASS_FUSION",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "ON",
+   "stock": "unset; the driver's default is on",
+   "turn_on": "MALI_DFC_ALLOW_SUBPASS_FUSION=1 in the process' environment, or DFC_ALLOW_SUBPASS_FUSION=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-unmap-invalidate",
+   "area": "mali",
+   "function": "DFC: CPU cache invalidation when Vulkan unmaps memory",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_ENABLE_UNMAP_CPU_CACHE_INVALIDATE",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_ENABLE_UNMAP_CPU_CACHE_INVALIDATE",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_ENABLE_UNMAP_CPU_CACHE_INVALIDATE",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_ENABLE_UNMAP_CPU_CACHE_INVALIDATE",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "OFF",
+   "stock": "unset; the driver's default is off",
+   "turn_on": "MALI_DFC_ENABLE_UNMAP_CPU_CACHE_INVALIDATE=1 in the process' environment, or DFC_ENABLE_UNMAP_CPU_CACHE_INVALIDATE=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "dfc-list",
+   "area": "mali",
+   "function": "DFC: The driver prints the list of DFC options",
+   "mode": "kbase",
+   "root": true,
+   "sources": [
+    {
+     "kind": "env",
+     "name": "MALI_DFC_LIST",
+     "processes": [
+      "lomiri-system-compositor",
+      "lomiri"
+     ]
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/user/*/*/mali_app.config",
+     "key": "DFC_LIST",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/data/data/com.mali.testjava/mali_debug.config",
+     "key": "DFC_LIST",
+     "format": "assign",
+     "root": true
+    },
+    {
+     "kind": "file-key",
+     "path": "/vendor/etc/mali_platform.config",
+     "key": "DFC_LIST",
+     "format": "assign"
+    }
+   ],
+   "on": [
+    "1",
+    "on",
+    "true"
+   ],
+   "off": [
+    "0",
+    "off",
+    "false"
+   ],
+   "unset": "OFF",
+   "stock": "unset; the driver's default is off",
+   "turn_on": "MALI_DFC_LIST=1 in the process' environment, or DFC_LIST=ON in a Mali configuration file",
+   "ignore": [
+    "default"
+   ]
+  },
+  {
+   "id": "mali-abort",
+   "area": "mali",
+   "function": "The driver aborts after an internal fatal error",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "env",
+    "name": "MALI_CDBG_ABORT",
+    "processes": [
+     "lomiri-system-compositor",
+     "lomiri"
+    ]
+   },
+   "on": [
+    "",
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ON",
+   "stock": "unset",
+   "turn_on": "leave MALI_CDBG_ABORT unset"
+  },
+  {
+   "id": "mali-prerotate",
+   "area": "mali",
+   "function": "Pre-rotation of EGL window surfaces forced to a fixed angle instead of the window's hint",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "env",
+    "name": "MALI_PREROTATE",
+    "processes": [
+     "lomiri-system-compositor",
+     "lomiri"
+    ]
+   },
+   "on": [
+    "0",
+    "90",
+    "180",
+    "270"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "profiling-build-type",
+   "area": "profiling",
+   "function": "The build type lets Mali instrumentation and render-stage recording run in every process (on a user build only in dumpable processes)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.build.type"
+   },
+   "on": [
+    "userdebug",
+    "eng"
+   ],
+   "off": [
+    "user"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "user",
+   "turn_on": "a userdebug build, or a dumpable process"
+  },
+  {
+   "id": "profiling-activity-trace",
+   "area": "profiling",
+   "function": "API activity tracing (MIPE) and timeline files (MALI_TIMELINE_OUTFILE_PREFIX, MALI_INSTR_OUTPUT_DIR)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "env",
+    "name": "MALI_EXPERIMENTAL_ACTIVITY_TRACE_API",
+    "processes": [
+     "lomiri-system-compositor",
+     "lomiri"
+    ]
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "MALI_EXPERIMENTAL_ACTIVITY_TRACE_API=1 and an output directory, in a userdebug build or a dumpable process",
+   "risk": "file output and slower rendering"
+  },
+  {
+   "id": "profiling-memory-report",
+   "area": "profiling",
+   "function": "Mali memory use reports",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "env",
+    "name": "MALI_REPORT_MEM_USAGE",
+    "processes": [
+     "lomiri-system-compositor",
+     "lomiri"
+    ]
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "MALI_REPORT_MEM_USAGE=1 in the process' environment"
+  },
+  {
+   "id": "profiling-renderstages",
+   "area": "profiling",
+   "function": "Perfetto gpu.renderstages producer in the Mali driver (needs profiling-build-type and a traced session that asks for gpu.renderstages)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "debug.graphics.gpu.profiler.perfetto"
+   },
+   "on": [
+    "^[1Tt]"
+   ],
+   "off": [
+    "^[0Ff]"
+   ],
+   "unset": "OFF",
+   "stock": "unset (graphics.gpu.profiler.support=true is declared)",
+   "turn_on": "setprop debug.graphics.gpu.profiler.perfetto 1, or MALI_GPU_RENDERSTAGES_ENABLE=1, with traced running",
+   "test": "regex"
+  },
+  {
+   "id": "profiling-traced-socket",
+   "area": "profiling",
+   "function": "traced's producer socket, where the render-stage producer connects (PERFETTO_PRODUCER_SOCK_NAME changes it)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "devnode",
+    "path": "/dev/socket/traced_producer",
+    "container": true
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "present on stock Android",
+   "turn_on": "traced running"
+  },
+  {
+   "id": "gpud-enabled",
+   "area": "gpud",
+   "function": "MediaTek's GPU debug and workaround layer (gpud); while it is off every vendor.debug.gpud.* setting is ignored (the two ro.vendor.debug.gpud.gralloc.* ones apply anyway)",
+   "mode": "kbase",
+   "root": false,
+   "sources": [
+    {
+     "kind": "android-property",
+     "name": "vendor.debug.gpud.init"
+    },
+    {
+     "kind": "android-property",
+     "name": "persist.vendor.debug.gpud.init"
+    }
+   ],
+   "on": [
+    "--enabled"
+   ],
+   "other": "OFF",
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "setprop vendor.debug.gpud.init --enabled (processes started after it); a debug layer",
+   "combine": "any"
+  },
+  {
+   "id": "gpud-process",
+   "area": "gpud",
+   "function": "gpud limited to processes whose name contains this string",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.process.name"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset (every process)",
+   "turn_on": "set the property to part of a process name",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-crc",
+   "area": "gpud",
+   "function": "CRC (unchanged tiles skipped) in GLES and Vulkan in the Mali driver; vendor.debug.gpud.misc.crc.disable=1 turns it off while gpud is on, for comparisons with Mesa",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.crc.disable"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset: in use",
+   "turn_on": "setprop vendor.debug.gpud.misc.crc.disable 0",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-pilot",
+   "area": "gpud",
+   "function": "Pilot shaders in the Mali driver; vendor.debug.gpud.misc.pilot.shader.disable=1 turns it off while gpud is on, for comparisons with Mesa",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.pilot.shader.disable"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset: in use",
+   "turn_on": "setprop vendor.debug.gpud.misc.pilot.shader.disable 0",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-internal-afbc",
+   "area": "gpud",
+   "function": "Driver-internal AFBC for textures in the Mali driver; vendor.debug.gpud.misc.internal.afbc.disable=1 turns it off while gpud is on, for comparisons with Mesa",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.internal.afbc.disable"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset: in use",
+   "turn_on": "setprop vendor.debug.gpud.misc.internal.afbc.disable 0",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-external-fbc",
+   "area": "gpud",
+   "function": "Compression of window buffers that go to the display in the Mali driver; vendor.debug.gpud.misc.external.fbc.disable=1 turns it off while gpud is on, for comparisons with Mesa",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.external.fbc.disable"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset: in use",
+   "turn_on": "setprop vendor.debug.gpud.misc.external.fbc.disable 0",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-cow",
+   "area": "gpud",
+   "function": "Copy-on-write in the Mali driver; vendor.debug.gpud.misc.cow.disable=1 turns it off while gpud is on, for comparisons with Mesa",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.cow.disable"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset: in use",
+   "turn_on": "setprop vendor.debug.gpud.misc.cow.disable 0",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-shader-cache",
+   "area": "gpud",
+   "function": "Shader cache in the Mali driver; vendor.debug.gpud.misc.shader.cache.disable=1 turns it off while gpud is on, for comparisons with Mesa",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.shader.cache.disable"
+   },
+   "on": [
+    "0"
+   ],
+   "off": [
+    "1"
+   ],
+   "unset": "ON",
+   "stock": "unset: in use",
+   "turn_on": "setprop vendor.debug.gpud.misc.shader.cache.disable 0",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-workarounds",
+   "area": "gpud",
+   "function": "Other gpud workarounds (tex.initial.clear, invalidate.fbo.skip, bind.fbo.clear, finish, robustness.enable, fake.barrier.after.copy, build.as.preference, detection)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpud.misc.*",
+    "exclude": [
+     "vendor.debug.gpud.misc.crc.disable",
+     "vendor.debug.gpud.misc.pilot.shader.disable",
+     "vendor.debug.gpud.misc.internal.afbc.disable",
+     "vendor.debug.gpud.misc.external.fbc.disable",
+     "vendor.debug.gpud.misc.cow.disable",
+     "vendor.debug.gpud.misc.shader.cache.disable"
+    ]
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "ignore": [
+    "0"
+   ],
+   "stock": "all unset",
+   "turn_on": "for working around app bugs only",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpud-overrides",
+   "area": "gpud",
+   "function": "gpud overrides of GL strings and limits, shader sources, the Vulkan device name, vendor ID and vkCreateInstance results",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": [
+     "vendor.debug.gpud.gl.*",
+     "vendor.debug.gpud.vk.*"
+    ]
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "all unset",
+   "turn_on": "no reason to set them",
+   "requires": "gpud-enabled",
+   "requires_why": "ignored while gpud is off"
+  },
+  {
+   "id": "gpu-fake-name",
+   "area": "gpud",
+   "function": "GL_RENDERER and the Vulkan device name replaced by this value (works without gpud)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpu.fake_name"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "for apps that refuse Mali, as a test"
+  },
+  {
+   "id": "gpu-fake-vendor",
+   "area": "gpud",
+   "function": "The Vulkan vendor ID replaced by the one of the named vendor (POWERVR, QUALCOMM, AMD, NVIDIA and others)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "vendor.debug.gpu.fake_vendor"
+   },
+   "test": "any-set",
+   "unset": "OFF",
+   "stock": "unset",
+   "turn_on": "as a test only"
+  },
+  {
+   "id": "kernel-sync-file",
+   "area": "kbase",
+   "function": "Kernel sync_file fences, which kbase needs for Vulkan SYNC_FD fences and semaphores and for Android's fences",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "kconfig",
+    "name": "CONFIG_SYNC_FILE"
+   },
+   "on": [
+    "y"
+   ],
+   "off": [
+    "n"
+   ],
+   "unset": "OFF",
+   "stock": "y",
+   "turn_on": "CONFIG_SYNC_FILE=y in the kernel configuration"
+  },
+  {
+   "id": "kernel-debugfs",
+   "area": "kbase",
+   "function": "debugfs, which carries kbase's debug switches (register access history and others)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "kconfig",
+    "name": "CONFIG_DEBUG_FS"
+   },
+   "on": [
+    "y"
+   ],
+   "off": [
+    "n"
+   ],
+   "unset": "OFF",
+   "stock": "y",
+   "turn_on": "CONFIG_DEBUG_FS=y in the kernel configuration"
+  },
+  {
+   "id": "kbase-large-pages",
+   "area": "kbase",
+   "function": "2 MiB GPU pages",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/mali_kbase_mt6789_a16w_jm/parameters/large_page_conf"
+   },
+   "on": [
+    "on"
+   ],
+   "off": [
+    "off",
+    "auto"
+   ],
+   "unset": "OFF",
+   "stock": "off: kbase is built without CONFIG_LARGE_PAGE_SUPPORT, and writes are ignored",
+   "turn_on": "rebuild kbase with CONFIG_MALI_EXPERT and CONFIG_LARGE_PAGE_SUPPORT and load it with large_page_conf=on; the G57's feature table has no LARGE_PAGE_ALLOC and the Mali user space does not read BASE_2MB_ALLOC, so the gain is small",
+   "value_why": {
+    "auto": "Mali-G57 lacks LARGE_PAGE_ALLOC"
+   }
+  },
+  {
+   "id": "kbase-page-migration",
+   "area": "kbase",
+   "function": "GPU pages move during memory compaction",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/mali_kbase_mt6789_a16w_jm/parameters/kbase_page_migration_enabled"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (the Android common kernel default)",
+   "turn_on": "mali_kbase_mt6789_a16w_jm.kbase_page_migration_enabled=1 at module load",
+   "risk": "little gain: the Mali user space does not use it"
+  },
+  {
+   "id": "kbase-power-policy",
+   "area": "kbase",
+   "function": "The GPU stays powered while idle (always_on); coarse_demand powers it off between jobs",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "sysfs",
+    "path": "/sys/class/misc/mali0/device/power_policy"
+   },
+   "test": "bracket",
+   "on": [
+    "always_on"
+   ],
+   "off": [
+    "coarse_demand"
+   ],
+   "unset": "OFF",
+   "stock": "coarse_demand",
+   "turn_on": "echo always_on > /sys/class/misc/mali0/device/power_policy as root",
+   "risk": "more power while idle"
+  },
+  {
+   "id": "kbase-devfreq",
+   "area": "kbase",
+   "function": "Arm's generic devfreq, IPA and cooling device for the GPU",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "sysfs",
+    "path": "/sys/class/devfreq/13000000.mali",
+    "exists": true,
+    "owner": "/sys/class/devfreq"
+   },
+   "test": "present",
+   "unset": "ABSENT",
+   "stock": "absent: the Mali node has no clocks, and GED with gpufreq own the GPU frequency",
+   "turn_on": "not on this platform: nothing calls the MediaTek hook (mtk_devfreq_governor_update_profile), so devfreq would change the clock behind gpufreq without the voltage",
+   "absent": "GED and gpufreq own the GPU frequency on this platform"
+  },
+  {
+   "id": "kbase-memory-group-manager",
+   "area": "kbase",
+   "function": "MediaTek's memory group manager (MGMM): a GPU page pool that knows the DRAM ranks (prefill, refill thread, shrinker)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/mali@13000000/physical-memory-group-manager"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "absent; the mali_mgm module loads but nothing points at it",
+   "turn_on": "a node with compatible arm,physical-memory-group-manager and its phandle in the Mali node"
+  },
+  {
+   "id": "kbase-coherency",
+   "area": "kbase",
+   "function": "IO coherency between GPU and CPU (ACE), which gives Vulkan HOST_COHERENT memory without cache maintenance",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/mali@13000000/system-coherency"
+   },
+   "on": [
+    "1"
+   ],
+   "other": "OFF",
+   "unset": "OFF",
+   "stock": "absent: kbase selects no coherency (31); the stock tree has no dma-coherent node",
+   "turn_on": "system-coherency = <1> in the Mali node, only when the GPU's COHERENCY_FEATURES and the SoC's snooping support ACE",
+   "risk": "memory corruption when the bus does not support it"
+  },
+  {
+   "id": "kbase-timeline-unprivileged",
+   "area": "kbase",
+   "function": "Timeline streams for unprivileged processes (once on, it cannot be turned off)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/mali_kbase_mt6789_a16w_jm/parameters/kbase_unprivileged_global_profiling"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "echo 1 > /sys/module/mali_kbase_mt6789_a16w_jm/parameters/kbase_unprivileged_global_profiling as root",
+   "risk": "exposes profiling data to every process"
+  },
+  {
+   "id": "kbase-serialize-jobs",
+   "area": "kbase",
+   "function": "Debug setting: GPU jobs run one after another",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "sysfs",
+    "path": [
+     "/sys/class/misc/mali0/device/scheduling/serialize_jobs",
+     "/sys/class/misc/mali0/device/serialize_jobs"
+    ],
+    "owner": "/sys/class/misc/mali0/device"
+   },
+   "test": "bracket",
+   "off": [
+    "none"
+   ],
+   "other": "ON",
+   "unset": "OFF",
+   "stock": "none",
+   "turn_on": "for debugging only",
+   "risk": "slower rendering"
+  },
+  {
+   "id": "kbase-register-history",
+   "area": "kbase",
+   "function": "Register access history",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "debugfs",
+    "path": "/sys/kernel/debug/mali0/regs_history_enabled"
+   },
+   "on": [
+    "Y",
+    "1"
+   ],
+   "off": [
+    "N",
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "N",
+   "turn_on": "for debugging only"
+  },
+  {
+   "id": "kbase-fully-backed-gpf",
+   "area": "kbase",
+   "function": "Test setting: memory that grows on page faults is fully backed from the start",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/mali_kbase_mt6789_a16w_jm/parameters/fully_backed_gpf_memory"
+   },
+   "on": [
+    "Y",
+    "1"
+   ],
+   "off": [
+    "N",
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "N",
+   "turn_on": "no reason to set it"
+  },
+  {
+   "id": "kbase-corestack-control",
+   "area": "kbase",
+   "function": "Manual power control of core stacks",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/mali_kbase_mt6789_a16w_jm/parameters/corestack_driver_control"
+   },
+   "on": [
+    "Y",
+    "1"
+   ],
+   "off": [
+    "N",
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "N",
+   "turn_on": "no reason to set it"
+  },
+  {
+   "id": "kbase-gpu-pmu",
+   "area": "kbase",
+   "function": "GPU stall and performance counter samples every 8 ms for MediaTek's perf tracker (/sys/devices/system/cpu/perf/enable must be 1 too)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "sysfs",
+    "path": "/sys/devices/system/cpu/perf/gpu_pmu_enable",
+    "extract": "gpu_pmu_enable = (\\d+)"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "echo 1 > /sys/devices/system/cpu/perf/gpu_pmu_enable and echo 1 > /sys/devices/system/cpu/perf/enable, as root",
+   "risk": "a little power; the counters are shared"
+  },
+  {
+   "id": "gpufreq-device-tree-flags",
+   "area": "gpufreq",
+   "function": "Ageing voltage compensation (aging-load), MCL50 lab values (mcl50-load) and the cap at OPP 7 (max_gpufreq_support_off) in the gpufreq node",
+   "mode": "kbase",
+   "root": false,
+   "sources": [
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/gpufreq/aging-load"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/gpufreq/mcl50-load"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/gpufreq/max_gpufreq_support_off"
+    }
+   ],
+   "test": "present",
+   "unset": "OFF",
+   "stock": "all three absent",
+   "turn_on": "no reason to set them: they raise voltages or cap the GPU"
+  },
+  {
+   "id": "gpufreq-fixed-opp",
+   "area": "gpufreq",
+   "function": "The GPU held at one OPP, with DVFS bypassed",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "procfs",
+    "path": "/proc/gpufreqv2/fix_target_opp_index"
+   },
+   "test": "regex",
+   "on": [
+    "fix OPP index: \\d+"
+   ],
+   "off": [
+    "is disabled"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "not fixed",
+   "turn_on": "echo <index> > /proc/gpufreqv2/fix_target_opp_index as root, to measure at a fixed clock",
+   "risk": "no DVFS while fixed, more heat"
+  },
+  {
+   "id": "ged-dvfs",
+   "area": "ged",
+   "function": "GED's GPU DVFS",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/ged/parameters/gpu_dvfs_enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1",
+   "turn_on": "echo 1 > /sys/module/ged/parameters/gpu_dvfs_enable as root"
+  },
+  {
+   "id": "ged-frame-records",
+   "area": "ged",
+   "function": "GED frame records (KPI) that feed frame-based DVFS and FPSGO; they count frames only when the compositor sends GPU_TIMESTAMP through /proc/ged, which Lomiri's compositor does not",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/ged/parameters/is_GED_KPI_enabled"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1",
+   "turn_on": "echo 1 > /sys/module/ged/parameters/is_GED_KPI_enabled as root"
+  },
+  {
+   "id": "ged-input-boost",
+   "area": "ged",
+   "function": "GPU raised to its top OPP on touch; it also needs EVENT_NOTIFY through /proc/ged from user space, which no stock component sends",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/ged/parameters/boost_gpu_enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "the parameter 1 and new user-space code that sends the touch events",
+   "risk": "more power"
+  },
+  {
+   "id": "ged-smart-boost",
+   "area": "ged",
+   "function": "GPU raised ahead by watching 3D fences; it also needs user space that sends the fences and events",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/ged/parameters/ged_smart_boost"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "the parameter 1 and new user-space code that sends fences and events"
+  },
+  {
+   "id": "ged-timer-emulation",
+   "area": "ged",
+   "function": "The older timer-emulation DVFS, which ignores vsync",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module-param",
+    "path": "/sys/module/ged/parameters/g_gpu_timer_based_emu"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0",
+   "turn_on": "no reason to set it"
+  },
+  {
+   "id": "ged-core-scaling",
+   "area": "ged",
+   "function": "DCS: a power policy that drops the GPU from 2 cores to 1 (core masks {2,1})",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "dt-compatible",
+    "name": "mediatek,gpu_dcs",
+    "property": "dcs-policy-support"
+   },
+   "unset": "OFF",
+   "stock": "no node, so dcs_mode reports dcs_enable fail",
+   "turn_on": "a mediatek,gpu_dcs node with dcs-policy-support = <1> in the device tree",
+   "risk": "a slower GPU",
+   "test": "nonzero"
+  },
+  {
+   "id": "ged-frame-base",
+   "area": "ged",
+   "function": "GED's frame-based optimization (it needs frame records)",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "sysfs",
+    "path": "/sys/kernel/ged/hal/frame_base_optimize"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1",
+   "turn_on": "echo 1 > /sys/kernel/ged/hal/frame_base_optimize as root"
+  },
+  {
+   "id": "fpsgo",
+   "area": "power",
+   "function": "FPSGO frame pacing engine (mtk_fpsgo_v3); it paces frames only when the compositor and the apps send queue and dequeue notices through /proc/perfmgr/perf_ioctl",
+   "mode": "kbase",
+   "root": true,
+   "switch": {
+    "kind": "sysfs",
+    "path": "/sys/kernel/fpsgo/common/fpsgo_enable"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "1",
+   "turn_on": "echo 1 > /sys/kernel/fpsgo/common/fpsgo_enable as root"
+  },
+  {
+   "id": "fpsgo-addon",
+   "area": "power",
+   "function": "FPSGO's closed add-on module (reinforcement-learning power control, xgf ema2, touch latency hooks)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "module",
+    "name": "fpsgo"
+   },
+   "test": "present",
+   "unset": "ABSENT",
+   "stock": "loaded",
+   "turn_on": "fpsgo.ko from the stock vendor_dlkm in the load list; a binary module, which the port does not carry",
+   "absent": "the port has no source for fpsgo.ko and leaves it out"
+  },
+  {
+   "id": "power-hal",
+   "area": "power",
+   "function": "MediaTek's PowerHAL, which sets GED and FPSGO values and per-app tables",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "init.svc.vendor.mtkpower-service.mediatek"
+   },
+   "on": [
+    "running"
+   ],
+   "off": [
+    "stopped"
+   ],
+   "unset": "ABSENT",
+   "stock": "running",
+   "turn_on": "the service starts with the container",
+   "absent": "the container has not started the PowerHAL service"
+  },
+  {
+   "id": "gpu-service",
+   "area": "power",
+   "function": "MediaTek's GPU service (game frame interpolation MFRC, licences, target fps)",
+   "mode": "kbase",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "ro.vendor.mtk.gpu.service"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "unset; the vendor manifest does not declare it",
+   "turn_on": "nothing to gain: the frame interpolation files it manages are not in the image"
+  },
+  {
+   "id": "charger-pe",
+   "area": "charger",
+   "function": "MediaTek Pump Express fast charging (PE+ 9 and 12 V); PD adapters already give 9 V",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-status",
+    "path": "/proc/device-tree/pe"
+   },
+   "on": [
+    "okay",
+    "ok"
+   ],
+   "off": [
+    "disabled"
+   ],
+   "unset": "OFF",
+   "stock": "disabled, and the stock image has no algorithm module",
+   "turn_on": "status = \"okay\" in the board overlay, mtk_pep*.ko in the vendor_dlkm load list (the Kleaf build makes them) and ta-12v-support removed from /pe",
+   "risk": "a 12 V request trips the 10.5 V OVP; only DCP (non-PD) adapters gain"
+  },
+  {
+   "id": "charger-pe2",
+   "area": "charger",
+   "function": "MediaTek Pump Express fast charging (PE+ 2.0); PD adapters already give 9 V",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-status",
+    "path": "/proc/device-tree/pe2"
+   },
+   "on": [
+    "okay",
+    "ok"
+   ],
+   "off": [
+    "disabled"
+   ],
+   "unset": "OFF",
+   "stock": "disabled, and the stock image has no algorithm module",
+   "turn_on": "status = \"okay\" in the board overlay, mtk_pep*.ko in the vendor_dlkm load list (the Kleaf build makes them) and ta-12v-support removed from /pe",
+   "risk": "a 12 V request trips the 10.5 V OVP; only DCP (non-PD) adapters gain"
+  },
+  {
+   "id": "charger-pe45",
+   "area": "charger",
+   "function": "MediaTek Pump Express fast charging (PE 4.5); PD adapters already give 9 V",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-status",
+    "path": "/proc/device-tree/pe45"
+   },
+   "on": [
+    "okay",
+    "ok"
+   ],
+   "off": [
+    "disabled"
+   ],
+   "unset": "OFF",
+   "stock": "disabled, and the stock image has no algorithm module",
+   "turn_on": "status = \"okay\" in the board overlay, mtk_pep*.ko in the vendor_dlkm load list (the Kleaf build makes them) and ta-12v-support removed from /pe",
+   "risk": "a 12 V request trips the 10.5 V OVP; only DCP (non-PD) adapters gain"
+  },
+  {
+   "id": "charger-pe-modules",
+   "area": "charger",
+   "function": "Pump Express algorithm modules loaded",
+   "mode": "any",
+   "root": false,
+   "sources": [
+    {
+     "kind": "module",
+     "name": "mtk_pep"
+    },
+    {
+     "kind": "module",
+     "name": "mtk_pep20"
+    },
+    {
+     "kind": "module",
+     "name": "mtk_pep45"
+    }
+   ],
+   "test": "present",
+   "unset": "OFF",
+   "stock": "none: the stock image has none",
+   "turn_on": "mtk_pep.ko, mtk_pep20.ko and mtk_pep45.ko in modules/vendor_dlkm.modules.load"
+  },
+  {
+   "id": "charger-pe-12v",
+   "area": "charger",
+   "function": "Hazard flag: Pump Express may ask for 12 V, above the 10.5 V OVP and the maximum charging voltage; remove ta-12v-support before turning Pump Express on",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/pe/ta-12v-support"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "present",
+   "hazard": true,
+   "risk": "a 12 V request trips the 10.5 V OVP"
+  },
+  {
+   "id": "charger-hvdcp",
+   "area": "charger",
+   "function": "QC2/HVDCP adapter detection in the charger IC",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/i2c@1101a000/sc8989x@6A/sc,sc8989x,hvdcp-en"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ON",
+   "stock": "<0> (the driver's default is on)",
+   "turn_on": "sc,sc8989x,hvdcp-en = <1> in the board overlay",
+   "risk": "the IC can raise VBUS without the framework; 12 V trips the OVP; BC1.2 takes 3.4 s"
+  },
+  {
+   "id": "charger-ico",
+   "area": "charger",
+   "function": "Input current optimization (ICO) in the charger IC",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/i2c@1101a000/sc8989x@6A/sc,sc8989x,ico-en"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "<0> (the driver's default is off)",
+   "turn_on": "sc,sc8989x,ico-en = <1> in the board overlay",
+   "risk": "it can fight the framework's input current limit"
+  },
+  {
+   "id": "charger-auto-dpdm",
+   "area": "charger",
+   "function": "BC1.2 detection by the charger IC on plug-in",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/i2c@1101a000/sc8989x@6A/sc,sc8989x,auto-dpdm-en"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ON",
+   "stock": "<0> (the driver's default is on)",
+   "turn_on": "sc,sc8989x,auto-dpdm-en = <1> in the board overlay",
+   "risk": "two detections at once: the charger framework runs it too"
+  },
+  {
+   "id": "charger-ic-timer",
+   "area": "charger",
+   "function": "The charger IC's hardware safety timer",
+   "mode": "any",
+   "root": true,
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ON",
+   "stock": "<0> (the driver's default is on)",
+   "turn_on": "en-timer = <1> in the board overlay, or echo 1 > /proc/mtk_battery_cmd/en_safety_timer as root",
+   "risk": "it can stop long charges of a tablet that stays plugged in",
+   "sources": [
+    {
+     "kind": "procfs",
+     "path": "/proc/mtk_battery_cmd/en_safety_timer",
+     "root": true
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@1101a000/sc8989x@6A/sc,sc8989x,en-timer"
+    }
+   ]
+  },
+  {
+   "id": "charger-sw-jeita",
+   "area": "charger",
+   "function": "Software JEITA: charging voltage and current in steps by battery temperature (the device tree carries the table)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "sysfs",
+    "path": "/sys/devices/platform/charger/sw_jeita"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "0 (no enable_sw_jeita in the device tree)",
+   "turn_on": "echo 1 > /sys/devices/platform/charger/sw_jeita as root, or the enable_sw_jeita boolean in the charger node",
+   "risk": "the table holds the reference board's values"
+  },
+  {
+   "id": "charger-sw-safety-timer",
+   "area": "charger",
+   "function": "Software charging safety timer",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/charger/enable_sw_safety_timer"
+   },
+   "test": "present",
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "the enable_sw_safety_timer boolean in the charger node, without charger_unlimited",
+   "risk": "it can stop long charges of a tablet that stays plugged in"
+  },
+  {
+   "id": "pen",
+   "area": "input",
+   "function": "Himax active pen: pen reports and the pen input device",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/i2c@11e00000/himax_ts@48/himax,stylus-func"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "absent: the driver warns that the firmware has a pen and keeps it off",
+   "turn_on": "himax,stylus-func = <1> in the touch node (cust_mt6789_touch_t70pro.dtsi)"
+  },
+  {
+   "id": "pen-packet-v2",
+   "area": "input",
+   "function": "Pen packet v2 (ID, battery, two buttons, tilt); absent, the driver follows the firmware",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/i2c@11e00000/himax_ts@48/himax,stylus-id-v2"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "absent",
+   "turn_on": "himax,stylus-id-v2 = <1> in the touch node",
+   "unset_why": "follows the firmware"
+  },
+  {
+   "id": "touch-wake-gesture",
+   "area": "input",
+   "function": "Wake gestures with the screen off (double tap and others)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "procfs",
+    "path": "/proc/android_touch/SMWP",
+    "owner": "/proc/android_touch"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ABSENT",
+   "stock": "compiled out of the stock touch module (HX_SMART_WAKEUP undefined)",
+   "turn_on": "echo 1 > /proc/android_touch/SMWP as root",
+   "risk": "it acts only when the touch firmware has the wake-gesture mode",
+   "absent": "the touch driver is built without HX_SMART_WAKEUP; define it and rebuild the module"
+  },
+  {
+   "id": "touch-high-sensitivity",
+   "area": "input",
+   "function": "Glove and high-sensitivity mode",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "procfs",
+    "path": "/proc/android_touch/HSEN",
+    "owner": "/proc/android_touch"
+   },
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "ABSENT",
+   "stock": "compiled out of the stock touch module (HX_HIGH_SENSE undefined)",
+   "turn_on": "echo 1 > /proc/android_touch/HSEN as root",
+   "risk": "it acts only when the touch firmware has the high-sensitivity mode",
+   "absent": "the touch driver is built without HX_HIGH_SENSE; define it and rebuild the module"
+  },
+  {
+   "id": "amp-dc-protection",
+   "area": "audio",
+   "function": "DC protection: the amplifier stops on a DC fault",
+   "mode": "any",
+   "root": false,
+   "sources": [
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@34/dc-flag"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@35/dc-flag"
+    }
+   ],
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "dc-flag = <1> in both amplifier nodes (@34 and @35)",
+   "combine": "all"
+  },
+  {
+   "id": "amp-fade",
+   "area": "audio",
+   "function": "Volume fade at start and stop, against pops",
+   "mode": "any",
+   "root": false,
+   "sources": [
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@34/fade-flag"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@35/fade-flag"
+    }
+   ],
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "fade-flag = <1> in both amplifier nodes (@34 and @35)",
+   "combine": "all"
+  },
+  {
+   "id": "amp-phase-sync",
+   "area": "audio",
+   "function": "Phase alignment of the two amplifiers (soft reset and register reload at every start; also phase_sync in sysfs)",
+   "mode": "any",
+   "root": true,
+   "sources": [
+    {
+     "sources": [
+      {
+       "kind": "sysfs",
+       "path": "/sys/bus/i2c/devices/*-0034/phase_sync",
+       "extract": "sync flag : (\\d+)",
+       "root": true
+      },
+      {
+       "kind": "dt-property",
+       "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@34/sync-flag"
+      }
+     ]
+    },
+    {
+     "sources": [
+      {
+       "kind": "sysfs",
+       "path": "/sys/bus/i2c/devices/*-0035/phase_sync",
+       "extract": "sync flag : (\\d+)",
+       "root": true
+      },
+      {
+       "kind": "dt-property",
+       "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@35/sync-flag"
+      }
+     ]
+    }
+   ],
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "sync-flag = <1> in both amplifier nodes, or echo 1 > /sys/bus/i2c/devices/*-0034/phase_sync as root",
+   "combine": "all"
+  },
+  {
+   "id": "amp-calibration-check",
+   "area": "audio",
+   "function": "Check of the speaker calibration values",
+   "mode": "any",
+   "root": false,
+   "sources": [
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@34/aw-cali-check"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@35/aw-cali-check"
+    }
+   ],
+   "on": [
+    "1"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "aw-cali-check = <1> in both amplifier nodes (@34 and @35)",
+   "combine": "all"
+  },
+  {
+   "id": "amp-interrupt",
+   "area": "audio",
+   "function": "The amplifier interrupt (protection and status events)",
+   "mode": "any",
+   "root": false,
+   "sources": [
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@34/irq-gpio"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@35/irq-gpio"
+    }
+   ],
+   "test": "present",
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "irq-gpio in both amplifier nodes (@34 and @35), naming the GPIO that the board wires to each amplifier's interrupt pin",
+   "combine": "all"
+  },
+  {
+   "id": "amp-spin",
+   "area": "audio",
+   "function": "Speaker channels swapped with the screen rotation (reg_spin or reg_mixer_spin; dsp_spin is not in this build)",
+   "mode": "any",
+   "root": false,
+   "sources": [
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@34/spin-mode"
+    },
+    {
+     "kind": "dt-property",
+     "path": "/proc/device-tree/soc/i2c@11e01000/aw882xx@35/spin-mode"
+    }
+   ],
+   "on": [
+    "reg_spin",
+    "reg_mixer_spin"
+   ],
+   "off": [
+    "0"
+   ],
+   "unset": "OFF",
+   "stock": "absent",
+   "turn_on": "spin-mode = \"reg_spin\" with a spin-data table, and user space that sets the angle",
+   "combine": "all"
+  },
+  {
+   "id": "audio-awinic-effect",
+   "area": "audio",
+   "function": "Awinic speaker protection algorithm in the audio HAL",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "android-property",
+    "name": "persist.vendor.audiohal.awinic.support"
+   },
+   "off": [
+    "0"
+   ],
+   "other": "ON",
+   "unset": "ON",
+   "stock": "unset",
+   "turn_on": "leave it unset"
+  },
+  {
+   "id": "audio-second-mic",
+   "area": "audio",
+   "function": "A second microphone in the audio configuration (MTK_DUAL_MIC_SUPPORT goes with it; the audio policy lists a back microphone)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/etc/audio_param/AudioParamOptions_vext.xml",
+    "key": "MTK_AUDIO_NUMBER_OF_MIC",
+    "format": "xml",
+    "match": "name",
+    "attr": "value"
+   },
+   "on": [
+    "2"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "1",
+   "turn_on": "MTK_AUDIO_NUMBER_OF_MIC value 2 in a copy of AudioParamOptions_vext.xml laid over the stock one, on a board with a second microphone",
+   "other": "UNKNOWN",
+   "other_why": "board hardware determines whether a second microphone exists",
+   "unset_why": "board hardware determines whether a second microphone exists"
+  },
+  {
+   "id": "gnss-lna",
+   "area": "board",
+   "function": "External GPS LNA control through WMT (the device tree gives the eLNA pins separately)",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "file-key",
+    "path": "/vendor/firmware/WMT_SOC.cfg",
+    "key": "wmt_gps_lna_enable",
+    "format": "assign"
+   },
+   "on": [
+    "1"
+   ],
+   "unset": "UNKNOWN",
+   "stock": "0 (wmt_gps_lna_pin 0)",
+   "turn_on": "wmt_gps_lna_enable=1 with wmt_gps_lna_pin in WMT_SOC.cfg, on a board with an external GPS LNA",
+   "other": "UNKNOWN",
+   "other_why": "board hardware determines whether an external GPS LNA exists",
+   "unset_why": "board hardware determines whether an external GPS LNA exists"
+  },
+  {
+   "id": "usb-displayport",
+   "area": "board",
+   "function": "DisplayPort over USB-C",
+   "mode": "any",
+   "root": false,
+   "switch": {
+    "kind": "dt-property",
+    "path": "/proc/device-tree/soc/i2c@1101a000/husb311@4e/dpm_caps/attempt_enter_dp_mode"
+   },
+   "other": "ABSENT",
+   "unset": "ABSENT",
+   "stock": "present, a reference board value",
+   "absent": "the USB-C port is USB 2.0 only and there is no DisplayPort transmitter"
+  }
+ ]
+}
