@@ -14,8 +14,14 @@ service vendor.hwcomposer /vendor/bin/hw/android.hardware.graphics.composer@3.4-
     oneshot
     override
 
-# Picture quality: programs the display pipeline's colour engines through
-# /dev/dri/card0.
+# Picture quality: programs the display pipeline's colour engines (colour,
+# colour correction, gamma, AAL, sharpness) with the vendor's tuning,
+# through /dev/dri/card0 and the display driver's PQ proxy ioctl. Without it
+# those engines keep the driver's defaults: this mode shows the panel
+# without that tuning and without AAL's adjustments to the content. A
+# process that opens the card while no file is its DRM master becomes the
+# master, and while one is, logind cannot make Lomiri's file the master
+# (SET_MASTER: EBUSY): Lomiri would get no display.
 service vender.mediatek.hardware.pq_aidl-default /vendor/bin/hw/vendor.mediatek.hardware.pq_aidl-service_PANFROST_DISABLED
     disabled
     oneshot

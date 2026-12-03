@@ -1,0 +1,16 @@
+# Graphics mode K: Ubuntu's own programs (media-hub-server, GStreamer's
+# video4linux2 plugin) open the SoC's video decoder, the V4L2
+# memory-to-memory device "mtk-vcodec-dec". 70-mtk-common.rules gives every
+# /dev/video* Android's owner, group and mode (camera 1006, system, 0660),
+# which the container's codec service needs and which stay; mode K adds an
+# ACL for group video (the session's user is a member) to the decoder's node
+# only, not to the encoder or the camera nodes.
+#
+# Mode H: no match; the nodes keep Android's owner, group and mode
+# (gst-hybris decodes through the container). /dev/vcu, the decoder daemon's
+# side, is the container's in both modes.
+#
+# The node appears when the container's init loads mtk-vcodec-dec, after
+# t70pro-gpu-mode.service has published the mode; t70pro-kms-video.service
+# gives the ACL to a node that is there before the mode is published.
+ACTION=="add|change", SUBSYSTEM=="video4linux", KERNEL=="video[0-9]*", ATTR{name}=="mtk-vcodec-dec", RUN+="/usr/libexec/t70pro/kms-video access"

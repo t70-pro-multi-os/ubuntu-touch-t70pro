@@ -1,0 +1,178 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# What the tablet's video decoder offers Ubuntu's own programs, and whether
+# GStreamer decodes with it. Reads and decodes only: nothing is configured
+# or left behind except the log directory.
+#
+#   kms-video-check                   the decoder's nodes and who may open
+#                                     them, its formats and controls
+#                                     (v4l2-ctl), GStreamer's V4L2 decoders,
+#                                     the session's video environment,
+#                                     media-hub's backend
+#   kms-video-check --decode          also: makes a 2 s VP9 and VP8 clip
+#                                     (software encoders) and decodes each
+#                                     with the V4L2 decoder into fakesink,
+#                                     with the negotiated caps in the log
+#   kms-video-check --file FILE       also: plays FILE through playbin into
+#                                     fakesink (which decoder, which caps)
+#   kms-video-check --show FILE       also: plays 10 s of FILE on the screen
+#                                     with waylandsink (run in the session:
+#                                     needs WAYLAND_DISPLAY) and, if
+#                                     gstreamer1.0-gl is installed, with
+#                                     glimagesink
+#
+# In mode K run it as the session's user (it then tests what apps get); in
+# mode H the nodes are Android's, so run it with sudo to read the formats.
+# Every step's output is its own file under
+# /var/log/t70pro-gpu/kms-video-<time> (root) or ~/kms-video-<time>, synced
+# before the next step; summary.txt has one line per step.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+decode=0 file= show=
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --decode) decode=1 ;;
+    --file) file=${2:?--file FILE}; shift ;;
+    --show) show=${2:?--show FILE}; shift ;;
+    *) echo "usage: kms-video-check [--decode] [--file FILE] [--show FILE]" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+stamp=$(date +%Y%m%d-%H%M%S)
+if [ "$(id -u)" = 0 ]; then
+    log=/var/log/t70pro-gpu/kms-video-$stamp
+else
+    log=$HOME/kms-video-$stamp
+fi
+mkdir -p "$log" || exit 1
+summary=$log/summary.txt
+mode=$(/usr/libexec/t70pro/gfx-mode 2> /dev/null || echo unknown)
+echo "kms-video-check $stamp, gfx-mode $mode, user $(id -un), $(uname -r)" | tee "$summary"
+
+# step <name> <seconds> <command...>: the command's output in <name>.txt
+step() {
+    name=$1 limit=$2
+    shift 2
+    timeout -k 5 "$limit" "$@" > "$log/$name.txt" 2>&1
+    status=$?
+    sync
+    echo "$name: exit $status" | tee -a "$summary"
+    return $status
+}
+have() { command -v "$1" > /dev/null 2>&1; }
+
+step packages 20 dpkg-query -W -f '${Package} ${Version}\n' media-hub libmedia-hub-qt \
+    qtubuntu-media qtvideonode-plugin gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+    gstreamer1.0-gl gstreamer1.0-tools gst-hybris v4l-utils libgl1-mesa-dri acl
+
+nodes=$(/usr/libexec/t70pro/kms-video nodes)
+{
+    echo "decoder nodes: ${nodes:-none}"
+    for n in /sys/class/video4linux/video*; do
+        [ -e "$n" ] && echo "$(basename "$n"): $(cat "$n/name" 2> /dev/null)"
+    done
+    ls -l /dev/video* /dev/vcu /dev/udmabuf 2>&1
+    for n in $nodes; do
+        getfacl -p "$n" 2>&1
+        if [ -r "$n" ] && [ -w "$n" ]; then
+            echo "$n: this user may open it"
+        else
+            echo "$n: this user may NOT open it"
+        fi
+    done
+    id
+    lsmod 2> /dev/null | grep -E "^(mtk_vcodec|mtk_vcu|vdec_fmt|panfrost|mali_kbase)"
+} > "$log/nodes.txt" 2>&1
+sync
+echo "nodes: ${nodes:-none}" | tee -a "$summary"
+grep -h "may" "$log/nodes.txt" | tee -a "$summary"
+
+{
+    /usr/libexec/t70pro/kms-video env
+    echo "--- this shell"
+    env | grep -E "^(CORE_MEDIA|GST_|__EGL|WAYLAND_DISPLAY|XDG_RUNTIME_DIR)"
+    echo "--- user manager"
+    systemctl --user show-environment 2>&1 | grep -E "^(CORE_MEDIA|GST_|__EGL)"
+    echo "--- media-hub-server"
+    pid=$(pgrep -u "$(id -u)" -x media-hub-server | head -n 1)
+    [ -n "$pid" ] && tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -E "^(CORE_MEDIA|GST_)"
+} > "$log/environment.txt" 2>&1
+sync
+
+if have v4l2-ctl; then
+    step v4l2-devices 20 v4l2-ctl --list-devices
+    for n in $nodes; do
+        b=$(basename "$n")
+        step "v4l2-$b-all" 20 v4l2-ctl -d "$n" --all
+        # Compressed formats the decoder takes, and what it gives.
+        step "v4l2-$b-formats-out" 20 v4l2-ctl -d "$n" --list-formats-out-ext
+        step "v4l2-$b-formats-capture" 20 v4l2-ctl -d "$n" --list-formats-ext
+        step "v4l2-$b-controls" 20 v4l2-ctl -d "$n" --list-ctrls-menus
+        grep -hE "^\s*\[[0-9]+\]" "$log/v4l2-$b-formats-capture.txt" 2> /dev/null |
+            sed "s/^/capture format /" | tee -a "$summary"
+    done
+else
+    echo "v4l2-ctl: not installed (v4l-utils)" | tee -a "$summary"
+fi
+
+if have gst-inspect-1.0; then
+    step gst-v4l2-plugin 60 gst-inspect-1.0 video4linux2
+    grep -hE "v4l2.*dec" "$log/gst-v4l2-plugin.txt" | sed "s/^/gstreamer /" | tee -a "$summary"
+    for e in v4l2h264dec v4l2h265dec v4l2vp9dec v4l2vp8dec; do
+        gst-inspect-1.0 --exists "$e" 2> /dev/null && step "gst-$e" 30 gst-inspect-1.0 "$e"
+    done
+    step gst-hybris-plugin 60 gst-inspect-1.0 hybris
+else
+    echo "gst-inspect-1.0: not installed (gstreamer1.0-tools)" | tee -a "$summary"
+fi
+
+# decode_clip <codec> <encoder> <decoder>: a clip from the software encoder
+# through the V4L2 decoder; the caps between decoder and sink are in the log.
+decode_clip() {
+    codec=$1 encoder=$2 decoder=$3
+    clip=$log/clip-$codec.webm
+    gst-inspect-1.0 --exists "$encoder" 2> /dev/null || { echo "decode-$codec: no $encoder" | tee -a "$summary"; return; }
+    gst-inspect-1.0 --exists "$decoder" 2> /dev/null || { echo "decode-$codec: no $decoder" | tee -a "$summary"; return; }
+    step "encode-$codec" 120 gst-launch-1.0 -q videotestsrc num-buffers=60 ! \
+        video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! "$encoder" deadline=1 ! webmmux ! \
+        filesink location="$clip" || return
+    GST_DEBUG=v4l2*:4,videodecoder:4 GST_DEBUG_NO_COLOR=1 \
+        step "decode-$codec" 60 gst-launch-1.0 -v filesrc location="$clip" ! matroskademux ! \
+        "$decoder" ! fakesink sync=false
+    grep -hE "fakesink0.*caps = |ERROR|WARN" "$log/decode-$codec.txt" | head -n 6 |
+        sed "s/^/decode-$codec /" | tee -a "$summary"
+    rm -f "$clip"
+}
+if [ "$decode" = 1 ] && have gst-launch-1.0; then
+    decode_clip vp9 vp9enc v4l2vp9dec
+    decode_clip vp8 vp8enc v4l2vp8dec
+fi
+
+uri_of() { echo "file://$(realpath "$1")"; }
+if [ -n "$file" ] && have gst-launch-1.0; then
+    GST_DEBUG=v4l2*:4,GST_ELEMENT_FACTORY:4,decodebin*:3 GST_DEBUG_NO_COLOR=1 \
+        step play-file 120 gst-launch-1.0 -v playbin uri="$(uri_of "$file")" \
+        video-sink="fakesink sync=false" audio-sink="fakesink sync=false"
+    grep -hoE "creating element \"[^\"]*dec[^\"]*\"|fakesink0.*caps = video.*" \
+        "$log/play-file.txt" | sort -u | head -n 8 | sed "s/^/play-file /" | tee -a "$summary"
+fi
+if [ -n "$show" ] && have gst-launch-1.0; then
+    for sink in waylandsink glimagesink; do
+        gst-inspect-1.0 --exists "$sink" 2> /dev/null || { echo "show-$sink: not installed" | tee -a "$summary"; continue; }
+        GST_DEBUG=v4l2*:3,waylandsink:4,glupload:4,gldmabuf*:4 GST_DEBUG_NO_COLOR=1 \
+            step "show-$sink" 10 gst-launch-1.0 -v playbin uri="$(uri_of "$show")" \
+            video-sink="$sink" audio-sink="fakesink"
+    done
+    echo "show: exit 124 is the 10 s limit, a clip that played that long" | tee -a "$summary"
+fi
+
+journalctl --user -b -u media-hub --no-pager 2> /dev/null |
+    grep -iE "dmabuf|backend|V4L2|hybris" | tail -n 60 > "$log/media-hub.txt"
+grep -hE "Using the dmabuf backend|Found hybris backend|V4L2 decoder|no V4L2" "$log/media-hub.txt" |
+    tail -n 6 | sed "s/^/media-hub /" | tee -a "$summary"
+dmesg 2> /dev/null | grep -iE "vcodec|vcu|vdec|vpud" | tail -n 80 > "$log/kernel.txt"
+sync
+echo "log: $log"

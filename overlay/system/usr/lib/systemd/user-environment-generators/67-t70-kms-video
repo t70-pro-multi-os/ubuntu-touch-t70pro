@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The user manager's video in graphics mode K: media-hub's dmabuf backend
+# and the V4L2 decoders first (/usr/libexec/t70pro/kms-video). After the
+# environment.d files and 65-t70-gfx-mode; nothing in mode H.
+/usr/libexec/t70pro/kms-video env
+exit 0

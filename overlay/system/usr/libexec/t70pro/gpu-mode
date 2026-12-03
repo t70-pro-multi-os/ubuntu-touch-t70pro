@@ -9,6 +9,11 @@
 #   gpu-mode     kbase | panfrost
 #   gpu-session  lomiri | headless
 #   gpu-test     off | run | run-reboot
+#   kms-planes.env
+#                the session environment for client buffers on the
+#                display's planes, in mode K with Lomiri and
+#                /etc/writable/t70pro/kms-planes on
+#                (/usr/libexec/t70pro/kms-planes)
 # Readers take a missing gfx-mode as hwc.
 #
 # A panfrost-once request is turned back into kbase here, before panfrost is
@@ -31,7 +36,9 @@ put gpu-session "$session"
 put gpu-test "$tests"
 put gpu-mode "$gpu"
 put gfx-mode "$gfx"
-echo "GPU mode: $gpu (gfx-mode $gfx), session $session, tests $tests"
+/usr/libexec/t70pro/kms-planes publish
+echo "GPU mode: $gpu (gfx-mode $gfx), session $session, tests $tests," \
+    "client buffers on planes $([ -e /run/t70pro/kms-planes.env ] && echo on || echo off)"
 
 if [ "$mode" = panfrost-once ]; then
     conf=/etc/writable/t70pro/gpu

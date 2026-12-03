@@ -145,6 +145,18 @@
 #                  context that earlier provisioning left empty removed, so
 #                  oFono provisions it again. Without these the MMS context
 #                  has no APN, MMSC or proxy, and MMS never downloads
+#   media-hub      t70-pro-multi-os/media-hub: upstream at the archive's
+#                  commit (f5e8d38) with a "dmabuf" backend for graphics mode
+#                  K: playbin's video sink hands each decoded frame to the
+#                  app as dma-bufs with their DRM format, modifier and plane
+#                  layout (GStreamer's V4L2 decoders on the SoC's
+#                  mtk-vcodec-dec: NV12 in MediaTek's 16x32 tiles), and
+#                  libMediaHub imports them with Mesa's EGL as an external
+#                  texture; no copy, no libhybris. Only with
+#                  CORE_MEDIA_SERVICE_BACKEND=dmabuf, which mode K sets
+#                  (usr/share/t70pro/gfx-mode-kms-video.env); mode H keeps
+#                  its hybris backend. Its AppArmor profile lets
+#                  the service open V4L2 decoders for writing
 #   lomiri-appimage
 #                  t70-pro-multi-os/ubuntu-touch-apps lomiri-appimage/: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
@@ -171,7 +183,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -293,6 +305,11 @@ openstore_tag=v4.2.0
 openstore_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qt6-base-dev,
  qt6-declarative-dev, qt6-webengine-dev, libclick-0.4-dev, libpam0g-dev, libglib2.0-dev,
  libsnapd-qt6-dev, libsnapd-glib-dev"
+# media-hub f5e8d38 (the archive's 4.7~20260903184602.34~f5e8d38) with the
+# dmabuf backend (t70pro2: a player's sinks share its socket; its test does
+# not depend on how fast the build machine draws).
+media_hub_url=https://github.com/t70-pro-multi-os/media-hub.git
+media_hub_rev=09983520981a1003899eefc9675db0456d758b6d
 
 in_chroot() { sudo chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
@@ -517,6 +534,11 @@ for p in "${packages[@]}"; do
             fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
             install_mir2_dev
             build qtmir nocheck ;;
+        media-hub)
+            fetch media-hub "$media_hub_url" "$media_hub_rev" "$work/media-hub"
+            # Without the API documentation (libmedia-hub-doc: doxygen and
+            # graphviz), which the image does not have.
+            build media-hub nodoc nodoc ;;
         ubuntu-touch-korean)
             fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" ubuntu-touch-korean "$work/ubuntu-touch-korean"
             build ubuntu-touch-korean ;;

@@ -8,7 +8,8 @@
 #     lightdm starts lomiri-system-compositor (Mir 1, android platform) and
 #     Lomiri runs nested in it (Mir 2, mir:wayland).
 # kms (mode K): panfrost and the mediatek DRM card through KMS; Lomiri's own
-#     Mir 2 server drives the display (mir:gbm-kms, mir:evdev-input) and
+#     Mir 2 server drives the display (mir:gbm-kms, or mir:atomic-kms with
+#     client buffers on the display's planes; mir:evdev-input) and
 #     qtmir provides lomiri-system-compositor's D-Bus services; lightdm
 #     starts the same autologin session or greeter on a local seat, as
 #     Wayland sessions on their own VTs (/usr/share/t70pro/gfx-kms, which the
