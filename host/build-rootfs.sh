@@ -49,6 +49,8 @@
 #   glmark2-es2-wayland              the same GLES benchmark under Lomiri in
 #                                    both GPU modes (--off-screen), to compare
 #                                    the two drivers
+#   libgles1                         libglvnd OpenGL ES 1.1 dispatch library
+#                                    for mesa-gl-v9
 #   mesa-vulkan-panvk-v9             PanVK, Vulkan on the Mali-G57 in graphics
 #                                    mode K (host/build-debs.sh); its manifest is
 #                                    outside the loader's search path and only
@@ -104,7 +106,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     swapspace
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
     libdrm-tests drm-info
-    mesa-vulkan-panvk-v9
+    libgles1 mesa-vulkan-panvk-v9
     strace wayland-utils
     gstreamer1.0-tools v4l-utils gstreamer1.0-gl
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
