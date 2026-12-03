@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A stand-in for uclampset for the kit's tests: "-m N -p PID" notes N in
+# $T70_BENCH_ROOT/fake/uclamp/PID; "-p PID" prints that value in the real
+# program's format.
+set -u
+min= pid=
+while [ $# -gt 0 ]; do
+    case $1 in
+    -m) shift; min=$1 ;;
+    -p) shift; pid=$1 ;;
+    esac
+    shift
+done
+[ -n "$pid" ] || { echo "uclampset: no pid" >&2; exit 1; }
+dir=${T70_BENCH_ROOT:-}/fake/uclamp
+if [ -n "$min" ]; then
+    mkdir -p "$dir" && echo "$min" > "$dir/$pid"
+    exit
+fi
+echo "sh ($pid) util_clamp: min: $(cat "$dir/$pid" 2> /dev/null || echo 0) max: 1024"

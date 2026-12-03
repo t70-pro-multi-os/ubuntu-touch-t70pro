@@ -1,0 +1,18 @@
+Debug: SwapchainWindowSystem: Available surface format eB8G8R8A8Unorm
+Debug: SwapchainWindowSystem: Available surface format eB8G8R8A8Srgb
+Debug: SwapchainWindowSystem: Available surface format eR8G8B8A8Unorm
+Debug: SwapchainWindowSystem: Selected swapchain format eB8G8R8A8Srgb
+Debug: SwapchainWindowSystem: Swapchain contains 3 images
+=======================================================
+    vkmark 2025.01
+=======================================================
+    Vendor ID:      0x13B5
+    Device ID:      0x74021000
+    Device Name:    Wrapper(Mali-G57 MC2)
+    Driver Version: 209715200
+    Device UUID:    0f5e1c7a9b2d4e6f8a1c3e5b7d9f0a2c
+=======================================================
+[clear] duration=0.5: FPS: 4410 FrameTime: 0.227 ms
+=======================================================
+                                   vkmark Score: 4410
+=======================================================

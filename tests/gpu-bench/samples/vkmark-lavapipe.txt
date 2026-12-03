@@ -1,0 +1,26 @@
+=======================================================
+    vkmark 2025.01
+=======================================================
+    Vendor ID:      0x10005
+    Device ID:      0x0
+    Device Name:    llvmpipe (LLVM 19.1.7, 128 bits)
+    Driver Version: 1
+    Device UUID:    0f5e1c7a9b2d4e6f8a1c3e5b7d9f0a2c
+=======================================================
+[shading] duration=3.0:shading=phong: FPS: 14 FrameTime: 71.429 ms
+[vertex] device-local=true:duration=5.0: FPS: 41 FrameTime: 24.390 ms
+[vertex] device-local=false:duration=5.0: FPS: 40 FrameTime: 25.000 ms
+[texture] anisotropy=0:duration=5.0: FPS: 22 FrameTime: 45.455 ms
+[texture] anisotropy=16:duration=5.0: FPS: 21 FrameTime: 47.619 ms
+[shading] duration=5.0:shading=gouraud: FPS: 18 FrameTime: 55.556 ms
+[shading] duration=5.0:shading=blinn-phong-inf: FPS: 18 FrameTime: 55.556 ms
+[shading] duration=5.0:shading=phong: FPS: 11 FrameTime: 90.909 ms
+[shading] duration=5.0:shading=cel: FPS: 17 FrameTime: 58.824 ms
+[effect2d] duration=5.0:kernel=edge: FPS: 7 FrameTime: 142.857 ms
+[effect2d] duration=5.0:kernel=blur: FPS: 4 FrameTime: 250.000 ms
+[desktop] duration=5.0: FPS: 9 FrameTime: 111.111 ms
+[cube] duration=5.0: FPS: 45 FrameTime: 22.222 ms
+[clear] duration=5.0: FPS: 120 FrameTime: 8.333 ms
+=======================================================
+                                   vkmark Score: 28
+=======================================================

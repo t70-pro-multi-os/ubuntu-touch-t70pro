@@ -1,0 +1,30 @@
+{
+ "schema": 1,
+ "name": "vm",
+ "user": "auto",
+ "uclamp_min": 410,
+ "sampler": {"period_s": 1.0, "sync_s": 5.0, "units_every_s": 10},
+ "readback_wait_s": 0.5,
+ "attempts_max": 1,
+ "stats": {"margin": 0.98, "scene_floor": 0.95, "bracket_tolerance": 0.01, "min_valid": 3, "require_h_top": true, "vk_equal_trust": false, "wsi_effect_min": 0.01, "indirect_shell_ok": true},
+ "gates": {"idle_window_s": 3, "idle_total_max": 0.5, "idle_big_core_min_idle": 0.3, "idle_wait_max_s": 20, "heat_delta_c": 30, "heat_wait_max_s": 1, "cpu_zone_regex": "^cpu_(big|little)", "restart_quiet_s": 5, "cross_boot_temp_c": 30, "cross_boot_wait_max_s": 1},
+ "void_rules": {"clock_share_min": 0.99, "clock_measured_tolerance": 0.01, "shell_gpu_share_max": 0.005, "shell_jobs_per_s_max": 4.0, "shell_cpu_share_max": 0.03, "panel_fb_changes_max": 1, "other_gpu_share_max": 0.005, "other_gpu_jobs_per_s_max": 4.0, "other_cpu_share_max": 0.06, "release_temp_c": 85, "gpu_cooling_regex": "(?i)gpu|mali|devfreq", "cpu_cooling_regex": "(?i)cpu", "gpu_limiter_regex": "(?i)therm|batt|pbm|oc"},
+ "kernel_patterns": {"interest": "(?i)panfrost|13000000\\.gpu|mali|kbase|gpufreq|\\bged\\b|mfg|t70pro-gpu-bench", "gpu_error": "(?i)fault|timeout|timed out|job .*fail|reset", "safe_point": "MFGPLL is at|divided down"},
+ "expected": {"software": "(?i)llvmpipe|softpipe|swiftshader|lavapipe|swrast", "H": {"gles": "^(?!.*Panfrost)Mali-G57", "vulkan": "^Wrapper\\(Mali-G57"}, "K": {"gles": "^Mali-G57.*\\(Panfrost\\)", "vulkan": "^(?!Wrapper)Mali-G57"}, "X": {"gles": ".", "vulkan": "."}},
+ "preflight": {"battery_min_percent": 0, "must_be_absent": [], "must_not_match": []},
+ "pin_methods": {"H": {"pin": ["fix", "ged"], "top": ["ged_floor", "fix"]}, "K": {"pin": ["devfreq"], "top": ["devfreq_floor"]}},
+ "wsi_env": {"shipped": {}, "equal": {"MESA_VK_WSI_DEBUG": "sw,linear"}},
+ "conditions": {
+  "A": {"title": "as shipped", "gpu": {"mode": "as_is"}, "cpu_floor": false, "dram_floor": false, "k_profiling": 1, "h_job_trace": 1}
+ },
+ "workloads": {
+  "gl-2240": {"kind": "glmark2", "binary": "glmark2-es2-wayland", "size": "2240x1400", "scenes": "glmark2-subset", "duration_s": 2.0, "preroll": "shading:shading=phong", "preroll_s": 2.0, "offscreen": true, "context": "session", "timeout_s": 300, "judged": true, "est_s": 30},
+  "vk-2240-shipped": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "2240x1400", "scenes": "vkmark-default", "duration_s": 2.0, "preroll": "shading:shading=phong", "preroll_s": 2.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "shipped", "offscreen": true, "context": "session", "timeout_s": 300, "judged": false, "est_s": 30}
+ },
+ "order": ["X1"],
+ "boots": {
+  "X1": {"mode": "X", "blocks": [{"condition": "A", "items": [["gl-2240", 1], ["vk-2240-shipped", 1]]}]}
+ },
+ "comparisons": [
+ ]
+}

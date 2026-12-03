@@ -1,0 +1,26 @@
+=======================================================
+    vkmark 2025.01
+=======================================================
+    Vendor ID:      0x13B5
+    Device ID:      0x74021000
+    Device Name:    Mali-G57 MC2
+    Driver Version: 104869891
+    Device UUID:    0f5e1c7a9b2d4e6f8a1c3e5b7d9f0a2c
+=======================================================
+[shading] duration=3.0:shading=phong: FPS: 614 FrameTime: 1.629 ms
+[vertex] device-local=true:duration=5.0: FPS: 1544 FrameTime: 0.648 ms
+[vertex] device-local=false:duration=5.0: FPS: 1529 FrameTime: 0.654 ms
+[texture] anisotropy=0:duration=5.0: FPS: 1167 FrameTime: 0.857 ms
+[texture] anisotropy=16:duration=5.0: FPS: 1150 FrameTime: 0.870 ms
+[shading] duration=5.0:shading=gouraud: FPS: 870 FrameTime: 1.149 ms
+[shading] duration=5.0:shading=blinn-phong-inf: FPS: 879 FrameTime: 1.138 ms
+[shading] duration=5.0:shading=phong: FPS: 611 FrameTime: 1.637 ms
+[shading] duration=5.0:shading=cel: FPS: 866 FrameTime: 1.155 ms
+[effect2d] duration=5.0:kernel=edge: FPS: 389 FrameTime: 2.571 ms
+[effect2d] duration=5.0:kernel=blur: FPS: 228 FrameTime: 4.386 ms
+[desktop] duration=5.0: FPS: 498 FrameTime: 2.008 ms
+[cube] duration=5.0: FPS: 1650 FrameTime: 0.606 ms
+[clear] duration=5.0: FPS: 2201 FrameTime: 0.454 ms
+=======================================================
+                                   vkmark Score: 1044
+=======================================================

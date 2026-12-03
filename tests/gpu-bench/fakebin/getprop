@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A stand-in for getprop for the kit's tests: the thermal daemon runs.
+case "${1:-}" in
+init.svc.thermal_core) echo running ;;
+*) echo ;;
+esac

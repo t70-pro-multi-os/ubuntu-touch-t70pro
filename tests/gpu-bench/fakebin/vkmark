@@ -1,0 +1,305 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A stand-in for vkmark for the kit's tests.
+
+It takes the options of the real program that the kit uses, refuses any
+other, and prints what vkmark prints, in its format and with its flush
+behaviour: with -d the swapchain's available formats and the one it
+selects; the header with Vendor ID, Device ID, Device Name and Driver
+Version; per benchmark "[scene] options:" written and flushed when the
+scene starts and " FPS: <whole number> FrameTime: <x.xxx> ms" when it
+ends, a line for a scene name it does not know, " Failed with exception"
+for a scene that fails; the score last. While scenes run its pid is in
+$T70_BENCH_ROOT/fake/gpu-busy.
+
+$T70_BENCH_ROOT/fake/scenario.json steers it: renderer, fps, noise and
+seed, fps_follows_clock, scene_time_s, hang, fail, unsupported_scene,
+wsi_gain (a factor applied while MESA_VK_WSI_DEBUG contains "linear"),
+vk_formats (what the surface offers). The selected format is the named
+one when the surface offers it, else the first offered one: the real
+program falls back the same way, without a message, for a name it does
+not know.
+
+"once": {"vkmark": {"after": n, "renderer": {"vulkan": ...}, "fps_factor":
+f, "clock": "unpinned"}} changes a single counted run (a run without -d):
+the one after the next n counted runs. The entry counts down with every
+counted run and is removed from scenario.json by the run it changes, so a
+test places one bad run at a known step of a round. "clock": "unpinned"
+marks the run in fake/gpu-busy, and the fake kernel then lets the GPU clock
+leave its pin while that run draws.
+"""
+import json
+import os
+import random
+import signal
+import sys
+import time
+import zlib
+
+PROGRAM = "vkmark"
+VERSION = "2025.01"
+ROOT = os.environ.get("T70_BENCH_ROOT", "").rstrip("/")
+RULE = "=" * 55
+SCENES = ("vertex", "texture", "shading", "effect2d", "desktop", "cube", "clear")
+DEVICES = {"H": ("0x13B5", "0x74021000", "Wrapper(Mali-G57 MC2)", "209715200"),
+           "K": ("0x13B5", "0x74021000", "Mali-G57 MC2", "104869891"),
+           "X": ("0x10005", "0x0", "llvmpipe (LLVM 19.1.7, 128 bits)", "1")}
+DEFAULT_FORMATS = ["B8G8R8A8Unorm", "R8G8B8A8Unorm", "B8G8R8A8Srgb", "R8G8B8A8Srgb"]
+VALUED = {"-b", "--benchmark", "-s", "--size", "-p", "--present-mode", "--pixel-format",
+          "--winsys", "--winsys-dir", "--data-dir", "--winsys-options", "--use-device"}
+FLAGS = {"-d", "--debug", "--fullscreen", "--show-all-options", "--run-forever"}
+
+
+def system(path):
+    return ROOT + path
+
+
+def fake(name):
+    return os.path.join(ROOT, "fake", name) if ROOT else None
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, TypeError):
+        return None
+
+
+def scenario():
+    text = read(fake("scenario.json"))
+    try:
+        return json.loads(text) if text else {}
+    except ValueError:
+        return {}
+
+
+def stack():
+    forced = os.environ.get("T70_BENCH_STACK")
+    if forced in ("H", "K", "X"):
+        return forced
+    if not ROOT:
+        return "H"
+    return "K" if (read(system("/run/t70pro/gfx-mode")) or "").strip() == "kms" else "H"
+
+
+def clock_factor(which):
+    """Current over top frequency of the fake root's GPU clock."""
+    try:
+        if which == "K":
+            for d in sorted(os.listdir(system("/sys/class/devfreq"))):
+                base = system("/sys/class/devfreq/" + d)
+                table = read(base + "/available_frequencies")
+                cur = read(base + "/cur_freq")
+                if table and cur:
+                    return float(cur) / max(float(x) for x in table.split())
+            return 1.0
+        rows = read(system("/proc/gpufreqv2/gpu_working_opp_table")) or ""
+        top = None
+        for line in rows.splitlines():
+            if "freq:" in line:
+                top = float(line.split("freq:")[1].split(",")[0])
+                break
+        cur = (read(system("/sys/kernel/ged/hal/current_freqency")) or "").split()
+        if top and len(cur) >= 2:
+            return float(cur[1]) / top
+    except (OSError, ValueError, IndexError):
+        pass
+    return 1.0
+
+
+def take_once(scen, program):
+    """The scenario's change for this run of the program, or {}.
+
+    Counts the entry's "after" down, or removes the entry when it is this
+    run's; scenario.json is replaced whole, so the fake kernel never reads
+    half of it.
+    """
+    entry = (scen.get("once") or {}).get(program)
+    path = fake("scenario.json")
+    if not isinstance(entry, dict) or not path:
+        return {}
+    after = int(entry.get("after") or 0)
+    if after > 0:
+        entry["after"] = after - 1
+        change = {}
+    else:
+        del scen["once"][program]
+        change = entry
+    tmp = path + ".once.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(scen, f)
+        os.replace(tmp, path)
+    except OSError:
+        return {}
+    return change
+
+
+def run_index():
+    path = fake("fake-runs")
+    if not path:
+        return 0
+    try:
+        n = int(read(path) or "0") + 1
+        with open(path, "w") as f:
+            f.write("%d\n" % n)
+        return n
+    except (OSError, ValueError):
+        return 0
+
+
+class Busy:
+    def __init__(self, unpinned=False):
+        self.path = fake("gpu-busy")
+        self.unpinned = unpinned
+
+    def start(self):
+        if self.path:
+            try:
+                with open(self.path, "w") as f:
+                    f.write("%d%s\n" % (os.getpid(), " unpinned" if self.unpinned else ""))
+            except OSError:
+                self.path = None
+
+    def stop(self):
+        if self.path and (read(self.path) or "").split()[:1] == [str(os.getpid())]:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
+
+
+def usage(message):
+    sys.stderr.write("Error: %s\n" % message)
+    sys.exit(1)
+
+
+def parse_args(argv):
+    opts = {"benchmarks": [], "size": "800x600", "present": "mailbox", "format": None,
+            "winsys": None, "debug": False}
+    i = 0
+    while i < len(argv):
+        arg, value = argv[i], None
+        if arg.startswith("--") and "=" in arg:
+            arg, value = arg.split("=", 1)
+        if arg in VALUED:
+            if value is None:
+                i += 1
+                if i >= len(argv):
+                    usage("option %s needs a value" % arg)
+                value = argv[i]
+            if arg in ("-b", "--benchmark"):
+                opts["benchmarks"].append(value)
+            elif arg in ("-s", "--size"):
+                opts["size"] = value
+            elif arg in ("-p", "--present-mode"):
+                opts["present"] = value
+            elif arg == "--pixel-format":
+                opts["format"] = value
+            elif arg == "--winsys":
+                opts["winsys"] = value
+        elif arg in FLAGS:
+            if arg in ("-d", "--debug"):
+                opts["debug"] = True
+        else:
+            usage("unrecognized option '%s'" % arg)
+        i += 1
+    return opts
+
+
+def norm(name):
+    return (name or "").replace("_", "").upper()
+
+
+def describe(bench):
+    parts = bench.split(":")
+    name, options = parts[0], []
+    for p in parts[1:]:
+        if "=" in p:
+            options.append(tuple(p.split("=", 1)))
+    title = "".join("%s=%s:" % kv for kv in sorted(options)) or "<default>:"
+    key = ":".join([name] + ["%s=%s" % kv for kv in options if kv[0] != "duration"])
+    return name, title, key
+
+
+def out(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def main():
+    opts = parse_args(sys.argv[1:])
+    if not opts["winsys"]:
+        usage("no window system given")
+    scen = scenario()
+    once = {} if opts["debug"] else take_once(scen, PROGRAM)
+    which = stack()
+    vendor, device_id, device, driver = DEVICES[which]
+    device = (once.get("renderer") or {}).get("vulkan") or (scen.get("renderer") or {}).get("vulkan") or device
+
+    busy = Busy(unpinned=once.get("clock") == "unpinned")
+
+    def stop(signum, frame):
+        busy.stop()
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    rng = random.Random("%s-%d" % (scen["seed"], run_index())) if "seed" in scen else random.Random()
+    try:
+        if opts["debug"]:
+            formats = scen.get("vk_formats") or DEFAULT_FORMATS
+            selected = formats[0]
+            if opts["format"]:
+                selected = next((f for f in formats if norm(f) == norm(opts["format"])), formats[0])
+            for f in formats:
+                out("Debug: SwapchainWindowSystem: Available surface format %s\n" % f)
+            out("Debug: SwapchainWindowSystem: Selected swapchain format %s\n" % selected)
+        out("%s\n    %s %s\n%s\n" % (RULE, PROGRAM, VERSION, RULE))
+        out("    Vendor ID:      %s\n    Device ID:      %s\n    Device Name:    %s\n"
+            "    Driver Version: %s\n    Device UUID:    6c7f3b5ea4d9e1f28c0b4a6d2e9f1735\n%s\n"
+            % (vendor, device_id, device, driver, RULE))
+        if scen.get("fail") == PROGRAM:
+            sys.stderr.write("Error: vkCreateSwapchainKHR failed\n")
+            return 1
+        if scen.get("hang") == PROGRAM:
+            busy.start()
+            while True:
+                time.sleep(3600)
+        busy.start()
+        base_fps = float((scen.get("fps") or {}).get("vkmark", 250)) * float(once.get("fps_factor", 1.0))
+        if "linear" in os.environ.get("MESA_VK_WSI_DEBUG", "") and scen.get("wsi_gain"):
+            base_fps *= float(scen["wsi_gain"])
+        noise = float(scen.get("noise") or 0.0)
+        scene_time = float(scen.get("scene_time_s", 0.2))
+        scores = []
+        for bench in opts["benchmarks"] or ["clear"]:
+            name, title, key = describe(bench)
+            if name not in SCENES:
+                out("Warning: Skipping benchmark with invalid scene name '%s'\n" % name)
+                continue
+            out("[%s] %s" % (name, title))
+            if key == scen.get("unsupported_scene"):
+                time.sleep(min(scene_time, 0.05))
+                out(" Failed with exception: vk::Device::createGraphicsPipeline: ErrorUnknown\n")
+                continue
+            time.sleep(scene_time)
+            fps = base_fps * (0.5 + (zlib.crc32(key.encode()) % 100) / 100.0)
+            if scen.get("fps_follows_clock"):
+                fps *= clock_factor(which)
+            if noise:
+                fps *= max(0.05, rng.gauss(1.0, noise))
+            whole = int(fps)
+            out(" FPS: %u FrameTime: %s ms\n" % (whole, "%.3f" % (1000.0 / whole) if whole else "inf"))
+            scores.append(whole)
+        busy.stop()
+        score = int(sum(scores) / len(scores)) if scores else 0
+        out("%s\n                                   %s Score: %d\n%s\n" % (RULE, PROGRAM, score, RULE))
+        return 0
+    finally:
+        busy.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

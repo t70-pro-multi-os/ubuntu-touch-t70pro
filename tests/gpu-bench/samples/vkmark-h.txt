@@ -1,0 +1,26 @@
+=======================================================
+    vkmark 2025.01
+=======================================================
+    Vendor ID:      0x13B5
+    Device ID:      0x74021000
+    Device Name:    Wrapper(Mali-G57 MC2)
+    Driver Version: 209715200
+    Device UUID:    0f5e1c7a9b2d4e6f8a1c3e5b7d9f0a2c
+=======================================================
+[shading] duration=3.0:shading=phong: FPS: 643 FrameTime: 1.555 ms
+[vertex] device-local=true:duration=5.0: FPS: 1630 FrameTime: 0.613 ms
+[vertex] device-local=false:duration=5.0: FPS: 1598 FrameTime: 0.626 ms
+[texture] anisotropy=0:duration=5.0: FPS: 1210 FrameTime: 0.826 ms
+[texture] anisotropy=16:duration=5.0: FPS: 1187 FrameTime: 0.842 ms
+[shading] duration=5.0:shading=gouraud: FPS: 902 FrameTime: 1.109 ms
+[shading] duration=5.0:shading=blinn-phong-inf: FPS: 911 FrameTime: 1.098 ms
+[shading] duration=5.0:shading=phong: FPS: 640 FrameTime: 1.562 ms
+[shading] duration=5.0:shading=cel: FPS: 899 FrameTime: 1.112 ms
+[effect2d] duration=5.0:kernel=edge: FPS: 402 FrameTime: 2.488 ms
+[effect2d] duration=5.0:kernel=blur: FPS: 236 FrameTime: 4.237 ms
+[desktop] duration=5.0: FPS: 511 FrameTime: 1.957 ms
+[cube] duration=5.0: FPS: 1702 FrameTime: 0.588 ms
+[clear] duration=5.0: FPS: 2304 FrameTime: 0.434 ms
+=======================================================
+                                   vkmark Score: 1087
+=======================================================

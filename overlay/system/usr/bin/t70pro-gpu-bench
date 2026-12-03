@@ -1,0 +1,147 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""t70pro-gpu-bench: the tablet's two GPU stacks measured like for like.
+
+Stack H is ARM's driver (kbase, Android's userspace through libhybris,
+Lomiri on Android's composer); stack K is the open one (panfrost, Mesa,
+PanVK, Lomiri on KMS). The kit runs the same benchmark programs in both,
+with the same options, the same render target and the same CPU and DRAM
+settings, records how every step ran, and sets a result aside (void) when
+its conditions were not met: a software renderer, a GPU clock that was not
+where it was pinned, a thermal limit, the shell drawing during an off-screen
+step, a service that restarted, other GPU or CPU load.
+
+A ROUND is three boots of the tablet, in the order of the plan:
+
+  H1  stack H   t70pro-gpu-bench run --new-round
+      then:     t70pro-gpu-mode panfrost-once, and restart the tablet
+  K1  stack K   t70pro-gpu-bench run
+      then:     restart the tablet (panfrost-once comes back in stack H)
+  H2  stack H   t70pro-gpu-bench run
+      then:     t70pro-gpu-bench compare
+
+H2 measures stack H a second time, on another boot: the difference between
+the two H boots is part of every verdict's uncertainty. The tablet stays on
+its charger for the whole round, the screen stays on (the kit holds it), and
+nothing else runs: no apps, no Waydroid session. "t70pro-gpu-bench plan"
+shows every step and how long each boot takes.
+
+Commands (as root on the tablet):
+
+  run [--new-round] [--plan FILE] [--skip W1,W2] [--boot NAME] [--force]
+        runs the next boot of the current round as the transient unit
+        t70pro-gpu-bench.service and returns. A round is made by
+        --new-round, or when there is none; --plan and --skip choose the
+        plan of a new round only (--skip leaves those workloads out of
+        every block). The next boot is the first of the plan's order that
+        is not done; its stack must be this boot's. --boot NAME runs that
+        plan boot instead. --force runs although the preflight failed or
+        settings of an earlier run could not be put back (both are
+        recorded). --foreground runs in this terminal.
+  resume
+        the same as run, without making a round.
+  status
+        the round, its boots, whether a run is active, the last records,
+        the settings the kit has applied, the next step and the time left.
+  plan [--plan FILE] [--boot NAME]
+        the expanded step list with the time estimate; changes nothing.
+  inventory [DIR]
+        what this boot is (versions, environment, renderers, GPU clocks),
+        alone, into DIR.
+  trend
+        the mode K trend (kmscube, glmark2 and vkmark on the display,
+        vkcube) in a panfrost boot without a session
+        (t70pro-gpu-mode session headless), into the round "trend". Its
+        results are never set against stack H.
+  compare [ROUND_DIR] [--rejudge] [--plan FILE] [--out DIR] [--exit-verdict]
+        writes REPORT.txt and report.json into the round directory (or
+        DIR). Reads files only: works on a copy of the round on any
+        machine. --rejudge applies the void rules of --plan (else the
+        round's) to the stored evidence again.
+  restore
+        puts back every setting the state file names and stops kit units
+        left running.
+
+Records: /var/log/t70pro-gpu/bench/<round>/ (the current round is named in
+/var/log/t70pro-gpu/bench/current): plan.json, ROUND (round and boot
+events), one directory per boot (h-, k- plus the start of the boot id) with
+PROGRESS (a line before and after every step), 000-inventory/, and one
+directory per step: cmd, env, stdout.txt, stdout.times, rc, launch.json,
+sampler.csv, kernel.txt, gpu-before.txt, gpu-after.txt, result.json; then
+REPORT.txt and report.json of the round. Every record is
+synced before the next step starts, so a run that stops for any reason
+(also a restart of the tablet) is continued by the next run.
+
+Stopping: systemctl stop t70pro-gpu-bench. The run stops its program and
+puts back the GPU clock, the CPU and DRAM floors and the GPU instruments it
+set; the unit then runs "t70pro-gpu-bench restore", which does the same
+from the state file in /run/t70pro/gpu-bench/applied.json. The kit changes
+only run-time state: a restart of the tablet ends all of it as well.
+
+Exit status: 0 done; 1 internal error (settings put back); 2 usage; 3 not
+runnable here (wrong stack for the next boot, no round, an unknown name in
+the plan); 4 preflight failed or a run is active; 5 this boot cannot give
+further results (resumable later); 6 stopped by a signal (settings put
+back); 7 a setting could not be put back (each is named); with
+compare --exit-verdict: 10 a FAIL exists, 11 no FAIL but an UNDECIDED or
+VOID exists.
+
+Environment (for tests): T70_BENCH_ROOT puts a directory in front of every
+system path and runs in the foreground; T70_BENCH_LIB, T70_BENCH_SHARE and
+T70_BENCH_LOG move the code, the data and the records; T70_BENCH_STACK
+forces H, K or X (X: no GPU clock control).
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.environ.get("T70_BENCH_LIB") or "/usr/lib/t70pro/gpu-bench")
+sys.dont_write_bytecode = True
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="t70pro-gpu-bench", description=__doc__,
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = top.add_subparsers(dest="command", metavar="COMMAND")
+    sub.required = True
+
+    def run_options(p):
+        p.add_argument("--new-round", action="store_true", help="start a new round")
+        p.add_argument("--plan", metavar="FILE", help="the plan of a new round")
+        p.add_argument("--skip", metavar="W1,W2", help="workloads left out of a new round")
+        p.add_argument("--boot", metavar="NAME", help="run this plan boot")
+        p.add_argument("--foreground", action="store_true", help="run in this terminal")
+        p.add_argument("--force", action="store_true", help="run although the preflight failed")
+
+    run_options(sub.add_parser("run", help="run the next boot of the round"))
+    p = sub.add_parser("resume", help="run the next boot of the current round")
+    p.add_argument("--boot", metavar="NAME", help="run this plan boot")
+    p.add_argument("--foreground", action="store_true", help="run in this terminal")
+    p.add_argument("--force", action="store_true", help="run although the preflight failed")
+    sub.add_parser("status", help="the round and the run")
+    p = sub.add_parser("plan", help="the expanded step list and its time")
+    p.add_argument("--plan", metavar="FILE")
+    p.add_argument("--boot", metavar="NAME")
+    p = sub.add_parser("inventory", help="the inventory step alone")
+    p.add_argument("dir", nargs="?", metavar="DIR")
+    p = sub.add_parser("trend", help="the mode K trend boot")
+    p.add_argument("--foreground", action="store_true", help="run in this terminal")
+    p.add_argument("--force", action="store_true", help="run although the preflight failed")
+    p = sub.add_parser("compare", help="REPORT.txt of a round")
+    p.add_argument("round_dir", nargs="?", metavar="ROUND_DIR")
+    p.add_argument("--rejudge", action="store_true")
+    p.add_argument("--plan", metavar="FILE")
+    p.add_argument("--out", metavar="DIR")
+    p.add_argument("--exit-verdict", action="store_true")
+    sub.add_parser("restore", help="put back every setting the kit applied")
+    return top
+
+
+def main():
+    opts = parser().parse_args()
+    from gpubench import runner
+    return runner.main(opts, os.path.abspath(sys.argv[0]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,26 @@
+=======================================================
+    glmark2 2023.01
+=======================================================
+    OpenGL Information
+    GL_VENDOR:      Mesa
+    GL_RENDERER:    llvmpipe (LLVM 19.1.7, 128 bits)
+    GL_VERSION:     OpenGL ES 3.2 Mesa 25.2.3-1ubuntu1
+    Surface Config: buf=32 r=8 g=8 b=8 a=8 depth=24 stencil=0 samples=0
+    Surface Size:   2240x1400 windowed
+=======================================================
+[shading] duration=3.0:shading=phong: FPS: 4 FrameTime: 308.550 ms (User: 64.796 ms, System: 12.342 ms) CpuBusy: 9% ShaderCompTime: 3.500 ms
+[build] duration=5.0:use-vbo=true: FPS: 25 FrameTime: 41.200 ms (User: 8.652 ms, System: 1.648 ms) CpuBusy: 10% ShaderCompTime: 3.750 ms
+[texture] duration=5.0:texture-filter=linear: FPS: 12 FrameTime: 88.000 ms (User: 18.480 ms, System: 3.520 ms) CpuBusy: 11% ShaderCompTime: 4.000 ms
+[shading] duration=5.0:shading=phong: FPS: 4 FrameTime: 302.500 ms (User: 63.525 ms, System: 12.100 ms) CpuBusy: 12% ShaderCompTime: 4.250 ms
+[bump] bump-render=normals:duration=5.0: FPS: 9 FrameTime: 120.300 ms (User: 25.263 ms, System: 4.812 ms) CpuBusy: 13% ShaderCompTime: 4.500 ms
+[effect2d] duration=5.0:kernel=1,1,1,1,1;1,1,1,1,1;1,1,1,1,1;: FPS: 2 FrameTime: 805.100 ms (User: 169.071 ms, System: 32.204 ms) CpuBusy: 14% ShaderCompTime: 4.750 ms
+[pulsar] duration=5.0:light=false:quads=5:texture=false: FPS: 16 FrameTime: 66.200 ms (User: 13.902 ms, System: 2.648 ms) CpuBusy: 15% ShaderCompTime: 5.000 ms
+[desktop] blur-radius=5:duration=5.0:effect=blur:passes=1:separable=true:windows=4: FPS: 1 FrameTime: 1490.400 ms (User: 312.984 ms, System: 59.616 ms) CpuBusy: 9% ShaderCompTime: 5.250 ms
+[desktop] duration=5.0:effect=shadow:windows=4: FPS: 4 FrameTime: 260.000 ms (User: 54.600 ms, System: 10.400 ms) CpuBusy: 10% ShaderCompTime: 5.500 ms
+[buffer] columns=200:duration=5.0:interleave=true:update-dispersion=0.9:update-fraction=0.5:update-method=map: FPS: 6 FrameTime: 190.300 ms (User: 39.963 ms, System: 7.612 ms) CpuBusy: 11% ShaderCompTime: 5.750 ms
+[jellyfish] duration=5.0: FPS: 3 FrameTime: 411.700 ms (User: 86.457 ms, System: 16.468 ms) CpuBusy: 12% ShaderCompTime: 6.000 ms
+[terrain] duration=5.0: FPS: 1 FrameTime: 2650.900 ms (User: 556.689 ms, System: 106.036 ms) CpuBusy: 13% ShaderCompTime: 6.250 ms
+[refract] duration=5.0: FPS: 2 FrameTime: 702.200 ms (User: 147.462 ms, System: 28.088 ms) CpuBusy: 14% ShaderCompTime: 6.500 ms
+=======================================================
+                                  glmark2 Score: 6
+=======================================================

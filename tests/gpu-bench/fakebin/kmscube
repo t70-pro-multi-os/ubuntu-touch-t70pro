@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A stand-in for kmscube for the kit's tests: the header with the renderer
+# of the fake root's stack, then the frames of -c at 60 per second (at most
+# one second of wall time), its pid in fake/gpu-busy while it draws, and
+# the line the real program ends with.
+set -u
+frames=600
+while [ $# -gt 0 ]; do
+    case $1 in
+    -c | --count) shift; frames=$1 ;;
+    -D | --device | -M | --mode | -m | --modifier | -s | --samples | -V | --video) shift ;;
+    esac
+    shift
+done
+root=${T70_BENCH_ROOT:-}
+renderer="Mali-G57 MC2"
+[ "$(cat "$root/run/t70pro/gfx-mode" 2> /dev/null)" = kms ] && renderer="Mali-G57 MC2 (Panfrost)"
+cat << END
+Using display 0x5582a0 with EGL version 1.4
+===================================
+EGL information:
+  version: "1.4"
+  vendor: "Mesa Project"
+===================================
+OpenGL ES 2.x information:
+  version: "OpenGL ES 3.1 Mesa 25.2.3"
+  shading language version: "OpenGL ES GLSL ES 3.10"
+  vendor: "Mesa"
+  renderer: "$renderer"
+===================================
+END
+seconds=$(awk -v n="$frames" 'BEGIN { s = n / 60.0; if (s > 1) s = 1; printf "%.3f", s }')
+[ -n "$root" ] && [ -d "$root/fake" ] && echo $$ > "$root/fake/gpu-busy"
+sleep "$seconds"
+[ -n "$root" ] && rm -f "$root/fake/gpu-busy"
+awk -v n="$frames" 'BEGIN { printf "Rendered %d frames in %.6f sec (%.6f fps)\n", n, n / 60.0, 60.0 }'

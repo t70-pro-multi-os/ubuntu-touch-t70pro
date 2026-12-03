@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A stand-in for wayland-info for the kit's tests.
+cat << 'END'
+interface: 'wl_compositor',                              version:  6, name:  1
+interface: 'wl_shm',                                     version:  1, name:  2
+interface: 'zwp_linux_dmabuf_v1',                        version:  4, name:  3
+END
