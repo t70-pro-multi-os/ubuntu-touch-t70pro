@@ -1,0 +1,1571 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Switches that keep code of the stock graphics stack and of the board's
+drivers on or off, read on this tablet.
+
+  t70pro-switches [AREA | ID] [--off] [--json] [--save | --output FILE]
+  t70pro-switches --areas
+  sudo t70pro-switches ...
+
+The table, /usr/share/t70pro/switches.json, lists functions whose code is on
+the system and which a switch turns on or off without a rebuild: Android
+properties, keys of configuration files, environment variables of the
+compositor and the shell, device tree properties and node states, module
+parameters, sysfs, procfs and debugfs files, kernel command-line parameters,
+kernel options, build-time driver settings and the presence of a module, a
+device node or a kernel thread. For every entry the tool reads the live value
+and prints one line:
+
+  VERDICT     id: function | switch = value | how to turn it on, or why not
+
+  ON          the switch has the function on
+  OFF         the code is there and the switch keeps it off; the line says
+              how to turn it on
+  ABSENT      what the switch belongs to is not on this system (a driver, a
+              file, a process, a service)
+  UNREADABLE  reading it needs root, the Android container is not running, or
+              this boot's GPU mode (kbase or panfrost) does not have it
+  UNKNOWN     the value is not one the table's rules know, or sources differ
+
+AREA limits the report to one area (--areas lists them) and ID to one entry.
+--off prints only the OFF lines, --json prints JSON, --save writes the report
+to /var/log/t70pro/switches-<time>.txt (.json with --json) synced to disk, and
+--output FILE writes it to FILE synced to disk. --table reads another table.
+
+As an ordinary user the entries that need root show as UNREADABLE and the
+summary counts them; with sudo they are read too. The tool only reads: it
+writes no switch and changes no setting. Android properties come from the
+running Android container through libhybris' getprop. Entries whose names or
+paths point at device-unique values (serial numbers, IMEI, MEID, ICCID, IMSI,
+MAC and other addresses, chip IDs, keys, seeds, NVRAM) are refused and never
+read, and pattern matches with such names are left out. T70PRO_SWITCHES_ROOT
+puts every system path the tool reads, and the default report path, under
+another directory: a fake root for tests (not allowed as root).
+"""
+import argparse
+import datetime
+import errno
+import fnmatch
+import glob
+import gzip
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import xml.etree.ElementTree as ElementTree
+import zlib
+
+VERDICTS = ("ON", "OFF", "ABSENT", "UNREADABLE", "UNKNOWN")
+KINDS = ("android-property", "env", "file-key", "file", "file-contains", "dt-property",
+         "dt-status", "dt-helper", "dt-compatible", "module-param", "sysfs", "procfs",
+         "debugfs", "devnode", "module", "kconfig", "kthread", "log", "cmdline",
+         "build-time")
+RULE_KEYS = ("test", "on", "off", "other", "unset", "ignore")
+TESTS = ("present", "nonzero", "any-set", "bracket", "regex")
+COMBINES = ("first", "any", "all")
+MODES = ("kbase", "panfrost", "any")
+FILE_KEY_FORMATS = ("assign", "yaml", "xml", "line")
+DT_ROOT = "/proc/device-tree"
+LOG_DIR = "/var/log/t70pro"
+TABLE = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                     "..", "share", "t70pro", "switches.json")
+ROOT = os.environ.get("T70PRO_SWITCHES_ROOT", "").rstrip("/")
+ROOT_REAL = os.path.realpath(ROOT) if ROOT else ""
+IS_ROOT = os.geteuid() == 0
+ENTRY_TIMEOUT = 3
+GETPROP_TIMEOUT = 15
+
+ALLOWED_PREFIXES = ("/proc", "/sys", "/dev", "/run", "/etc", "/vendor",
+                    "/system", "/var/lib", "/var/log", "/data")
+FORBIDDEN_PATH_PREFIXES = (
+    "/mnt/vendor/nvdata",
+    "/mnt/vendor/nvcfg",
+    "/mnt/vendor/protect_f",
+    "/mnt/vendor/protect_s",
+    "/data/nvram",
+    "/proc/device-tree/chosen",
+)
+FORBIDDEN_EXACT_PATHS = (
+    "/etc/machine-id",
+    "/var/lib/dbus/machine-id",
+    "/proc/sys/kernel/random/boot_id",
+    "/proc/sys/kernel/random/uuid",
+)
+CMDLINE_PATHS = ("/proc/cmdline", "/proc/bootconfig")
+
+# Name parts that point at values unique to one device.
+UNIQUE_PART = re.compile(
+    r".*(imei|meid|iccid|imsi|uuid|bssid).*|"
+    r".*serial(no|num|number)?|"
+    r".*addr(ess)?(es)?|"
+    r"(?:bt|eth|wlan|wifi|net|hw)?mac(?:addr|address)?|"
+    r"keys?|keybox|keystore|keyring|keychain|keytab|"
+    r"(?:api|priv|pub|auth|enc|dec|sign|hmac|aes|rsa|tls|ssl|ssh|device|master|secret|session)keys?|"
+    r"cpuid|chipid|deviceid|devinfo|hwid|hrid|uid|sn|psn|did|efuse|"
+    r"barcode|msisdn|ssid|seed|cid|wwid|vpd|machine|bootid|"
+    r"token|secret|passw(?:or)?d|cookie"
+)
+UNIQUE_PHRASE = re.compile(r"(?i)(?:^|[^a-z0-9])(boot[_-]?id|machine[_-]?id)(?:$|[^a-z0-9])")
+# Values that look like a MAC address, an IMEI-sized number or a serial assignment.
+UNIQUE_VALUE = re.compile(
+    r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}"
+    r"|(?:[0-9a-f]{2}\.){5}[0-9a-f]{2}"
+    r"|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}"
+    r"|\b[0-9a-f]{12}\b"
+    r"|\b\d{2}[- ]\d{6}[- ]\d{6}[- ]\d\b"
+    r"|\b\d{14,20}\b"
+    r"|\b(?:androidboot\.)?serialno=\S+"
+)
+CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def is_valid_system_path(path):
+    """True when path is an absolute path without '..' under an allowed prefix."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        return False
+    if ".." in path.split("/"):
+        return False
+    return any(path == pfx or path.startswith(pfx + "/") for pfx in ALLOWED_PREFIXES)
+
+
+def is_forbidden_path(path, kind):
+    """True when path points at device-unique data or raw command-line files."""
+    norm = path.rstrip("/") or "/"
+    if norm in FORBIDDEN_EXACT_PATHS:
+        return True
+    if any(norm == pfx or norm.startswith(pfx + "/") for pfx in FORBIDDEN_PATH_PREFIXES):
+        return True
+    if kind != "cmdline" and norm in CMDLINE_PATHS:
+        return True
+    return False
+
+
+def within_root(real_path):
+    """True when real_path stays inside ROOT_REAL (or ROOT is not set)."""
+    if not ROOT_REAL:
+        return True
+    try:
+        return os.path.commonpath([ROOT_REAL, real_path]) == ROOT_REAL
+    except ValueError:
+        return False
+
+
+def safe_rp(path):
+    """Resolve a system path under ROOT when set, rejecting any escape."""
+    if not isinstance(path, str) or not path.startswith("/") or ".." in path.split("/"):
+        return None, Read("unreadable", why=f"invalid path {path}")
+    full = ROOT + path if ROOT else path
+    if ROOT_REAL:
+        real = os.path.realpath(full)
+        if not within_root(real):
+            return None, Read("unreadable", why=f"path escapes root: {path}")
+    return full, None
+
+
+def rp(path):
+    """A path of the running system, under the fake root when there is one."""
+    return ROOT + path if ROOT else path
+
+
+def unrooted(path):
+    if ROOT and path.startswith(ROOT):
+        return path[len(ROOT):] or "/"
+    return path
+
+
+def safe_glob(pattern_path):
+    """Expand a glob under ROOT and keep only results that remain within ROOT."""
+    full, err = safe_rp(pattern_path)
+    if err:
+        return [], err
+    hits = []
+    for h in sorted(glob.glob(full)):
+        if not ROOT_REAL or within_root(os.path.realpath(h)):
+            hits.append(h)
+    return hits, None
+
+
+def name_parts(text):
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(text))
+    return [p for p in re.split(r"[^A-Za-z0-9]+", text.lower()) if p]
+
+
+def identifying(text):
+    s = str(text)
+    if UNIQUE_PHRASE.search(s):
+        return True
+    return any(UNIQUE_PART.fullmatch(p) for p in name_parts(s))
+
+
+def sanitize(text):
+    """Fold whitespace and replace terminal control characters."""
+    s = re.sub(r"[ \t\r\n]+", " ", str(text)).strip()
+    return CONTROL_CHARS.sub("?", s)
+
+
+def shown(value):
+    value = sanitize(value)
+    value = UNIQUE_VALUE.sub("(withheld)", value)
+    return value if len(value) <= 160 else value[:157] + "..."
+
+
+def root_reason():
+    return "needs root (sudo)" if not IS_ROOT else "permission denied"
+
+
+class Read:
+    """What reading a switch gives: set (with a value), unset, missing (what it
+    belongs to is not there), unknown or unreadable."""
+
+    def __init__(self, state, value=None, why="", owner_missing=False):
+        self.state = state
+        self.value = value
+        self.why = why
+        self.owner_missing = owner_missing
+
+
+def probe(path):
+    full, err = safe_rp(path)
+    if err:
+        return "denied"
+    try:
+        os.stat(full)
+        return "ok"
+    except PermissionError:
+        return "denied"
+    except OSError:
+        return "missing"
+
+
+def owner_read(path, what=None):
+    """None when the owner path is there, otherwise the Read to report."""
+    state = probe(path)
+    if state == "missing":
+        return Read("missing", why=f"no {what or path}", owner_missing=True)
+    if state == "denied":
+        return Read("unreadable", why=root_reason())
+    return None
+
+
+def read_bytes(path, limit=1 << 22, chunk=4096):
+    """(bytes, None) or (None, Read). Opens with O_NONBLOCK and reads regular
+    files only, in chunks of at most chunk bytes."""
+    full, err = safe_rp(path)
+    if err:
+        return None, err
+    fd = None
+    try:
+        fd = os.open(full, os.O_RDONLY | os.O_NONBLOCK)
+        st = os.fstat(fd)
+        if stat.S_ISDIR(st.st_mode):
+            return b"", None
+        if not stat.S_ISREG(st.st_mode):
+            return None, Read("unreadable", why=f"{path}: not a regular file")
+        parts = []
+        total = 0
+        while total < limit:
+            try:
+                piece = os.read(fd, min(chunk, limit - total))
+            except BlockingIOError:
+                return None, Read("unreadable", why=f"{path}: would block")
+            if not piece:
+                break
+            parts.append(piece)
+            total += len(piece)
+        return b"".join(parts), None
+    except PermissionError:
+        return None, Read("unreadable", why=root_reason())
+    except (FileNotFoundError, NotADirectoryError):
+        return None, Read("unset")
+    except IsADirectoryError:
+        return b"", None
+    except OSError as e:
+        if e.errno == errno.ENXIO:
+            return None, Read("unreadable", why=f"{path}: not a regular file")
+        return None, Read("unreadable", why=f"{path}: {e.strerror}")
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def run_getprop(args, timeout=GETPROP_TIMEOUT):
+    """Run getprop in its own session and kill the whole group on timeout."""
+    env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
+    try:
+        proc = subprocess.Popen(
+            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True,
+        )
+    except OSError as e:
+        return None, "", f"getprop: {e}"
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        return proc.returncode, out.decode(errors="replace"), None
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.communicate(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        return None, "", f"getprop: timed out after {timeout} seconds"
+
+
+# --------------------------------------------------------------- the readers
+
+class System:
+    """The live sources, each read once."""
+
+    def __init__(self):
+        self._props = None
+        self._prop_cache = {}
+        self._comms = None
+        self._cmdlines = {}
+        self._container = None
+        self._kconfig = None
+        self.timed_out = False
+        raw_mode = read_bytes("/run/t70pro/gpu-mode")[0]
+        self.mode = shown((raw_mode or b"").decode(errors="replace")).strip() or "kbase"
+
+    def comm_pids(self):
+        """[(pid, comm)] of every process, reading /proc/PID/comm only."""
+        if self._comms is None:
+            self._comms = []
+            proc_dir, err = safe_rp("/proc")
+            if err:
+                return self._comms
+            try:
+                pids = [p for p in os.listdir(proc_dir) if p.isdigit()]
+            except OSError:
+                pids = []
+            for pid in sorted(pids, key=int):
+                data, _ = read_bytes(f"/proc/{pid}/comm", limit=128, chunk=128)
+                comm = (data or b"").decode(errors="replace").strip()
+                self._comms.append((pid, comm))
+        return self._comms
+
+    def cmdline_argv0(self, pid):
+        """First NUL-terminated word of /proc/PID/cmdline, cached per pid."""
+        if pid not in self._cmdlines:
+            data, _ = read_bytes(f"/proc/{pid}/cmdline", limit=4096, chunk=4096)
+            argv0 = (data or b"").split(b"\0")[0].decode(errors="replace")
+            self._cmdlines[pid] = argv0
+        return self._cmdlines[pid]
+
+    def container_running(self):
+        """True when Android's /system/bin/init is running."""
+        if self._container is None:
+            running = False
+            for pid, comm in self.comm_pids():
+                if comm == "init":
+                    if self.cmdline_argv0(pid) == "/system/bin/init":
+                        running = True
+                        break
+            self._container = running
+        return self._container
+
+    def _getprop_exe(self):
+        if IS_ROOT:
+            exe = "/usr/bin/getprop"
+        else:
+            exe, err = safe_rp("/usr/bin/getprop")
+            if err:
+                return None, err
+        if not os.access(exe, os.X_OK):
+            return None, Read("unreadable", why="no /usr/bin/getprop (libhybris-utils)")
+        return exe, None
+
+    # Android properties: libhybris' getprop lists them as "[name]: [value]".
+    def props(self):
+        if self._props is None:
+            if not self.container_running():
+                self._props = Read("unreadable", why="Android container not running")
+                return self._props
+            exe, err = self._getprop_exe()
+            if err:
+                self._props = err
+                return self._props
+            rc, text, rerr = run_getprop([exe])
+            if rerr:
+                self._props = Read("unreadable", why=rerr)
+                return self._props
+            props = {}
+            for line in text.splitlines():
+                m = re.match(r"\[([^\]]+)\]: \[(.*)$", line)
+                if m:
+                    val = m.group(2)
+                    if val.endswith("]"):
+                        val = val[:-1]
+                    props[m.group(1)] = val
+            if not props:
+                self._props = Read("unreadable",
+                                   why="getprop lists no Android properties (container not running?)")
+            else:
+                self._props = props
+        return self._props
+
+    def prop(self, name):
+        """Read a single named Android property via 'getprop NAME'."""
+        if name in self._prop_cache:
+            return self._prop_cache[name]
+        listing = self.props()
+        if isinstance(listing, Read):
+            return listing
+        exe, err = self._getprop_exe()
+        if err:
+            return err
+        rc, text, rerr = run_getprop([exe, name])
+        if rerr:
+            res = Read("unreadable", why=rerr)
+        elif rc != 0:
+            res = Read("unreadable", why=f"getprop {name} exited {rc}")
+        else:
+            val = text.rstrip("\r\n")
+            res = Read("set", val) if val != "" else Read("unset")
+        self._prop_cache[name] = res
+        return res
+
+    def kconfig(self):
+        if self._kconfig is None:
+            full, err = safe_rp("/proc/config.gz")
+            if err:
+                self._kconfig = err
+                return self._kconfig
+            try:
+                with gzip.open(full, "rt", errors="replace") as f:
+                    text = f.read()
+            except PermissionError:
+                self._kconfig = Read("unreadable", why=root_reason())
+                return self._kconfig
+            except FileNotFoundError:
+                self._kconfig = Read("unreadable", why="this kernel has no /proc/config.gz")
+                return self._kconfig
+            except (OSError, EOFError, zlib.error) as e:
+                self._kconfig = Read("unreadable", why=f"/proc/config.gz: {e}")
+                return self._kconfig
+            options = {}
+            for line in text.splitlines():
+                m = re.match(r"(CONFIG_\w+)=(.*)$", line)
+                if m:
+                    options[m.group(1)] = m.group(2).strip('"')
+                m = re.match(r"# (CONFIG_\w+) is not set", line)
+                if m:
+                    options[m.group(1)] = "n"
+            self._kconfig = options
+        return self._kconfig
+
+
+def names_of(spec):
+    names = spec.get("name", [])
+    return names if isinstance(names, list) else [names]
+
+
+def pattern(spec):
+    return any("*" in n for n in names_of(spec))
+
+
+def any_set(matches, rules, exclude=()):
+    """matches: [(name, value)] -> Read."""
+    ignore = {v.lower() for v in rules.get("ignore", [])}
+    excluded = set(exclude)
+    kept = [(n, v) for n, v in matches
+            if n not in excluded and not identifying(n) and v.lower() not in ignore]
+    if not kept:
+        return Read("unset")
+    return Read("set", ", ".join(f"{n}={v}" for n, v in kept))
+
+
+def read_property(system, spec, rules):
+    if pattern(spec):
+        props = system.props()
+        if isinstance(props, Read):
+            return props
+        matches = [(n, v) for n, v in sorted(props.items()) if v != ""
+                   and any(fnmatch.fnmatchcase(n, p) for p in names_of(spec))]
+        return any_set(matches, rules, spec.get("exclude", ()))
+    return system.prop(names_of(spec)[0])
+
+
+def read_env(system, spec, rules):
+    wanted = spec.get("processes", [])
+    running = []
+    for w in wanted:
+        prefix = w[:15]
+        for pid, comm in system.comm_pids():
+            if comm != prefix:
+                continue
+            argv0 = system.cmdline_argv0(pid)
+            prog = os.path.basename(argv0) if argv0 else ""
+            if not prog or prog == w:
+                running.append((w, pid))
+    if not running:
+        return Read("missing", why="no " + " or ".join(wanted) + " process", owner_missing=True)
+    denied, matches = None, []
+    for want, pid in running:
+        data, err = read_bytes(f"/proc/{pid}/environ", chunk=4096)
+        if err:
+            if err.state == "unreadable":
+                denied = err
+            continue
+        env = {}
+        for item in data.split(b"\0"):
+            name, sep, value = item.decode(errors="replace").partition("=")
+            if sep:
+                env[name] = value
+        for name in names_of(spec):
+            for key in sorted(env):
+                if fnmatch.fnmatchcase(key, name):
+                    matches.append((key, env[key], want))
+    if pattern(spec):
+        read = any_set([(n, v) for n, v, _ in matches], rules, spec.get("exclude", ()))
+        if read.state == "unset" and denied:
+            return denied
+        return read
+    if matches:
+        name, value, want = matches[0]
+        return Read("set", value, why=f"in {want}")
+    return denied or Read("unset")
+
+
+def file_key(text, spec):
+    key, fmt = spec["key"], spec.get("format", "assign")
+    if fmt == "xml":
+        try:
+            tree = ElementTree.fromstring(text)
+        except ElementTree.ParseError as e:
+            return Read("unreadable", why=f"{spec['path']}: {e}")
+        for elem in tree.iter():
+            if elem.get(spec["match"]) == key:
+                value = elem.get(spec["attr"])
+                return Read("unset") if value is None else Read("set", value)
+        return Read("unset")
+    for line in text.splitlines():
+        line = line.strip()
+        if fmt == "line":
+            if line == key:
+                return Read("set", "present")
+            continue
+        if not line or line.startswith("#"):
+            continue
+        if fmt == "yaml":
+            m = re.match(re.escape(key) + r"\s*:\s*(.*)$", line)
+        else:
+            m = re.match(r"(?:export\s+)?" + re.escape(key) + r"\s*=\s*(.*)$", line)
+        if m:
+            value = re.sub(r"\s+#.*$", "", m.group(1)).strip().strip("'\"")
+            return Read("set", value)
+    return Read("unset")
+
+
+def dt_decode(data):
+    if not data:
+        return "present"
+    parts = data.split(b"\0")
+    if data.endswith(b"\0") and all(parts[:-1]) and all(
+            32 <= c < 127 for c in data.replace(b"\0", b"")):
+        return ", ".join(p.decode() for p in parts[:-1])
+    if len(data) % 4 == 0:
+        return " ".join(str(int.from_bytes(data[i:i + 4], "big")) for i in range(0, len(data), 4))
+    return data.hex()
+
+
+def mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return 0
+
+
+def first_path(spec):
+    paths = spec["path"] if isinstance(spec["path"], list) else [spec["path"]]
+    for path in paths:
+        if "*" in path:
+            hits, err = safe_glob(path)
+            if not err and hits:
+                return unrooted(hits[0])
+        elif probe(path) != "missing":
+            return path
+    return paths[0]
+
+
+def text_value(spec, rules, data):
+    text = data.decode(errors="replace")
+    if rules.get("test") == "regex":
+        last = None
+        patterns = rules.get("on", []) + rules.get("off", [])
+        for line in text.splitlines():
+            for pat in patterns:
+                m = re.search(pat, line)
+                if m:
+                    last = m.group(1) if m.lastindex else m.group(0)
+        return Read("set", last) if last is not None else Read("unset")
+    if "extract" in spec:
+        m = re.search(spec["extract"], text)
+        if m:
+            return Read("set", m.group(1))
+    return Read("set", text.strip())
+
+
+def parse_cmdline_tokens(text):
+    """Split /proc/cmdline into tokens respecting double quotes."""
+    tokens, buf, in_quote = [], [], False
+    for ch in text:
+        if ch == '"':
+            in_quote = not in_quote
+        elif ch.isspace() and not in_quote:
+            if buf:
+                tokens.append("".join(buf))
+                buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        tokens.append("".join(buf))
+    return tokens
+
+
+def read_cmdline(spec):
+    """Read a single named key from /proc/cmdline and /proc/bootconfig."""
+    key = spec["key"]
+    matched = None
+    any_present = False
+    denied = None
+    data, err = read_bytes("/proc/cmdline", limit=1 << 18, chunk=4096)
+    if err:
+        if err.state == "unreadable":
+            denied = err
+    else:
+        any_present = True
+        for tok in parse_cmdline_tokens(data.decode(errors="replace")):
+            if tok == key:
+                matched = "present"
+            elif tok.startswith(key + "="):
+                matched = tok[len(key) + 1:]
+    data, err = read_bytes("/proc/bootconfig", limit=1 << 18, chunk=4096)
+    if err:
+        if err.state == "unreadable" and not denied:
+            denied = err
+    else:
+        any_present = True
+        for line in data.decode(errors="replace").splitlines():
+            line = re.sub(r"#.*$", "", line).strip()
+            if not line:
+                continue
+            m = re.match(re.escape(key) + r"\s*=\s*(.*)$", line)
+            if m:
+                matched = m.group(1).strip().strip("'\"")
+            elif line == key:
+                matched = "present"
+    if matched is not None:
+        return Read("set", matched)
+    if not any_present:
+        return denied or Read("missing", why="no /proc/cmdline", owner_missing=True)
+    return Read("unset")
+
+
+def read_dt_helper(node, key):
+    names_raw, err = read_bytes(node + "/helper-name", chunk=4096)
+    if err:
+        return err
+    names = [n.decode(errors="replace") for n in names_raw.split(b"\0")]
+    if key not in names:
+        return Read("unset")
+    index1 = names.index(key)
+    proj_names_raw, proj_err = read_bytes(node + "/helper-name-proj", chunk=4096)
+    if proj_err and proj_err.state == "unreadable":
+        return proj_err
+    if not proj_err and proj_names_raw is not None:
+        proj_names = [n.decode(errors="replace") for n in proj_names_raw.split(b"\0")]
+        if key in proj_names:
+            index2 = proj_names.index(key)
+            proj_vals, err2 = read_bytes(node + "/helper-value-proj", chunk=4096)
+            if err2 and err2.state == "unreadable":
+                return err2
+            if err2 or proj_vals is None or 4 * index2 + 4 > len(proj_vals):
+                return Read("unknown", "(missing helper-value-proj)",
+                            why="helper-value-proj missing or too short")
+            return Read("set", str(int.from_bytes(proj_vals[4 * index2:4 * index2 + 4], "big")))
+    values, err2 = read_bytes(node + "/helper-value", chunk=4096)
+    if err2 and err2.state == "unreadable":
+        return err2
+    if err2 or values is None or 4 * index1 + 4 > len(values):
+        return Read("unknown", "(missing helper-value)",
+                    why="helper-value missing or too short")
+    return Read("set", str(int.from_bytes(values[4 * index1:4 * index1 + 4], "big")))
+
+
+def read_switch(system, spec, rules, entry):
+    kind = spec["kind"]
+    if kind == "android-property":
+        return read_property(system, spec, rules)
+    if kind == "env":
+        return read_env(system, spec, rules)
+    if kind == "cmdline":
+        return read_cmdline(spec)
+    if kind == "build-time":
+        if "owner" in spec:
+            missing = owner_read(spec["owner"])
+            if missing:
+                return missing
+        return Read("set", str(spec["value"]))
+    if kind == "kconfig":
+        options = system.kconfig()
+        if isinstance(options, Read):
+            return options
+        value = options.get(spec["name"])
+        return Read("set", value) if value is not None else Read("unset")
+    if kind == "kthread":
+        if "owner" in spec:
+            missing = owner_read(spec["owner"])
+            if missing:
+                return missing
+        hit = [pid for pid, comm in system.comm_pids() if comm == spec["name"]]
+        return Read("set", "running") if hit else Read("unset")
+    if kind == "module":
+        state = probe(f"/sys/module/{spec['name']}")
+        if state == "denied":
+            return Read("unreadable", why=root_reason())
+        return Read("set", "loaded") if state == "ok" else Read("unset")
+    if kind in ("file", "log"):
+        path = spec["path"]
+        fixed = path.split("*")[0].rsplit("/", 1)[0] or "/"
+        state = probe(fixed)
+        fixed_full, ferr = safe_rp(fixed)
+        if ferr:
+            return ferr
+        if state == "denied" or (state == "ok" and not os.access(fixed_full, os.R_OK | os.X_OK)):
+            return Read("unreadable", why=root_reason())
+        hits, gerr = safe_glob(path)
+        if gerr:
+            return gerr
+        needs_root = spec.get("root", entry.get("root")) and not IS_ROOT
+        if kind == "file":
+            if hits:
+                return Read("set", "present: " + " ".join(unrooted(h) for h in hits[:3]))
+            if needs_root:
+                return Read("unreadable", why=root_reason())
+            return Read("unset")
+        if not hits:
+            if needs_root:
+                return Read("unreadable", why=root_reason())
+            return Read("unknown", "(no log files)", why=f"no {path}")
+        hits.sort(key=mtime)
+        last, denied = Read("unset"), None
+        for hit in hits:
+            data, err = read_bytes(unrooted(hit), chunk=65536)
+            if err:
+                denied = err if err.state == "unreadable" else denied
+                continue
+            read = text_value(spec, rules, data)
+            if read.state == "set":
+                last = read
+        if last.state == "unset" and denied:
+            return denied
+        return last
+    if kind == "devnode":
+        if spec.get("container") and not system.container_running():
+            return Read("unreadable", why="Android container not running")
+        if "owner" in spec:
+            missing = owner_read(spec["owner"])
+            if missing:
+                return missing
+        state = probe(spec["path"])
+        if state == "denied":
+            return Read("unreadable", why=root_reason())
+        return Read("set", "present") if state == "ok" else Read("unset")
+    if kind == "file-contains":
+        data, err = read_bytes(spec["path"], limit=1 << 26, chunk=65536)
+        if err:
+            return Read("missing", why=f"no {spec['path']}", owner_missing=True) if err.state == "unset" else err
+        return Read("set", "listed") if spec["needle"].encode() in data else Read("unset")
+    if kind == "file-key":
+        path = spec["path"]
+        if "*" in path:
+            fixed = path.split("*")[0].rsplit("/", 1)[0] or "/"
+            state = probe(fixed)
+            fixed_full, ferr = safe_rp(fixed)
+            if ferr:
+                return ferr
+            if state == "denied" or (state == "ok" and not os.access(fixed_full, os.R_OK | os.X_OK)):
+                return Read("unreadable", why=root_reason())
+            hits, gerr = safe_glob(path)
+            if gerr:
+                return gerr
+            if not hits:
+                if spec.get("root", entry.get("root")) and not IS_ROOT and state == "ok":
+                    # Check whether any subdir inside fixed is unreadable.
+                    try:
+                        for sub in os.listdir(fixed_full):
+                            sub_path = os.path.join(fixed_full, sub)
+                            if os.path.isdir(sub_path) and not os.access(sub_path, os.R_OK | os.X_OK):
+                                return Read("unreadable", why=root_reason())
+                    except PermissionError:
+                        return Read("unreadable", why=root_reason())
+                    except OSError:
+                        pass
+                return Read("missing", why=f"no {path}", owner_missing=True)
+            denied = None
+            for hit in hits:
+                data, err = read_bytes(unrooted(hit), limit=1 << 25, chunk=65536)
+                if err:
+                    if err.state == "unreadable" and not denied:
+                        denied = err
+                    continue
+                res = file_key(data.decode(errors="replace"), spec)
+                if res.state == "set":
+                    return res
+                if res.state == "unreadable" and not denied:
+                    denied = res
+            return denied or Read("unset")
+        data, err = read_bytes(path, limit=1 << 25, chunk=65536)
+        if err:
+            return Read("missing", why=f"no {path}", owner_missing=True) if err.state == "unset" else err
+        return file_key(data.decode(errors="replace"), spec)
+    if kind in ("dt-property", "dt-helper", "dt-status"):
+        node = spec["path"] if kind != "dt-property" else spec["path"].rsplit("/", 1)[0]
+        missing = owner_read(node, "device tree node " + node[len(DT_ROOT):])
+        if missing:
+            return missing
+        if kind == "dt-property":
+            data, err = read_bytes(spec["path"], chunk=4096)
+            return err or Read("set", dt_decode(data))
+        if kind == "dt-status":
+            data, err = read_bytes(node + "/status", chunk=4096)
+            if err and err.state != "unset":
+                return err
+            return Read("set", dt_decode(data).strip() if data else "okay")
+        return read_dt_helper(node, spec["key"])
+    if kind == "dt-compatible":
+        top, err = safe_rp(DT_ROOT)
+        if err:
+            return err
+        if probe(DT_ROOT) != "ok":
+            return Read("missing", why="no device tree", owner_missing=True)
+        for here, dirs, files in os.walk(top):
+            dirs.sort()
+            if ROOT_REAL and not within_root(os.path.realpath(here)):
+                dirs[:] = []
+                continue
+            if "compatible" in files:
+                data = read_bytes(unrooted(os.path.join(here, "compatible")), chunk=4096)[0] or b""
+                if spec["name"].encode() in data.split(b"\0"):
+                    node_path = unrooted(here)[len(DT_ROOT):]
+                    if "property" in spec:
+                        pdata, perr = read_bytes(unrooted(os.path.join(here, spec["property"])), chunk=4096)
+                        if perr:
+                            return perr
+                        return Read("set", dt_decode(pdata), why=node_path)
+                    status, serr = read_bytes(unrooted(os.path.join(here, "status")), chunk=4096)
+                    if serr and serr.state != "unset":
+                        return serr
+                    value = dt_decode(status).strip() if status else "okay"
+                    return Read("set", value, why=node_path)
+        return Read("unset")
+    if kind in ("module-param", "sysfs", "procfs", "debugfs"):
+        path = first_path(spec)
+        owner = spec.get("owner")
+        if owner is None:
+            if "*" in path:
+                owner = path.split("*")[0].rsplit("/", 1)[0] or "/"
+            elif kind == "module-param":
+                owner = "/".join(path.split("/")[:4])
+            else:
+                owner = path.rsplit("/", 1)[0]
+        missing = owner_read(owner)
+        if missing:
+            return missing
+        if "*" in path:
+            return Read("missing", why=f"no {path}", owner_missing=False)
+        if spec.get("exists"):
+            state = probe(path)
+            if state == "denied":
+                return Read("unreadable", why=root_reason())
+            if state == "ok":
+                return Read("set", "present")
+            return Read("missing", why=f"no {path}", owner_missing=False)
+        data, err = read_bytes(path, chunk=4096)
+        if err:
+            if err.state == "unset":
+                return Read("missing", why=f"no {path}", owner_missing=False)
+            return err
+        return text_value(spec, rules, data)
+    return Read("unreadable", why=f"unknown kind {kind}")
+
+
+# ------------------------------------------------------------------ verdicts
+
+def decide(rules, value):
+    test = rules.get("test")
+    other = rules.get("other", "UNKNOWN")
+    if test in ("present", "any-set"):
+        return "ON"
+    if test == "regex":
+        if any(re.search(p, value) for p in rules.get("on", [])):
+            return "ON"
+        if any(re.search(p, value) for p in rules.get("off", [])):
+            return "OFF"
+        return other
+    v = value.strip()
+    if test == "nonzero":
+        for base in (0, 10):
+            try:
+                return "ON" if int(v, base) else "OFF"
+            except ValueError:
+                pass
+        return other
+    if test == "bracket":
+        m = re.search(r"\[([^\]]*)\]", v)
+        v = m.group(1).strip() if m else v
+    v = v.lower()
+    if v in (x.lower() for x in rules.get("on", [])):
+        return "ON"
+    if v in (x.lower() for x in rules.get("off", [])):
+        return "OFF"
+    return other
+
+
+def label(spec):
+    if "sources" in spec:
+        sep = {"any": " or ", "all": " and "}.get(spec.get("combine", "first"), " > ")
+        return sep.join(label(s) for s in spec["sources"])
+    kind = spec["kind"]
+    if kind == "env":
+        return " ".join(names_of(spec)) + " (environment of " + ", ".join(spec["processes"]) + ")"
+    if kind in ("android-property", "kconfig"):
+        return " ".join(names_of(spec))
+    if kind == "cmdline":
+        return f"cmdline {spec['key']}"
+    if kind == "build-time":
+        return spec["name"]
+    if kind == "module":
+        return f"module {spec['name']}"
+    if kind == "kthread":
+        return f"kernel thread {spec['name']}"
+    if kind == "dt-compatible":
+        base = f"device tree node compatible with {spec['name']}"
+        return f"{base} ({spec['property']})" if "property" in spec else base
+    path = spec["path"][0] if isinstance(spec["path"], list) else spec["path"]
+    if kind.startswith("dt-"):
+        path = "dt " + (path[len(DT_ROOT):] or "/")
+        if kind == "dt-status":
+            path += "/status"
+    if kind == "file-key":
+        return f"{path} {spec['key']}"
+    if kind == "dt-helper":
+        return f"{path} helper {spec['key']}"
+    if kind == "file-contains":
+        return f"{path} has {spec['needle']}"
+    return path
+
+
+def short_label(spec):
+    """A source of several, as the value names it."""
+    if "sources" in spec:
+        return short_label(spec["sources"][-1])
+    kind = spec["kind"]
+    if kind in ("env", "android-property", "kconfig"):
+        return " ".join(names_of(spec))
+    if kind == "file-key":
+        return f"{spec['key']} in {os.path.basename(spec['path'])}"
+    if kind == "dt-property":
+        parts = spec["path"].split("/")
+        return "/".join(parts[-2:]) if len(parts) >= 2 else spec["path"]
+    if kind in ("sysfs", "procfs", "debugfs", "module-param"):
+        p = spec["path"][0] if isinstance(spec["path"], list) else spec["path"]
+        parts = p.split("/")
+        return "/".join(parts[-2:]) if len(parts) >= 2 else p
+    return label(spec)
+
+
+def format_why(verdict, raw_value, why, entry):
+    if why.startswith("/"):
+        why = "node " + why
+    if not why and raw_value is not None:
+        vmap = entry.get("value_why", {})
+        if isinstance(vmap, dict):
+            why = vmap.get(raw_value.strip().lower(), "")
+    if verdict == "ABSENT" and not why:
+        why = entry.get("absent", "")
+    if verdict == "UNKNOWN" and not why:
+        why = entry.get("other_why", "")
+    return why
+
+
+def missing_reason(missing_reads, entry):
+    """Use the owner-missing reason directly; use entry['absent'] only when the
+    owner is present and only the switch is absent."""
+    if any(not r.owner_missing for r in missing_reads):
+        return entry.get("absent") or missing_reads[0].why
+    return missing_reads[0].why
+
+
+def is_ignored_value(rules, value):
+    if rules.get("test") == "any-set":
+        return False
+    ignore = {v.lower() for v in rules.get("ignore", [])}
+    return bool(ignore) and value.strip().lower() in ignore
+
+
+def eval_group(system, sources, base_rules, entry, combine="first"):
+    """Evaluate a list of sources (or nested source groups) according to combine.
+    Returns (verdict, value, why, was_set, owner_missing)."""
+    if combine == "first":
+        unreadable, missing = None, []
+        for spec in sources:
+            if "sources" in spec:
+                sub_combine = spec.get("combine", "first")
+                sub_rules = dict(base_rules, **{k: spec[k] for k in RULE_KEYS if k in spec})
+                v, val, w, was_set, om = eval_group(system, spec["sources"], sub_rules, entry, sub_combine)
+                if was_set or v == "UNKNOWN":
+                    if unreadable:
+                        return ("UNREADABLE", "(not read)",
+                                f"{unreadable.why} for {unreadable.label}, which comes first", False, False)
+                    return v, val, w, was_set, False
+                if v == "UNREADABLE":
+                    if not unreadable:
+                        unreadable = Read("unreadable", why=w)
+                        unreadable.label = label(spec)
+                elif v == "ABSENT":
+                    missing.append(Read("missing", why=w, owner_missing=om))
+                continue
+            rules = dict(base_rules, **{k: spec[k] for k in RULE_KEYS if k in spec})
+            read = read_switch(system, spec, rules, entry)
+            if read.state == "set":
+                if is_ignored_value(rules, read.value):
+                    continue
+                if unreadable:
+                    return ("UNREADABLE", "(not read)",
+                            f"{unreadable.why} for {unreadable.label}, which comes first", False, False)
+                verdict = decide(rules, read.value)
+                value = f"{read.value} ({short_label(spec)})" if len(sources) > 1 else read.value
+                why = format_why(verdict, read.value, read.why, entry)
+                return verdict, value, why, True, False
+            if read.state == "unknown":
+                if unreadable:
+                    return ("UNREADABLE", "(not read)",
+                            f"{unreadable.why} for {unreadable.label}, which comes first", False, False)
+                return "UNKNOWN", read.value or "(unknown)", read.why, True, False
+            if read.state == "unreadable":
+                if not unreadable:
+                    unreadable = read
+                    unreadable.label = label(spec)
+            elif read.state == "missing":
+                missing.append(read)
+        if unreadable:
+            return "UNREADABLE", "(not read)", unreadable.why, False, False
+        if len(missing) == len(sources):
+            all_owner = all(r.owner_missing for r in missing)
+            return "ABSENT", "(not there)", missing_reason(missing, entry), False, all_owner
+        verdict = entry.get("unset", "OFF")
+        why = ""
+        if verdict == "ABSENT":
+            why = entry.get("absent", "")
+        elif verdict == "UNKNOWN":
+            why = entry.get("unset_why") or entry.get("other_why", "")
+        return verdict, "(not set)", why, False, False
+
+    if combine == "any":
+        unreadable, missing, non_on, unknowns = None, [], [], []
+        for spec in sources:
+            rules = dict(base_rules, **{k: spec[k] for k in RULE_KEYS if k in spec})
+            read = read_switch(system, spec, rules, entry)
+            if read.state == "set":
+                if is_ignored_value(rules, read.value):
+                    continue
+                verdict = decide(rules, read.value)
+                lbl = short_label(spec)
+                val = f"{read.value} ({lbl})" if len(sources) > 1 else read.value
+                why = format_why(verdict, read.value, read.why, entry)
+                if verdict == "ON":
+                    return "ON", val, why, True, False
+                non_on.append((verdict, val, why))
+            elif read.state == "unknown":
+                unknowns.append(read)
+            elif read.state == "unreadable":
+                if not unreadable:
+                    unreadable = read
+            elif read.state == "missing":
+                missing.append(read)
+        if unreadable:
+            return "UNREADABLE", "(not read)", unreadable.why, False, False
+        if len(missing) == len(sources):
+            all_owner = all(r.owner_missing for r in missing)
+            return "ABSENT", "(not there)", missing_reason(missing, entry), False, all_owner
+        if non_on:
+            verdict = "OFF" if any(v == "OFF" for v, _, _ in non_on) else non_on[0][0]
+            return verdict, ", ".join(val for _, val, _ in non_on), non_on[0][2], True, False
+        if unknowns:
+            return "UNKNOWN", unknowns[0].value or "(unknown)", unknowns[0].why, True, False
+        verdict = entry.get("unset", "OFF")
+        why = ""
+        if verdict == "ABSENT":
+            why = entry.get("absent", "")
+        elif verdict == "UNKNOWN":
+            why = entry.get("unset_why") or entry.get("other_why", "")
+        return verdict, "(not set)", why, False, False
+
+    # combine == "all"
+    outcomes = []
+    for spec in sources:
+        lbl = short_label(spec)
+        if "sources" in spec:
+            sub_combine = spec.get("combine", "first")
+            sub_rules = dict(base_rules, **{k: spec[k] for k in RULE_KEYS if k in spec})
+            v, val, w, was_set, om = eval_group(system, spec["sources"], sub_rules, entry, sub_combine)
+            outcomes.append((v, val, w, lbl, was_set, om))
+        else:
+            rules = dict(base_rules, **{k: spec[k] for k in RULE_KEYS if k in spec})
+            v, val, w, was_set, om = eval_group(system, [spec], rules, entry, "first")
+            outcomes.append((v, val, w, lbl, was_set, om))
+    for v, val, w, lbl, _, _ in outcomes:
+        if v == "UNREADABLE":
+            return "UNREADABLE", "(not read)", w, False, False
+    if all(v == "ABSENT" for v, _, _, _, _, _ in outcomes):
+        missing = [Read("missing", why=w, owner_missing=om) for _, _, w, _, _, om in outcomes]
+        all_owner = all(r.owner_missing for r in missing)
+        return "ABSENT", "(not there)", missing_reason(missing, entry), False, all_owner
+    verdicts = {v for v, _, _, _, _, _ in outcomes}
+    any_set = any(was_set for _, _, _, _, was_set, _ in outcomes)
+    if verdicts == {"ON"}:
+        val = ", ".join(f"{val} ({lbl})" for _, val, _, lbl, _, _ in outcomes)
+        return "ON", val, "", any_set, False
+    if verdicts == {"OFF"}:
+        val = "(not set)" if not any_set else ", ".join(
+            f"{val} ({lbl})" for _, val, _, lbl, _, _ in outcomes)
+        return "OFF", val, "", any_set, False
+    detail = "; ".join(f"{lbl}={val} ({v})" for v, val, _, lbl, _, _ in outcomes)
+    val = ", ".join(f"{val} ({lbl})" for _, val, _, lbl, _, _ in outcomes)
+    return "UNKNOWN", val, f"sources differ: {detail}", any_set, False
+
+
+def spec_uses_getprop(spec):
+    if "sources" in spec:
+        return any(spec_uses_getprop(s) for s in spec["sources"])
+    return spec.get("kind") == "android-property"
+
+
+def run_with_timeout(system, fn, timeout):
+    """Run fn() in a daemon thread with a deadline so stuck reads do not hang."""
+    box = {}
+
+    def target():
+        try:
+            box["result"] = fn()
+        except Exception as e:
+            box["error"] = e
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(timeout=timeout)
+    if thread.is_alive():
+        system.timed_out = True
+        return None, Read("unreadable", why=f"no answer in {timeout} s")
+    if "error" in box:
+        err = box["error"]
+        return None, Read("unreadable", why=f"reader error: {type(err).__name__}: {err}")
+    return box["result"], None
+
+
+def evaluate(system, entry, all_entries=None, cache=None):
+    """The report line of an entry, as a dict."""
+    if cache is not None and entry["id"] in cache:
+        return cache[entry["id"]]
+    sources = entry.get("sources") or [entry["switch"]]
+    combine = entry.get("combine", "first")
+    sep = {"any": " or ", "all": " and "}.get(combine, " > ")
+    labels = [label(s) for s in sources]
+    result = {"id": entry["id"], "area": entry["area"], "function": entry["function"],
+              "switch": sep.join(labels), "root": entry.get("root", False),
+              "stock": entry.get("stock", "")}
+    if entry.get("turn_on"):
+        result["turn_on"] = entry["turn_on"]
+    if entry.get("risk"):
+        result["risk"] = entry["risk"]
+
+    def done(verdict, value, why=""):
+        result.update(verdict=verdict, value=shown(value), why=sanitize(why))
+        if cache is not None:
+            cache[entry["id"]] = result
+        return result
+
+    mode = entry.get("mode", "any")
+    if mode != "any" and mode != system.mode:
+        return done("UNREADABLE", "(not read)", f"{mode} mode only; this boot runs {system.mode}")
+    base = {k: entry[k] for k in RULE_KEYS if k in entry}
+    timeout = (GETPROP_TIMEOUT + 3) if any(spec_uses_getprop(s) for s in sources) else ENTRY_TIMEOUT
+    outcome, err = run_with_timeout(
+        system, lambda: eval_group(system, sources, base, entry, combine), timeout)
+    if err:
+        return done("UNREADABLE", "(not read)", err.why)
+    verdict, value, why, was_set, _ = outcome
+
+    req_id = entry.get("requires")
+    if req_id and verdict not in ("UNREADABLE", "ABSENT") and all_entries and req_id in all_entries:
+        req_res = evaluate(system, all_entries[req_id], all_entries, cache)
+        if req_res["verdict"] != "ON":
+            effective = entry.get("unset", "OFF")
+            if verdict != effective or was_set:
+                why = entry.get("requires_why") or f"ignored while {req_id} is off"
+            verdict = effective
+
+    return done(verdict, value, why)
+
+
+# -------------------------------------------------------------------- report
+
+def iter_leaf_specs(sources):
+    for spec in sources:
+        if isinstance(spec, dict) and "sources" in spec:
+            yield from iter_leaf_specs(spec["sources"])
+        else:
+            yield spec
+
+
+def check_regex(pattern_text, entry_id, field, need_group=False):
+    if not isinstance(pattern_text, str):
+        raise ValueError(f"{entry_id}: {field} must be a string")
+    try:
+        compiled = re.compile(pattern_text)
+    except re.error as e:
+        raise ValueError(f"{entry_id}: invalid {field} regex {pattern_text!r}: {e}")
+    if need_group and compiled.groups < 1:
+        raise ValueError(f"{entry_id}: {field} regex {pattern_text!r} has no matching group")
+
+
+def validate_rules(obj, entry_id, inherited_test=None):
+    for field in ("unset", "other"):
+        if field in obj and obj[field] not in VERDICTS:
+            raise ValueError(f"{entry_id}: {field} {obj[field]} is not a verdict")
+    test = obj.get("test", inherited_test)
+    if "test" in obj and obj["test"] not in TESTS:
+        raise ValueError(f"{entry_id}: unknown test {obj['test']}")
+    for field in ("on", "off", "ignore"):
+        if field in obj:
+            val = obj[field]
+            if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+                raise ValueError(f"{entry_id}: {field} must be a list of strings")
+            if test == "regex" and field in ("on", "off"):
+                for pat in val:
+                    check_regex(pat, entry_id, field)
+
+
+def validate_spec(spec, entry_id, inherited_test=None):
+    if not isinstance(spec, dict):
+        raise ValueError(f"{entry_id}: switch spec must be an object")
+    validate_rules(spec, entry_id, inherited_test)
+    if "sources" in spec:
+        if not isinstance(spec["sources"], list) or not spec["sources"]:
+            raise ValueError(f"{entry_id}: nested sources must be a non-empty list")
+        if "combine" in spec and spec["combine"] not in COMBINES:
+            raise ValueError(f"{entry_id}: unknown combine {spec['combine']}")
+        for child in spec["sources"]:
+            validate_spec(child, entry_id, spec.get("test", inherited_test))
+        return
+    kind = spec.get("kind")
+    if kind not in KINDS:
+        raise ValueError(f"{entry_id}: unknown kind {kind}")
+    if "owner" in spec and not is_valid_system_path(spec["owner"]):
+        raise ValueError(f"{entry_id}: invalid owner path {spec['owner']!r}")
+    if "exclude" in spec:
+        ex = spec["exclude"]
+        if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
+            raise ValueError(f"{entry_id}: exclude must be a list of strings")
+    if "extract" in spec:
+        check_regex(spec["extract"], entry_id, "extract", need_group=True)
+
+    def req_str(field):
+        if not isinstance(spec.get(field), str) or not spec[field]:
+            raise ValueError(f"{entry_id}: {kind} requires string {field}")
+
+    def req_path(allow_list=False):
+        p = spec.get("path")
+        paths = p if (allow_list and isinstance(p, list)) else [p]
+        if not paths or not all(is_valid_system_path(x) for x in paths):
+            raise ValueError(f"{entry_id}: {kind} requires valid absolute path(s)")
+
+    if kind == "android-property":
+        n = spec.get("name")
+        ns = n if isinstance(n, list) else [n]
+        if not ns or not all(isinstance(x, str) and x for x in ns):
+            raise ValueError(f"{entry_id}: android-property requires name")
+    elif kind == "env":
+        n = spec.get("name")
+        ns = n if isinstance(n, list) else [n]
+        if not ns or not all(isinstance(x, str) and x for x in ns):
+            raise ValueError(f"{entry_id}: env requires name")
+        procs = spec.get("processes")
+        if not isinstance(procs, list) or not procs or not all(isinstance(x, str) and x for x in procs):
+            raise ValueError(f"{entry_id}: env requires processes list")
+    elif kind == "file-key":
+        req_path(allow_list=False)
+        req_str("key")
+        fmt = spec.get("format", "assign")
+        if fmt not in FILE_KEY_FORMATS:
+            raise ValueError(f"{entry_id}: unknown file-key format {fmt}")
+        if fmt == "xml":
+            req_str("match")
+            req_str("attr")
+    elif kind in ("file", "log", "devnode", "dt-property", "dt-status"):
+        req_path(allow_list=False)
+    elif kind == "file-contains":
+        req_path(allow_list=False)
+        req_str("needle")
+    elif kind == "dt-helper":
+        req_path(allow_list=False)
+        req_str("key")
+    elif kind == "dt-compatible":
+        req_str("name")
+        if "property" in spec:
+            req_str("property")
+    elif kind in ("module-param", "sysfs", "procfs", "debugfs"):
+        req_path(allow_list=True)
+    elif kind in ("module", "kconfig", "kthread"):
+        req_str("name")
+    elif kind == "cmdline":
+        req_str("key")
+    elif kind == "build-time":
+        req_str("name")
+        if "value" not in spec or not isinstance(spec["value"], str):
+            raise ValueError(f"{entry_id}: build-time requires string value")
+
+
+def collect_identifying_tokens(entry, sources):
+    """Return (names, paths_with_kinds) to check against identifying/forbidden rules."""
+    names = [entry["id"]]
+    for field in ("on", "off"):
+        names += entry.get(field, [])
+    paths = []
+    for spec in iter_leaf_specs(sources):
+        kind = spec["kind"]
+        names += names_of(spec)
+        for field in ("key", "property", "needle", "extract"):
+            val = spec.get(field)
+            if isinstance(val, str):
+                names.append(val)
+        for field in ("on", "off"):
+            names += spec.get(field, [])
+        for field in ("path", "owner"):
+            val = spec.get(field)
+            vals = val if isinstance(val, list) else ([val] if val else [])
+            for p in vals:
+                names.append(p)
+                paths.append((p, kind))
+    return names, paths
+
+
+def load_table(path):
+    with open(path, encoding="utf-8") as f:
+        table = json.load(f)
+    if not isinstance(table, dict):
+        raise ValueError("table top level must be an object")
+    areas = table.get("areas", {})
+    if not isinstance(areas, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in areas.items()):
+        raise ValueError("table areas must be an object of strings")
+    raw_entries = table.get("entries", [])
+    if not isinstance(raw_entries, list):
+        raise ValueError("table entries must be a list")
+    entries, refused, seen_ids = [], [], set()
+    for entry in raw_entries:
+        if not isinstance(entry, dict):
+            raise ValueError("each entry must be an object")
+        for field in ("id", "area", "function"):
+            if not isinstance(entry.get(field), str) or not entry[field]:
+                raise ValueError(f"an entry without {field}: {entry.get('id', entry)}")
+        eid = entry["id"]
+        if eid in seen_ids:
+            raise ValueError(f"duplicate entry id {eid}")
+        seen_ids.add(eid)
+        if "mode" in entry and entry["mode"] not in MODES:
+            raise ValueError(f"{eid}: unknown mode {entry['mode']}")
+        if "combine" in entry and entry["combine"] not in COMBINES:
+            raise ValueError(f"{eid}: unknown combine {entry['combine']}")
+        if "requires" in entry and not isinstance(entry["requires"], str):
+            raise ValueError(f"{eid}: requires must be a string")
+        has_switch = "switch" in entry
+        has_sources = "sources" in entry
+        if has_switch == has_sources:
+            raise ValueError(f"{eid}: must have either switch or sources")
+        sources = entry["sources"] if has_sources else [entry["switch"]]
+        if not isinstance(sources, list) or not sources:
+            raise ValueError(f"{eid}: sources must be a non-empty list")
+        validate_rules(entry, eid)
+        for spec in sources:
+            validate_spec(spec, eid, entry.get("test"))
+        names, paths = collect_identifying_tokens(entry, sources)
+        if any(identifying(n) for n in names) or any(is_forbidden_path(p, k) for p, k in paths):
+            refused.append(eid)
+            continue
+        entries.append(entry)
+    return table, entries, refused
+
+
+def text_line(r):
+    line = f"{r['verdict']:<10} {r['id']}: {r['function']} | {r['switch']} = {r['value']}"
+    if r["verdict"] == "OFF" and r.get("turn_on"):
+        if r.get("why"):
+            line += f" | {r['why']}"
+        line += f" | to turn on: {r['turn_on']}"
+        if r.get("risk"):
+            line += f" (risk: {r['risk']})"
+    elif r["verdict"] == "UNKNOWN":
+        line += f" | {r['why'] or 'not in the table rules'}"
+    elif r.get("why"):
+        line += f" | {r['why']}"
+    return line
+
+
+def write_report_atomic(path, text, create_dir=False):
+    """Write report text to a temp file in the target directory, fsync it,
+    replace path and fsync the directory."""
+    abs_path = os.path.abspath(path)
+    directory = os.path.dirname(abs_path)
+    if create_dir:
+        os.makedirs(directory, exist_ok=True)
+    tmp_path = os.path.join(directory, f".{os.path.basename(abs_path)}.tmp.{os.getpid()}")
+    fd = None
+    try:
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
+            fd = None
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, abs_path)
+    except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(errors="replace")
+    if IS_ROOT and ROOT:
+        print("t70pro-switches: T70PRO_SWITCHES_ROOT is not allowed as root", file=sys.stderr)
+        return 1
+    parser = argparse.ArgumentParser(
+        prog="t70pro-switches", add_help=False,
+        usage="t70pro-switches [AREA | ID] [--off] [--json] [--save | --output FILE] [--areas] [--table FILE]")
+    parser.add_argument("select", nargs="?")
+    parser.add_argument("--off", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    save_group = parser.add_mutually_exclusive_group()
+    save_group.add_argument("--save", action="store_true")
+    save_group.add_argument("--output", metavar="FILE")
+    parser.add_argument("--areas", action="store_true")
+    parser.add_argument("--table", default=TABLE)
+    parser.add_argument("-h", "--help", action="store_true")
+    args = parser.parse_args()
+    if args.help:
+        print(__doc__.strip())
+        return 0
+    try:
+        table, entries, refused = load_table(args.table)
+    except (OSError, ValueError) as e:
+        print(f"t70pro-switches: cannot read the table {args.table}: {e}", file=sys.stderr)
+        return 1
+    areas = table.get("areas", {})
+    if args.areas:
+        for area, about in areas.items():
+            n = sum(1 for e in entries if e["area"] == area)
+            print(f"{area:<12} {n:3}  {about}")
+        return 0
+    all_entries = {e["id"]: e for e in entries}
+    if args.select:
+        chosen = [e for e in entries if args.select in (e["area"], e["id"])]
+        if not chosen:
+            print(f"t70pro-switches: no area or entry {args.select} (--areas lists the areas)",
+                  file=sys.stderr)
+            return 2
+        entries = chosen
+
+    system = System()
+    cache = {}
+    results = [evaluate(system, e, all_entries, cache) for e in entries]
+    counts = {v: sum(1 for r in results if r["verdict"] == v) for v in VERDICTS}
+    need_root = sum(1 for r in results if r["verdict"] == "UNREADABLE" and "needs root" in r["why"])
+    shown_results = [r for r in results if r["verdict"] == "OFF"] if args.off else results
+
+    if args.json:
+        text = json.dumps({"mode": system.mode, "root": IS_ROOT, "counts": counts,
+                           "need_root": need_root, "refused": refused,
+                           "entries": shown_results}, indent=1, ensure_ascii=False) + "\n"
+    else:
+        lines = [f"t70pro-switches: {len(results)} entries"
+                 f"{' in ' + args.select if args.select else ''}, GPU mode {system.mode}, "
+                 f"{'root' if IS_ROOT else 'ordinary user'}"]
+        area = None
+        for r in shown_results:
+            if r["area"] != area:
+                area = r["area"]
+                lines.append(f"== {area}: {areas.get(area, '')}")
+            lines.append(text_line(r))
+        lines.append("counts: " + ", ".join(f"{v} {counts[v]}" for v in VERDICTS))
+        if need_root and not IS_ROOT:
+            lines.append(f"{need_root} entries need root: sudo t70pro-switches")
+        if refused:
+            lines.append("refused (names of device-unique values): " + ", ".join(refused))
+        text = "\n".join(lines) + "\n"
+
+    if args.save or args.output is not None:
+        if args.save:
+            now = datetime.datetime.now()
+            rel = f"{LOG_DIR}/switches-{now:%Y%m%d-%H%M%S}.{'json' if args.json else 'txt'}"
+            save_path = rp(rel)
+            shown_path = rel
+            create_dir = True
+        else:
+            save_path = args.output
+            shown_path = args.output
+            create_dir = False
+        try:
+            write_report_atomic(save_path, text, create_dir=create_dir)
+        except OSError as e:
+            print(f"t70pro-switches: cannot write {shown_path}: {e.strerror}"
+                  + ("; run it with sudo or give --output FILE" if args.save and not IS_ROOT else ""),
+                  file=sys.stderr)
+            return 1
+        print(f"saved: {shown_path}", file=sys.stderr)
+
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
+    if system.timed_out:
+        sys.stderr.flush()
+        os._exit(0)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

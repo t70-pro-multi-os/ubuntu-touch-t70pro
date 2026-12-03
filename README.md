@@ -31,6 +31,7 @@ at run time.
 | `tests/qemu-recovery.sh` | The recovery flashing the system under QEMU |
 | `tests/qemu-ged-ge.sh` | `ged_ge`, the kernel module behind Android's buffer allocator in the panfrost GPU mode, under QEMU: `/proc/ged` as MediaTek's user space uses it, and never loaded with `ged` |
 | `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
+| `tests/switches/` | `t70pro-switches` on a fake root with stock values: `python3 -B -m unittest discover -s tests/switches -v` |
 
 Nothing proprietary is kept here or used to build. The module lists are the
 stock configuration as text; the modules themselves come from the Kleaf
@@ -289,6 +290,17 @@ with a copy of the stock V1.08 `super` (simg2img of the firmware's
 `super.img`), lets the recovery's fastbootd take `fastboot flash system_a
 out/system.img` over TCP, and checks that every other logical partition
 keeps its extents and contents and that `system_a` holds the system.
+
+`t70pro-switches` lists, on the tablet, the functions of the stock graphics
+stack and of the board's drivers whose code is there and which a switch turns
+on or off (Android properties, configuration files, environment variables,
+device tree properties, module parameters, sysfs, procfs and debugfs files,
+kernel command-line parameters, kernel options), with the live value and a
+verdict: ON, OFF (with how to turn it on), ABSENT, UNREADABLE or UNKNOWN. The
+table is `overlay/system/usr/share/t70pro/switches.json`. `t70pro-switches
+--off` shows only what is off, `sudo t70pro-switches` also reads what needs
+root, `--save` keeps the report in `/var/log/t70pro/`, and `--output FILE`
+writes it to `FILE`. It only reads.
 
 Bugs on the Android side (the HALs) show in neither the journal nor
 `dmesg` after the fact: journald does not read the kernel log here and
