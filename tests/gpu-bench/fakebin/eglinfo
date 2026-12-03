@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A stand-in for eglinfo -B for the kit's tests.
+cat << 'END'
+Wayland platform:
+EGL API version: 1.5
+EGL vendor string: Mesa Project
+EGL version string: 1.5
+OpenGL ES profile vendor: Mesa
+OpenGL ES profile renderer: Mali-G57 MC2 (Panfrost)
+OpenGL ES profile version: OpenGL ES 3.1 Mesa 25.2.3
+END

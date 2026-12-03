@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A stand-in for vulkaninfo --summary for the kit's tests.
+cat << 'END'
+==========
+VULKANINFO
+==========
+Devices:
+========
+GPU0:
+	apiVersion         = 1.4.318
+	driverVersion      = 25.2.3
+	vendorID           = 0x13b5
+	deviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+	deviceName         = Mali-G57 MC2
+END

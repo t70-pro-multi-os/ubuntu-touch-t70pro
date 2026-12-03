@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Twelve scenes of glmark2's default list, one or two of each kind of work
+# (geometry, texturing, lighting, full-screen filters, blending, buffer
+# uploads, vertex and fragment heavy scenes), in the default list's order.
+# Every line is spelled exactly as in glmark2-default.txt, so a scene has the
+# same key in both lists.
+build:use-vbo=true
+texture:texture-filter=linear
+shading:shading=phong
+bump:bump-render=normals
+effect2d:kernel=1,1,1,1,1;1,1,1,1,1;1,1,1,1,1;
+pulsar:quads=5:texture=false:light=false
+desktop:windows=4:effect=blur:blur-radius=5:passes=1:separable=true
+desktop:windows=4:effect=shadow
+buffer:update-fraction=0.5:update-dispersion=0.9:columns=200:update-method=map:interleave=true
+jellyfish
+terrain
+refract

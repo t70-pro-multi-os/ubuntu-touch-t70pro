@@ -1,0 +1,136 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A stand-in for systemctl for the kit's tests.
+
+  show -p MainPID --value UNIT   the pid the fake systemd-run noted, 0 when none
+  show-environment               $T70_BENCH_ROOT/fake/session-env, else a few
+                                 variables a session has
+  show 'GLOB' -p KEY ...         one block per line of fake/units.txt of the
+                                 scope (system, or user with --user):
+                                 "<scope> <unit> <NRestarts> <ActiveEnter µs>"
+  stop, kill UNIT|GLOB ...       SIGTERM to the processes of every matching unit
+  stop, kill, reset-failed, is-active
+                                 succeed; the arguments go to fake/systemctl.log
+"""
+import fnmatch
+import os
+import signal
+import sys
+
+ROOT = os.environ.get("T70_BENCH_ROOT", "").rstrip("/")
+DEFAULT_ENV = ["HOME=/home/phablet", "LANG=C.UTF-8", "PATH=/usr/local/bin:/usr/bin:/bin",
+               "WAYLAND_DISPLAY=wayland-0", "XDG_SESSION_TYPE=wayland", "QT_QPA_PLATFORM=wayland"]
+
+
+def fake(*parts):
+    return os.path.join(ROOT, "fake", *parts)
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def log(args):
+    if not ROOT:
+        return
+    os.makedirs(fake(), exist_ok=True)
+    with open(fake("systemctl.log"), "a", encoding="utf-8") as f:
+        f.write(" ".join(args) + "\n")
+
+
+def unit_pids():
+    out = {}
+    try:
+        names = os.listdir(fake("unit-pids"))
+    except OSError:
+        return out
+    for name in names:
+        try:
+            out[name] = int((read(fake("unit-pids", name)) or "0").strip() or 0)
+        except ValueError:
+            continue
+    return out
+
+
+def stop(pid):
+    """SIGTERM to the unit's processes: its main pid's process group when the
+    pid leads one (the launcher starts each unit in a session of its own),
+    as systemd ends every process of a unit's cgroup."""
+    try:
+        if os.getpgid(pid) == pid:
+            os.killpg(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def main(argv):
+    user = "--user" in argv
+    args = [a for a in argv if a not in ("--user", "--system", "--no-pager", "--quiet", "-q")]
+    if not args:
+        return 1
+    verb, rest = args[0], args[1:]
+    if verb == "show-environment":
+        text = read(fake("session-env"))
+        sys.stdout.write(text if text is not None else "\n".join(DEFAULT_ENV) + "\n")
+        return 0
+    if verb == "show":
+        props, units, value = [], [], False
+        i = 0
+        while i < len(rest):
+            a = rest[i]
+            if a in ("-p", "--property"):
+                props.extend(rest[i + 1].split(","))
+                i += 2
+                continue
+            if a.startswith("--property="):
+                props.extend(a.split("=", 1)[1].split(","))
+            elif a == "--value":
+                value = True
+            elif not a.startswith("-"):
+                units.append(a)
+            i += 1
+        if props == ["MainPID"]:
+            pids = unit_pids()
+            for u in units or [""]:
+                pid = pids.get(u if u.endswith(".service") else u + ".service", 0)
+                print(pid if value else "MainPID=%d" % pid)
+            return 0
+        scope = "user" if user else "system"
+        blocks = []
+        for line in (read(fake("units.txt")) or "").splitlines():
+            parts = line.split()
+            if len(parts) != 4 or parts[0] != scope:
+                continue
+            _, unit, restarts, entered = parts
+            if units and not any(fnmatch.fnmatch(unit, u) for u in units):
+                continue
+            values = {"Id": unit, "NRestarts": restarts, "ActiveEnterTimestampMonotonic": entered,
+                      "ActiveState": "active"}
+            blocks.append("\n".join((values.get(p, "") if value else "%s=%s" % (p, values.get(p, "")))
+                                    for p in (props or list(values))))
+        sys.stdout.write("\n\n".join(blocks) + ("\n" if blocks else ""))
+        return 0
+    if verb in ("stop", "kill", "reset-failed", "is-active"):
+        log(argv)
+        if verb in ("stop", "kill"):
+            pids = unit_pids()
+            for pattern in rest:
+                if pattern.startswith("-"):
+                    continue
+                pattern = pattern if pattern.endswith(".service") or "*" in pattern else pattern + ".service"
+                for name, pid in pids.items():
+                    if pid > 1 and fnmatch.fnmatch(name, pattern):
+                        stop(pid)
+        return 0
+    sys.stderr.write("systemctl (test stand-in): %s is not available\n" % verb)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

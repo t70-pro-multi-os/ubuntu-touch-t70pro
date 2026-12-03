@@ -31,6 +31,7 @@ at run time.
 | `tests/qemu-recovery.sh` | The recovery flashing the system under QEMU |
 | `tests/qemu-ged-ge.sh` | `ged_ge`, the kernel module behind Android's buffer allocator in the panfrost GPU mode, under QEMU: `/proc/ged` as MediaTek's user space uses it, and never loaded with `ged` |
 | `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
+| `tests/gpu-bench/` | Tests of the GPU benchmark kit (`t70pro-gpu-bench`): `run-tests.sh` runs it against fake roots of both graphics stacks with fake programs; `vm-check.sh` runs it against the real benchmark programs in the Lomiri VM |
 
 Nothing proprietary is kept here or used to build. The module lists are the
 stock configuration as text; the modules themselves come from the Kleaf
@@ -289,6 +290,18 @@ with a copy of the stock V1.08 `super` (simg2img of the firmware's
 `super.img`), lets the recovery's fastbootd take `fastboot flash system_a
 out/system.img` over TCP, and checks that every other logical partition
 keeps its extents and contents and that `system_a` holds the system.
+
+`t70pro-gpu-bench` measures the two graphics stacks like for like: the
+same glmark2 and vkmark runs, with the same options, render target and CPU
+and DRAM settings, under ARM's driver (mode H) and under panfrost and Mesa
+(mode K), at the shipped clocks and with the GPU held at the same frequency.
+Every step records its GPU clock, temperatures, the shell's and other
+processes' load and the kernel log, and a result whose conditions were not
+met is kept but set aside. A round is three boots of the tablet, as root:
+`t70pro-gpu-bench run --new-round` in mode H, `t70pro-gpu-bench run` in mode
+K, and `t70pro-gpu-bench run` in mode H again; `t70pro-gpu-bench compare`
+then writes the report (`t70pro-gpu-bench --help` has the rest).
+`sh tests/gpu-bench/run-tests.sh` tests the kit on any Linux machine.
 
 Bugs on the Android side (the HALs) show in neither the journal nor
 `dmesg` after the fact: journald does not read the kernel log here and

@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A stand-in for vkcube for the kit's tests: it names its GPU as the real
+# one does and draws for 0.6 s, its pid in fake/gpu-busy meanwhile.
+root=${T70_BENCH_ROOT:-}
+echo "Selected WSI platform: display"
+echo "Selected GPU 0: Mali-G57 MC2, type: IntegratedGpu"
+[ -n "$root" ] && [ -d "$root/fake" ] && echo $$ > "$root/fake/gpu-busy"
+sleep 0.6
+[ -n "$root" ] && rm -f "$root/fake/gpu-busy"
+exit 0

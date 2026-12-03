@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A stand-in for glmark2-es2-drm for the kit's tests: the same program as
+# the fake glmark2-es2-wayland, told that it is the DRM flavour (a surface
+# of the panel's size when no size is given). exec keeps the pid, which the
+# launcher and the fake kernel follow.
+exec python3 -B "$(dirname "$0")/glmark2-es2-wayland" --fake-flavour drm "$@"

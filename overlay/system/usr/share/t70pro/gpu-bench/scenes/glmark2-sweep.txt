@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The two scenes of glmark2's default list whose cost is fragment work on the
+# whole target (a 5x5 convolution and a separable blur): their frame rate
+# follows the GPU clock, which is what a clock sweep needs.
+effect2d:kernel=1,1,1,1,1;1,1,1,1,1;1,1,1,1,1;
+desktop:windows=4:effect=blur:blur-radius=5:passes=1:separable=true

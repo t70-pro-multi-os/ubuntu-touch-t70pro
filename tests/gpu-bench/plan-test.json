@@ -1,0 +1,40 @@
+{
+ "schema": 1,
+ "name": "test",
+ "user": "auto",
+ "uclamp_min": 410,
+ "sampler": {"period_s": 0.2, "sync_s": 0.5, "units_every_s": 1},
+ "readback_wait_s": 0.3,
+ "attempts_max": 3,
+ "limit_extra_s": 2,
+ "stats": {"margin": 0.98, "scene_floor": 0.95, "bracket_tolerance": 0.01, "min_valid": 2, "require_h_top": false, "vk_equal_trust": true, "wsi_effect_min": 0.01, "indirect_shell_ok": true},
+ "gates": {"idle_window_s": 0.3, "idle_total_max": 0.5, "idle_big_core_min_idle": 0.5, "idle_wait_max_s": 3, "heat_delta_c": 3, "heat_wait_max_s": 1, "cpu_zone_regex": "^cpu_(big|little)", "restart_quiet_s": 1, "cross_boot_temp_c": 3, "cross_boot_wait_max_s": 1},
+ "void_rules": {"clock_share_min": 0.99, "clock_measured_tolerance": 0.01, "shell_gpu_share_max": 0.005, "shell_jobs_per_s_max": 4.0, "shell_cpu_share_max": 0.03, "panel_fb_changes_max": 1, "other_gpu_share_max": 0.005, "other_gpu_jobs_per_s_max": 4.0, "other_cpu_share_max": 0.06, "release_temp_c": 85, "gpu_cooling_regex": "(?i)gpu|mali|devfreq", "cpu_cooling_regex": "(?i)cpu", "gpu_limiter_regex": "(?i)therm|batt|pbm|oc"},
+ "kernel_patterns": {"interest": "(?i)panfrost|13000000\\.gpu|mali|kbase|gpufreq|\\bged\\b|mfg|t70pro-gpu-bench", "gpu_error": "(?i)fault|timeout|timed out|job .*fail|reset", "safe_point": "MFGPLL is at|divided down"},
+ "expected": {"software": "(?i)llvmpipe|softpipe|swiftshader|lavapipe|swrast", "H": {"gles": "^(?!.*Panfrost)Mali-G57", "vulkan": "^Wrapper\\(Mali-G57"}, "K": {"gles": "^Mali-G57.*\\(Panfrost\\)", "vulkan": "^(?!Wrapper)Mali-G57"}, "X": {"gles": ".", "vulkan": "."}},
+ "preflight": {"battery_min_percent": 80, "must_be_absent": ["/run/t70pro/perf-max"], "must_not_match": [{"argv": ["waydroid", "status"], "pattern": "Session:\\s*RUNNING", "message": "the Waydroid session is running"}]},
+ "pin_methods": {"H": {"pin": ["fix", "ged"], "top": ["ged_floor", "fix"]}, "K": {"pin": ["devfreq"], "top": ["devfreq_floor"]}},
+ "wsi_env": {"shipped": {}, "equal": {"MESA_VK_WSI_DEBUG": "sw,linear"}},
+ "conditions": {
+  "A": {"title": "as shipped", "gpu": {"mode": "as_is"}, "cpu_floor": false, "dram_floor": false, "k_profiling": 1, "h_job_trace": 1},
+  "B": {"title": "equal clock 921 MHz", "gpu": {"mode": "pin", "mhz": 921}, "cpu_floor": true, "dram_floor": true, "k_profiling": 1, "h_job_trace": 1}
+ },
+ "workloads": {
+  "gl": {"kind": "glmark2", "binary": "glmark2-es2-wayland", "size": "800x600", "scenes": "glmark2-sweep", "duration_s": 0.2, "preroll": "shading:shading=phong", "preroll_s": 0.2, "offscreen": true, "context": "session", "timeout_s": 30, "judged": true, "est_s": 2},
+  "vk": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "800x600", "scenes": "vkmark-sweep", "duration_s": 0.2, "preroll": "shading:shading=phong", "preroll_s": 0.2, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "equal", "offscreen": true, "context": "session", "timeout_s": 30, "judged": true, "est_s": 2},
+  "kmscube": {"kind": "kmscube", "frames": 60, "context": "system", "offscreen": false, "timeout_s": 20, "judged": false, "est_s": 2},
+  "vkcube": {"kind": "vkcube", "frames": 30, "context": "system", "offscreen": false, "timeout_s": 20, "judged": false, "est_s": 2}
+ },
+ "order": ["H1", "K1", "H2"],
+ "boots": {
+  "H1": {"mode": "H", "blocks": [{"condition": "A", "items": [["gl", 2], ["vk", 2]]}, {"condition": "B", "items": [["gl", 2]]}]},
+  "K1": {"mode": "K", "blocks": [{"condition": "A", "items": [["gl", 2], ["vk", 2]]}, {"condition": "B", "items": [["gl", 2]]}]},
+  "H2": {"mode": "H", "blocks": [{"condition": "A", "items": [["gl", 2], ["vk", 2]]}, {"condition": "B", "items": [["gl", 2]]}]},
+  "KT": {"mode": "K", "session": "headless", "blocks": [{"condition": "A", "items": [["kmscube", 1], ["vkcube", 1]]}]}
+ },
+ "comparisons": [
+  {"name": "as-shipped", "kind": "cross", "role": "verdict", "h": ["H1", "A"], "k": ["K1", "A"], "bracket": {"first": ["H1", "A"], "second": ["H2", "A"]}},
+  {"name": "equal-clock", "kind": "cross", "role": "beside", "h": ["H1", "B"], "k": ["K1", "B"], "bracket": {"first": ["H1", "B"], "second": ["H2", "B"]}},
+  {"name": "k-clock-gl", "kind": "within", "a": ["K1", "B", "gl"], "b": ["K1", "A", "gl"]}
+ ]
+}

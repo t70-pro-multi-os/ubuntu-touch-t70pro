@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The two scenes of vkmark's default list whose cost is fragment work on the
+# whole target: their frame rate follows the GPU clock, which is what a clock
+# sweep needs.
+effect2d:kernel=blur
+desktop

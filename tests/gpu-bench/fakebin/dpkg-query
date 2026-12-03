@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A stand-in for dpkg-query -W for the kit's tests: every package named is
+# installed in a test version.
+[ "${1:-}" = -W ] || { echo "dpkg-query: only -W" >&2; exit 2; }
+shift
+for p in "$@"; do
+    printf '%s\t%s\n' "$p" "0.0-test1"
+done

@@ -49,6 +49,8 @@
 #   glmark2-es2-wayland              the same GLES benchmark under Lomiri in
 #                                    both GPU modes (--off-screen), to compare
 #                                    the two drivers
+#   wayland-utils (wayland-info)     the Wayland globals a session offers, which
+#                                    the GPU benchmark kit's inventory records
 #   mesa-vulkan-panvk-v9             PanVK, Vulkan on the Mali-G57 in graphics
 #                                    mode K (host/build-debs.sh); its manifest is
 #                                    outside the loader's search path and only
@@ -90,7 +92,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64
     swapspace
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
-    libdrm-tests drm-info
+    libdrm-tests drm-info wayland-utils
     mesa-vulkan-panvk-v9
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"

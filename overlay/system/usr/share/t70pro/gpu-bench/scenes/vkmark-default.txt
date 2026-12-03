@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# vkmark's own default list, in the program's order: what the program runs
+# when no benchmark is named. One scene per line as vkmark takes it after -b;
+# the duration is added by the kit. The line is the scene's key in every
+# record and report.
+vertex:device-local=true
+vertex:device-local=false
+texture:anisotropy=0
+texture:anisotropy=16
+shading:shading=gouraud
+shading:shading=blinn-phong-inf
+shading:shading=phong
+shading:shading=cel
+effect2d:kernel=edge
+effect2d:kernel=blur
+desktop
+cube
+clear

@@ -1,0 +1,338 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A stand-in for glmark2 (glmark2-es2-wayland; glmark2-es2-drm runs this
+with --fake-flavour drm) for the kit's tests.
+
+It takes the options of the real program that the kit uses, refuses any
+other, and prints what glmark2 prints, in its format and with its flush
+behaviour: the header with GL_VENDOR, GL_RENDERER, GL_VERSION, Surface
+Config and Surface Size; per benchmark "[scene] options:" written and
+flushed when the scene starts, the rest of the line (FPS, FrameTime with
+three decimals, CPU times, shader compilation time, or " Unsupported")
+written when it ends; the score last. While scenes run its pid is in
+$T70_BENCH_ROOT/fake/gpu-busy, so the fake kernel counts GPU time for it.
+
+$T70_BENCH_ROOT/fake/scenario.json steers it: renderer, fps, noise and
+seed, fps_follows_clock, scene_time_s, hang, fail, unsupported_scene,
+swap_interval_fails. The frame rate of a scene is the scenario's rate
+times a fixed factor of the scene's key, so scenes differ from each other
+and a scene has the same rate in every run.
+
+"once": {"glmark2": {"after": n, "renderer": {...}, "fps_factor": f,
+"clock": "unpinned"}} changes a single run: the one after the next n runs.
+The entry counts down with every run and is removed from scenario.json by
+the run it changes, so a test places one bad run at a known step of a
+round. "clock": "unpinned" marks the run in fake/gpu-busy, and the fake
+kernel then lets the GPU clock leave its pin while that run draws.
+"""
+import json
+import math
+import os
+import random
+import signal
+import sys
+import time
+import zlib
+
+PROGRAM = "glmark2"
+VERSION = "2023.01"
+ROOT = os.environ.get("T70_BENCH_ROOT", "").rstrip("/")
+RULE = "=" * 55
+
+RENDERERS = {"H": ("ARM", "Mali-G57 MC2", "OpenGL ES 3.2 v1.r49p0-01eac0.mali"),
+             "K": ("Mesa", "Mali-G57 MC2 (Panfrost)", "OpenGL ES 3.1 Mesa 25.2.3"),
+             "X": ("Mesa", "llvmpipe (LLVM 19.1.7, 128 bits)", "OpenGL ES 3.2 Mesa 25.2.3")}
+VALUED = {"-b", "--benchmark", "-f", "--benchmark-file", "-s", "--size", "--frame-end",
+          "--swap-mode", "--visual-config", "--results", "--results-file", "--data-path",
+          "--winsys-options", "--fake-flavour"}
+FLAGS = {"--off-screen", "--fullscreen", "--reuse-context", "--run-forever", "--annotate",
+         "--validate", "--show-all-options", "-d", "--debug"}
+
+
+def system(path):
+    return ROOT + path
+
+
+def fake(name):
+    return os.path.join(ROOT, "fake", name) if ROOT else None
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, TypeError):
+        return None
+
+
+def scenario():
+    text = read(fake("scenario.json"))
+    try:
+        return json.loads(text) if text else {}
+    except ValueError:
+        return {}
+
+
+def stack():
+    forced = os.environ.get("T70_BENCH_STACK")
+    if forced in ("H", "K", "X"):
+        return forced
+    if not ROOT:
+        return "H"
+    return "K" if (read(system("/run/t70pro/gfx-mode")) or "").strip() == "kms" else "H"
+
+
+def clock_factor(which):
+    """Current over top frequency of the fake root's GPU clock."""
+    try:
+        if which == "K":
+            for d in sorted(os.listdir(system("/sys/class/devfreq"))):
+                base = system("/sys/class/devfreq/" + d)
+                table = read(base + "/available_frequencies")
+                cur = read(base + "/cur_freq")
+                if table and cur:
+                    return float(cur) / max(float(x) for x in table.split())
+            return 1.0
+        rows = read(system("/proc/gpufreqv2/gpu_working_opp_table")) or ""
+        top = None
+        for line in rows.splitlines():
+            if "freq:" in line:
+                top = float(line.split("freq:")[1].split(",")[0])
+                break
+        cur = (read(system("/sys/kernel/ged/hal/current_freqency")) or "").split()
+        if top and len(cur) >= 2:
+            return float(cur[1]) / top
+    except (OSError, ValueError, IndexError):
+        pass
+    return 1.0
+
+
+def take_once(scen, program):
+    """The scenario's change for this run of the program, or {}.
+
+    Counts the entry's "after" down, or removes the entry when it is this
+    run's; scenario.json is replaced whole, so the fake kernel never reads
+    half of it.
+    """
+    entry = (scen.get("once") or {}).get(program)
+    path = fake("scenario.json")
+    if not isinstance(entry, dict) or not path:
+        return {}
+    after = int(entry.get("after") or 0)
+    if after > 0:
+        entry["after"] = after - 1
+        change = {}
+    else:
+        del scen["once"][program]
+        change = entry
+    tmp = path + ".once.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(scen, f)
+        os.replace(tmp, path)
+    except OSError:
+        return {}
+    return change
+
+
+def run_index():
+    """A number that grows with every run under one fake root."""
+    path = fake("fake-runs")
+    if not path:
+        return 0
+    try:
+        n = int(read(path) or "0") + 1
+        with open(path, "w") as f:
+            f.write("%d\n" % n)
+        return n
+    except (OSError, ValueError):
+        return 0
+
+
+class Busy:
+    """The pid in fake/gpu-busy while scenes run."""
+
+    def __init__(self, unpinned=False):
+        self.path = fake("gpu-busy")
+        self.unpinned = unpinned
+
+    def start(self):
+        if self.path:
+            try:
+                with open(self.path, "w") as f:
+                    f.write("%d%s\n" % (os.getpid(), " unpinned" if self.unpinned else ""))
+            except OSError:
+                self.path = None
+
+    def stop(self):
+        if self.path and (read(self.path) or "").split()[:1] == [str(os.getpid())]:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
+
+
+def usage(message):
+    sys.stderr.write("Error: %s\n" % message)
+    sys.exit(1)
+
+
+def parse_args(argv):
+    opts = {"benchmarks": [], "size": None, "flags": set(), "results": "fps",
+            "frame_end": "default", "visual": None, "flavour": "wayland"}
+    i = 0
+    while i < len(argv):
+        arg, value = argv[i], None
+        if arg.startswith("--") and "=" in arg:
+            arg, value = arg.split("=", 1)
+        if arg in VALUED:
+            if value is None:
+                i += 1
+                if i >= len(argv):
+                    usage("option %s needs a value" % arg)
+                value = argv[i]
+            if arg in ("-b", "--benchmark"):
+                opts["benchmarks"].append(value)
+            elif arg in ("-f", "--benchmark-file"):
+                text = read(value)
+                if text is None:
+                    usage("cannot read benchmark file %s" % value)
+                opts["benchmarks"] += [l.strip() for l in text.splitlines() if l.strip()]
+            elif arg in ("-s", "--size"):
+                opts["size"] = value
+            elif arg == "--results":
+                opts["results"] = value
+            elif arg == "--frame-end":
+                opts["frame_end"] = value
+            elif arg == "--visual-config":
+                opts["visual"] = value
+            elif arg == "--fake-flavour":
+                opts["flavour"] = value
+        elif arg in FLAGS:
+            opts["flags"].add(arg)
+        else:
+            usage("unrecognized option '%s'" % arg)
+        i += 1
+    return opts
+
+
+def surface_config(visual):
+    cfg = {"buffer": 1, "red": 1, "green": 1, "blue": 1, "alpha": 1, "depth": 1, "stencil": 0,
+           "samples": 0}
+    names = {"r": "red", "g": "green", "b": "blue", "a": "alpha", "d": "depth", "s": "stencil",
+             "buf": "buffer", "ms": "samples"}
+    for part in (visual or "").split(":"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            cfg[names.get(k, k)] = int(v)
+    return "buf=%d r=%d g=%d b=%d a=%d depth=%d stencil=%d samples=%d" % (
+        cfg["buffer"], cfg["red"], cfg["green"], cfg["blue"], cfg["alpha"], cfg["depth"],
+        cfg["stencil"], cfg["samples"])
+
+
+def describe(bench):
+    """(name, printed options, key): the key is the description without
+    its duration, as the kit's scene lists spell it."""
+    parts = bench.split(":")
+    name, options = parts[0], []
+    for p in parts[1:]:
+        if "=" in p:
+            options.append(tuple(p.split("=", 1)))
+    title = ":".join("%s=%s" % kv for kv in sorted(options)) or "<default>"
+    key = ":".join([name] + ["%s=%s" % kv for kv in options if kv[0] != "duration"])
+    return name, title, key
+
+
+def out(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def main():
+    opts = parse_args(sys.argv[1:])
+    scen = scenario()
+    once = take_once(scen, PROGRAM)
+    which = stack()
+    renderer = dict(zip(("vendor", "renderer", "version"), RENDERERS[which]))
+    given = dict(scen.get("renderer") or {})
+    given.update(once.get("renderer") or {})
+    if given.get("gles"):
+        renderer["renderer"] = given["gles"]
+    if given.get("gles_vendor"):
+        renderer["vendor"] = given["gles_vendor"]
+    if opts["size"]:
+        size = opts["size"] + (" windowed" if "--fullscreen" not in opts["flags"] else " fullscreen")
+    elif opts["flavour"] == "drm":
+        size = "2240x1400 fullscreen"
+    else:
+        size = "800x600 windowed"
+
+    busy = Busy(unpinned=once.get("clock") == "unpinned")
+
+    def stop(signum, frame):
+        busy.stop()
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    rng = random.Random("%s-%d" % (scen["seed"], run_index())) if "seed" in scen else random.Random()
+    try:
+        out("%s\n    %s %s\n%s\n" % (RULE, PROGRAM, VERSION, RULE))
+        if scen.get("swap_interval_fails"):
+            out("** Failed to set swap interval. Results may be bounded above by refresh rate.\n")
+        out("    OpenGL Information\n"
+            "    GL_VENDOR:      %s\n    GL_RENDERER:    %s\n    GL_VERSION:     %s\n"
+            "    Surface Config: %s\n    Surface Size:   %s\n%s\n"
+            % (renderer["vendor"], renderer["renderer"], renderer["version"],
+               surface_config(opts["visual"]), size, RULE))
+        names = (PROGRAM, "glmark2-es2-" + opts["flavour"])
+        if scen.get("fail") in names:
+            sys.stderr.write("Error: main: Could not initialize canvas\n")
+            return 1
+        if scen.get("hang") in names:
+            busy.start()
+            while True:
+                time.sleep(3600)
+        busy.start()
+        results = set(opts["results"].split(":"))
+        base_fps = float((scen.get("fps") or {}).get("glmark2", 300.0)) * float(once.get("fps_factor", 1.0))
+        noise = float(scen.get("noise") or 0.0)
+        scene_time = float(scen.get("scene_time_s", 0.2))
+        benchmarks = opts["benchmarks"] or ["build:use-vbo=false"]
+        scores = []
+        for bench in benchmarks:
+            name, title, key = describe(bench)
+            out("[%s] %s:" % (name, title))
+            if key == scen.get("unsupported_scene"):
+                time.sleep(min(scene_time, 0.05))
+                out(" Unsupported\n")
+                continue
+            time.sleep(scene_time)
+            fps = base_fps * (0.5 + (zlib.crc32(key.encode()) % 100) / 100.0)
+            if scen.get("fps_follows_clock"):
+                fps *= clock_factor(which)
+            if noise:
+                fps *= max(0.05, rng.gauss(1.0, noise))
+            frame_ms = 1000.0 / fps
+            line = ""
+            if "fps" in results:
+                line += " FPS: %d FrameTime: %.3f ms" % (math.ceil(fps), frame_ms)
+            if "cpu" in results:
+                if "fps" not in results:
+                    line += " FrameTime: %.3f ms" % frame_ms
+                line += " (User: %.3f ms, System: %.3f ms) CpuBusy: %d%%" % (
+                    frame_ms * 0.3, frame_ms * 0.1, 12)
+            if "shader" in results:
+                line += " ShaderCompTime: %.3f ms" % 4.25
+            out(line + "\n")
+            scores.append(int(fps))
+        busy.stop()
+        score = int(sum(scores) / len(scores)) if scores else 0
+        out("%s\n                                  %s Score: %d \n%s\n" % (RULE, PROGRAM, score, RULE))
+        return 0
+    finally:
+        busy.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# A stand-in for systemd-run for the kit's tests. It drops the options of
+# the real program, notes its own pid as the main pid of --unit=NAME in
+# $T70_BENCH_ROOT/fake/unit-pids/NAME.service (which the fake systemctl
+# reports and stops), applies --setenv and execs the command, so that the
+# pid it noted stays the program's.
+set -u
+unit=
+while [ $# -gt 0 ]; do
+    case $1 in
+    --unit=*) unit=${1#--unit=} ;;
+    --unit) shift; unit=$1 ;;
+    --setenv=*) export "${1#--setenv=}" ;;
+    -E | --setenv) shift; export "$1" ;;
+    -p | --property | --description | --slice | -u | --uid | -g | --gid | --working-directory) shift ;;
+    --) shift; break ;;
+    -*) ;;
+    *) break ;;
+    esac
+    shift
+done
+[ $# -gt 0 ] || { echo "systemd-run: no command" >&2; exit 1; }
+if [ -n "$unit" ] && [ -n "${T70_BENCH_ROOT:-}" ]; then
+    case $unit in *.service) ;; *) unit=$unit.service ;; esac
+    mkdir -p "$T70_BENCH_ROOT/fake/unit-pids"
+    echo $$ > "$T70_BENCH_ROOT/fake/unit-pids/$unit"
+fi
+exec "$@"

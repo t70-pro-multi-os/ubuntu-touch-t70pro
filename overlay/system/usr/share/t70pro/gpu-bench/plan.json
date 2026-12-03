@@ -1,0 +1,80 @@
+{
+ "schema": 1,
+ "name": "parity",
+ "user": "auto",
+ "uclamp_min": 410,
+ "sampler": {"period_s": 1.0, "sync_s": 5.0, "units_every_s": 10},
+ "readback_wait_s": 0.5,
+ "attempts_max": 3,
+ "stats": {"margin": 0.98, "scene_floor": 0.95, "bracket_tolerance": 0.01, "instrument_tolerance": 0.005, "min_valid": 3, "require_h_top": true, "vk_equal_trust": false, "wsi_effect_min": 0.01, "indirect_shell_ok": true},
+ "gates": {"idle_window_s": 15, "idle_total_max": 0.05, "idle_big_core_min_idle": 0.95, "idle_wait_max_s": 120, "heat_delta_c": 3, "heat_wait_max_s": 180, "cpu_zone_regex": "^cpu_(big|little)", "restart_quiet_s": 60, "cross_boot_temp_c": 3, "cross_boot_wait_max_s": 600},
+ "void_rules": {"clock_share_min": 0.99, "clock_measured_tolerance": 0.01, "shell_gpu_share_max": 0.005, "shell_jobs_per_s_max": 4.0, "shell_cpu_share_max": 0.03, "panel_fb_changes_max": 1, "panel_fb_changes_per_min_max": 2.0, "other_gpu_share_max": 0.005, "other_gpu_jobs_per_s_max": 4.0, "other_cpu_share_max": 0.06, "floor_tolerance": 0.01, "release_temp_c": 85, "release_temp_fix_c": 80, "gpu_cooling_regex": "(?i)gpu|mali|devfreq", "cpu_cooling_regex": "(?i)cpu", "gpu_limiter_regex": "(?i)therm|batt|pbm|oc"},
+ "kernel_patterns": {"interest": "(?i)panfrost|13000000\\.gpu|mali|kbase|gpufreq|\\bged\\b|mfg|t70pro-gpu-bench", "gpu_error": "(?i)fault|timeout|timed out|job .*fail|reset", "safe_point": "MFGPLL is at|divided down"},
+ "expected": {"software": "(?i)llvmpipe|softpipe|swiftshader|lavapipe|swrast", "H": {"gles": "^(?!.*Panfrost)Mali-G57", "vulkan": "^Wrapper\\(Mali-G57"}, "K": {"gles": "^Mali-G57.*\\(Panfrost\\)", "vulkan": "^(?!Wrapper)Mali-G57"}, "X": {"gles": ".", "vulkan": "."}},
+ "preflight": {"battery_min_percent": 80, "must_be_absent": ["/run/t70pro/perf-max"], "must_not_match": [{"argv": ["waydroid", "status"], "pattern": "Session:\\s*RUNNING", "message": "the Waydroid session is running"}]},
+ "pin_methods": {"H": {"pin": ["fix", "ged"], "top": ["ged_floor", "fix"]}, "K": {"pin": ["devfreq"], "top": ["devfreq_floor"]}},
+ "wsi_env": {"shipped": {}, "equal": {"MESA_VK_WSI_DEBUG": "sw,linear"}},
+ "conditions": {
+  "A": {"title": "as shipped", "gpu": {"mode": "as_is"}, "cpu_floor": false, "dram_floor": false, "k_profiling": 1, "h_job_trace": 1},
+  "AT": {"title": "H held at its top frequency", "gpu": {"mode": "top"}, "cpu_floor": false, "dram_floor": false, "k_profiling": 1, "h_job_trace": 1},
+  "B": {"title": "equal clock 921 MHz", "gpu": {"mode": "pin", "mhz": 921}, "cpu_floor": true, "dram_floor": true, "k_profiling": 1, "h_job_trace": 1},
+  "BN": {"title": "equal clock 921 MHz, GPU instruments off", "gpu": {"mode": "pin", "mhz": 921}, "cpu_floor": true, "dram_floor": true, "k_profiling": 0, "h_job_trace": 0},
+  "S700": {"title": "clock sweep 700 MHz", "gpu": {"mode": "pin", "mhz": 700}, "cpu_floor": true, "dram_floor": true, "k_profiling": 1, "h_job_trace": 1},
+  "S390": {"title": "clock sweep 390 MHz", "gpu": {"mode": "pin", "mhz": 390}, "cpu_floor": true, "dram_floor": true, "k_profiling": 1, "h_job_trace": 1}
+ },
+ "workloads": {
+  "gl-2240": {"kind": "glmark2", "binary": "glmark2-es2-wayland", "size": "2240x1400", "scenes": "glmark2-subset", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "offscreen": true, "context": "session", "timeout_s": 300, "judged": true, "est_s": 85},
+  "gl-2240-full": {"kind": "glmark2", "binary": "glmark2-es2-wayland", "size": "2240x1400", "scenes": "glmark2-default", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "offscreen": true, "context": "session", "timeout_s": 600, "judged": true, "est_s": 220},
+  "gl-800": {"kind": "glmark2", "binary": "glmark2-es2-wayland", "size": "800x600", "scenes": "glmark2-subset", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "offscreen": true, "context": "session", "timeout_s": 300, "judged": false, "est_s": 85},
+  "gl-sweep": {"kind": "glmark2", "binary": "glmark2-es2-wayland", "size": "2240x1400", "scenes": "glmark2-sweep", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "offscreen": true, "context": "session", "timeout_s": 120, "judged": false, "est_s": 20},
+  "vk-2240-shipped": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "2240x1400", "scenes": "vkmark-default", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "shipped", "offscreen": true, "context": "session", "timeout_s": 300, "judged": false, "est_s": 85},
+  "vk-2240-equal": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "2240x1400", "scenes": "vkmark-default", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "equal", "offscreen": true, "context": "session", "timeout_s": 300, "judged": true, "est_s": 85},
+  "vk-800-shipped": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "800x600", "scenes": "vkmark-default", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "shipped", "offscreen": true, "context": "session", "timeout_s": 300, "judged": false, "est_s": 85},
+  "vk-800-equal": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "800x600", "scenes": "vkmark-default", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "equal", "offscreen": true, "context": "session", "timeout_s": 300, "judged": false, "est_s": 85},
+  "vk-sweep": {"kind": "vkmark", "binary": "vkmark", "winsys": "headless", "size": "2240x1400", "scenes": "vkmark-sweep", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "equal", "offscreen": true, "context": "session", "timeout_s": 120, "judged": false, "est_s": 20},
+  "kmscube": {"kind": "kmscube", "frames": 600, "context": "system", "offscreen": false, "timeout_s": 120, "judged": false, "est_s": 15},
+  "gl-drm-offscreen": {"kind": "glmark2", "binary": "glmark2-es2-drm", "size": "2240x1400", "scenes": "glmark2-subset", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "offscreen": true, "context": "system", "timeout_s": 300, "judged": false, "est_s": 85},
+  "gl-drm": {"kind": "glmark2", "binary": "glmark2-es2-drm", "scenes": "glmark2-subset", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "offscreen": false, "context": "system", "timeout_s": 300, "judged": false, "est_s": 85},
+  "vk-kms": {"kind": "vkmark", "binary": "vkmark", "winsys": "kms", "size": "2240x1400", "scenes": "vkmark-default", "duration_s": 5.0, "preroll": "shading:shading=phong", "preroll_s": 3.0, "present": "mailbox", "pixel_format": "B8G8R8A8_SRGB", "wsi": "shipped", "offscreen": false, "context": "system", "timeout_s": 300, "judged": false, "est_s": 85},
+  "vkcube": {"kind": "vkcube", "frames": 300, "context": "system", "offscreen": false, "timeout_s": 60, "judged": false, "est_s": 10}
+ },
+ "order": ["H1", "K1", "H2"],
+ "boots": {
+  "H1": {"mode": "H", "blocks": [
+    {"condition": "A", "items": [["gl-2240", 5], ["gl-2240-full", 5], ["vk-2240-shipped", 5], ["vk-2240-equal", 5], ["gl-800", 3], ["vk-800-shipped", 3], ["vk-800-equal", 3]]},
+    {"condition": "AT", "items": [["gl-2240", 5], ["gl-2240-full", 5], ["vk-2240-equal", 5], ["gl-800", 3]]},
+    {"condition": "B", "items": [["gl-2240", 5], ["vk-2240-equal", 5], ["gl-800", 3], ["vk-800-equal", 3], ["gl-sweep", 1], ["vk-sweep", 1]]},
+    {"condition": "BN", "items": [["gl-800", 3], ["vk-2240-equal", 3], ["vk-800-equal", 3]]},
+    {"condition": "S700", "items": [["gl-sweep", 1], ["vk-sweep", 1]]},
+    {"condition": "S390", "items": [["gl-sweep", 1], ["vk-sweep", 1]]}
+  ]},
+  "K1": {"mode": "K", "blocks": [
+    {"condition": "A", "items": [["gl-2240", 5], ["gl-2240-full", 5], ["vk-2240-shipped", 5], ["vk-2240-equal", 5], ["gl-800", 3], ["vk-800-shipped", 3], ["vk-800-equal", 3]]},
+    {"condition": "B", "items": [["gl-2240", 5], ["vk-2240-equal", 5], ["gl-800", 3], ["vk-800-equal", 3], ["gl-sweep", 1], ["vk-sweep", 1]]},
+    {"condition": "BN", "items": [["gl-800", 3], ["vk-2240-equal", 3]]},
+    {"condition": "S700", "items": [["gl-sweep", 1], ["vk-sweep", 1]]},
+    {"condition": "S390", "items": [["gl-sweep", 1], ["vk-sweep", 1]]}
+  ]},
+  "H2": {"mode": "H", "blocks": [
+    {"condition": "B", "items": [["gl-2240", 3], ["vk-2240-equal", 3]]},
+    {"condition": "AT", "items": [["gl-2240", 3], ["gl-2240-full", 3], ["vk-2240-equal", 3]]},
+    {"condition": "A", "items": [["gl-2240", 3], ["gl-2240-full", 3], ["vk-2240-equal", 3]]}
+  ]},
+  "KT": {"mode": "K", "session": "headless", "blocks": [
+    {"condition": "A", "items": [["kmscube", 1], ["gl-drm-offscreen", 1], ["gl-drm", 1], ["vk-kms", 1], ["vkcube", 1]]}
+  ]}
+ },
+ "comparisons": [
+  {"name": "as-shipped", "kind": "cross", "role": "verdict", "h": ["H1", "A"], "k": ["K1", "A"], "bracket": {"first": ["H1", "A"], "second": ["H2", "A"]}},
+  {"name": "as-shipped-top", "kind": "cross", "role": "verdict", "h": ["H1", "AT"], "k": ["K1", "A"], "bracket": {"first": ["H1", "AT"], "second": ["H2", "AT"]}},
+  {"name": "equal-clock", "kind": "cross", "role": "beside", "h": ["H1", "B"], "k": ["K1", "B"], "bracket": {"first": ["H1", "B"], "second": ["H2", "B"]}},
+  {"name": "wsi-effect-h", "kind": "within", "a": ["H1", "A", "vk-2240-equal"], "b": ["H1", "A", "vk-2240-shipped"]},
+  {"name": "wsi-effect-k", "kind": "within", "a": ["K1", "A", "vk-2240-equal"], "b": ["K1", "A", "vk-2240-shipped"]},
+  {"name": "wsi-size-h", "kind": "within", "a": ["H1", "A", "vk-800-equal"], "b": ["H1", "A", "vk-800-shipped"]},
+  {"name": "k-profiling-gl", "kind": "within", "a": ["K1", "B", "gl-800"], "b": ["K1", "BN", "gl-800"]},
+  {"name": "k-profiling-vk", "kind": "within", "a": ["K1", "B", "vk-2240-equal"], "b": ["K1", "BN", "vk-2240-equal"]},
+  {"name": "h-job-trace-gl", "kind": "within", "a": ["H1", "B", "gl-800"], "b": ["H1", "BN", "gl-800"]},
+  {"name": "h-job-trace-vk", "kind": "within", "a": ["H1", "B", "vk-2240-equal"], "b": ["H1", "BN", "vk-2240-equal"]},
+  {"name": "h-job-trace-vk-800", "kind": "within", "a": ["H1", "B", "vk-800-equal"], "b": ["H1", "BN", "vk-800-equal"]}
+ ]
+}
