@@ -24,7 +24,12 @@
 #                         users (phablet, lightdm) call the Android
 #                         container's blitter service and starts it, once
 #                         the container's property service is there (waits
-#                         up to 120 seconds)
+#                         up to 120 seconds); fails, and takes the start
+#                         back, unless the container's init then reports
+#                         the service as running and it stays one process
+#                         (a container image without it, or a service that
+#                         exits again: it does so at once when it cannot
+#                         use the blitter)
 #   kms-planes stop       as root: stops that service
 #
 # /run/t70pro/kms-planes.env is read when Lomiri starts: by
@@ -41,6 +46,16 @@ envfile=/usr/share/t70pro/gfx-mode-kms-planes.env
 published=/run/t70pro/kms-planes.env
 properties=/dev/socket/property_service
 mir_platforms=/usr/lib/aarch64-linux-gnu/mir/server-platform
+# Seconds the blitter service has to be running for good. More than the 5
+# seconds after which the container's init starts a service again that
+# exited, so that a start falling into that pause still sees the outcome.
+service_wait=15
+# Seconds a service that init reports as running has to stay the same
+# process. Init reports "running" from the fork on, and securevideoblitd
+# exits within that time when it cannot work (no blitter library, another
+# build of it than the one it knows, no registration); init then reports
+# "restarting" and forks it again.
+service_settle=2
 
 word() {
     w=$(head -n 1 "$1" 2> /dev/null) || w=
@@ -81,6 +96,43 @@ properties_up() {
     done
 }
 
+# The blitter service as the container's init sees it: init.svc.<name> is
+# "running" from the moment init forks it, "restarting" while init waits to
+# fork it again after it exited, and unset when no init script of the
+# container's image defines the service; init.svc_debug_pid.<name> is the
+# process of the last fork. Running for good is: still running, as that same
+# process, $service_settle seconds after it was first seen running.
+service_running() {
+    n=$(( service_wait * 5 ))
+    exited=
+    while :; do
+        state=$(getprop init.svc.securevideoblitd 2> /dev/null)
+        if [ "$state" = running ]; then
+            pid=$(getprop init.svc_debug_pid.securevideoblitd 2> /dev/null)
+            sleep "$service_settle"
+            n=$(( n - service_settle * 5 ))
+            state=$(getprop init.svc.securevideoblitd 2> /dev/null)
+            [ "$state" = running ] &&
+                [ "$(getprop init.svc_debug_pid.securevideoblitd 2> /dev/null)" = "$pid" ] &&
+                return 0
+            exited=1
+        fi
+        [ "$n" -gt 0 ] || break
+        n=$((n - 1))
+        sleep 0.2
+    done
+    if [ -n "$exited" ]; then
+        echo "kms-planes: the container's securevideoblitd does not stay up" \
+            "(the container's log has its reason); protected video stays black" >&2
+    elif [ -n "$state" ]; then
+        echo "kms-planes: the container's securevideoblitd is $state" >&2
+    else
+        echo "kms-planes: the container has no securevideoblitd;" \
+            "protected video stays black" >&2
+    fi
+    return 1
+}
+
 case "${1:-}" in
 check)
     check
@@ -110,7 +162,12 @@ start)
     done
     [ -n "$uids" ] || { echo "kms-planes: neither phablet nor lightdm is a user" >&2; exit 1; }
     setprop sys.securevideoblit.allow_uids "$uids" &&
-        setprop sys.securevideoblit.enable 1 ;;
+        setprop sys.securevideoblit.enable 1 &&
+        service_running && exit 0
+    # A start that failed is taken back: left asked for, init would fork a
+    # service that exits again every few seconds, under a failed unit.
+    setprop sys.securevideoblit.enable 0
+    exit 1 ;;
 stop)
     [ -e "$properties" ] || exit 0
     setprop sys.securevideoblit.enable 0 ;;

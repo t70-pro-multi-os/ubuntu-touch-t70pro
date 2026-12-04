@@ -3,13 +3,18 @@
 # service (securevideoblitd), which converts protected video for the plane
 # below Lomiri's frame, may serve the session's and the login screen's
 # users, and runs. Nothing in mode H or without the setting
-# (/run/t70pro/kms-planes.env is not there then).
+# (/run/t70pro/kms-planes.env is not there then). The unit fails when the
+# container's init does not keep the service running: a container image
+# without it, or one whose service exits again, cannot show protected video.
 [Unit]
 Description=T70 Pro: the secure video blitter for Lomiri (graphics mode K)
 Documentation=file:///usr/libexec/t70pro/kms-planes
 # The container runs the service; without it (an image without the panfrost
 # module lists) there is nothing to start.
 Requisite=lxc-android-config.service
+# The two properties live in the container's init: a container that is
+# stopped or started again takes this unit along, which sets them anew.
+PartOf=lxc-android-config.service
 After=t70pro-gpu-mode.service lxc-android-config.service
 ConditionPathExists=/run/t70pro/kms-planes.env
 
