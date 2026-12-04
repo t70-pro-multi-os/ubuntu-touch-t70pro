@@ -157,6 +157,18 @@
 #                  (usr/share/t70pro/gfx-mode-kms-video.env); mode H keeps
 #                  its hybris backend. Its AppArmor profile lets
 #                  the service open V4L2 decoders for writing
+#   secure-video-blit
+#                  lexia/secure-video-blit (private; host/private-sources.sh
+#                  names the commit and the mirror it is read from): the
+#                  client library of the Android container's blitter
+#                  service (libsecure-video-blit0), the protected buffer
+#                  converter module that Mir's atomic-kms display loads
+#                  through MIR_PROTECTED_BUFFER_CONVERTER
+#                  (secure-video-blit-mir), and svb-tool
+#                  (secure-video-blit-tools). Graphics mode K with client
+#                  buffers on the display's planes names the module
+#                  (usr/share/t70pro/gfx-mode-kms-planes.env); nothing
+#                  loads it otherwise
 #   lomiri-appimage
 #                  t70-pro-multi-os/ubuntu-touch-apps lomiri-appimage/: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
@@ -176,14 +188,26 @@
 #                  the click carries as clickable's install_lib does: the
 #                  rootfs has only the Qt 5 one
 #
-# Every source is pinned to a commit. The chroot (debootstrap, ports mirror)
+# Every source is pinned to a commit: the public ones below, the private
+# ones in host/private-sources.sh, which also says how their mirror on this
+# machine is filled. The chroot (debootstrap, ports mirror)
 # is kept under ~/.cache/t70pro and brought up to date on each run; build
 # dependencies are installed with mk-build-deps and removed afterwards.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+
+# The private sources' mirror and commit, read before any work: a mirror
+# without the pinned commit stops the run here, and the last line it prints
+# is the command that fills the mirror.
+for p in "${packages[@]}"; do
+    if [ "$p" = secure-video-blit ]; then
+        secure_video_blit_url=$("$here/host/private-sources.sh" path secure-video-blit)
+        secure_video_blit_rev=$("$here/host/private-sources.sh" rev secure-video-blit)
+    fi
+done
 
 chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
 mirror=http://ports.ubuntu.com/ubuntu-ports
@@ -542,6 +566,9 @@ for p in "${packages[@]}"; do
             # Without the API documentation (libmedia-hub-doc: doxygen and
             # graphviz), which the image does not have.
             build media-hub nodoc nodoc ;;
+        secure-video-blit)
+            fetch secure-video-blit "$secure_video_blit_url" "$secure_video_blit_rev" "$work/secure-video-blit"
+            build secure-video-blit ;;
         ubuntu-touch-korean)
             fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" ubuntu-touch-korean "$work/ubuntu-touch-korean"
             build ubuntu-touch-korean ;;

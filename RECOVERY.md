@@ -49,6 +49,7 @@ once outside the build if that happens).
 | Device tree of the Halium tree (arm64 host prebuilts script, host patches) | Gitea `LineagePorts/android_device_teclast_t70pro`, `halium-16.0` |
 | Rootfs recipe (debos) | Gitea `lexia/rootfs-builder-debos`, branch `t70pro` (host/build-rootfs.sh clones it) |
 | Package sources | GitHub `t70-pro-multi-os/*` (public), pinned in host/build-debs.sh; a few private ones on Gitea `lexia/t70pro-*` |
+| Private sources of the builds | Gitea `lexia/secure-video-blit` (protected video in graphics mode K: the package and the Android container's service), pinned in host/private-sources.sh |
 | Waydroid build | Waydroid's own manifests, pinned in waydroid/build-images.sh |
 
 Gitea is `git.hanast.dev` (ssh port 32222). From the OrbStack machine its ssh
@@ -74,6 +75,30 @@ The kernel toolchains are made on first use and cached in ~/.cache/t70pro:
 host/build-kernel-clang.sh builds clang r536225 from source (about an hour;
 no arm64 prebuilt of that revision exists), host/prepare-kernel-rust.sh gets
 Rust 1.82.0; host/build-kleaf.sh calls both.
+
+The private sources (host/private-sources.sh lists them with their commits)
+are read from a mirror on the build machine,
+`~/.cache/t70pro/private-sources/<name>.git`, which a build script uses in
+place of a URL (`host/private-sources.sh path <name>`, with
+`host/private-sources.sh rev <name>` for the commit; host/build-debs.sh and
+host/build-halium.sh do so). Fill it where Gitea answers. On the Mac, from
+this repository in the machine's files:
+
+```
+cd /Users/<you>/OrbStack/builder/home/builder/ubuntu-touch-t70pro
+host/private-sources.sh fetch /Users/<you>/OrbStack/builder/home/builder/.cache/t70pro/private-sources
+```
+
+The fetch names the directory it fills on its first line, and wants the
+directory named as long as the machine it runs on has no mirror of its own:
+the Mac's `~/.cache` is not the build machine's. In the machine,
+`host/private-sources.sh check` names each source, its pinned commit and its
+mirror. A build machine that reaches Gitea itself runs
+`host/private-sources.sh fetch ~/.cache/t70pro/private-sources` there. Run
+the fetch again when a pin in host/private-sources.sh changes; a build whose
+pinned commit is not in the mirror stops and says so, and when git on the
+build machine refuses the mirror (its files belong to another user), the
+build stops with git's message.
 
 The Halium 16 tree (about 100 GB of sources):
 

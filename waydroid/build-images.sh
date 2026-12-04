@@ -19,6 +19,9 @@
 # patch step and the tree's pinned manifest from before the first sync are
 # kept in T70_WAYDROID_STATE (default ~). The images end up in
 # out/target/product/waydroid_arm64_only (system.img, vendor.img).
+# vendor/securevideoblit, which host/build-halium.sh keeps in the tree for the
+# Halium GSI outside every manifest, stays where it is in the Waydroid layout
+# and is not part of these images: Soong does not read it (.find-ignore).
 #
 # Patches this applies on top of Waydroid's (waydroid/patches):
 #   system-core-0020-ashmem-memfd-eperm.patch
@@ -274,6 +277,9 @@ build_images() {
     fi
 }
 cd "$tree"
+# host/build-halium.sh hides vendor/securevideoblit from Soong when it ends;
+# the same here, for a run of it that was killed before it could.
+[ ! -d vendor/securevideoblit ] || : > vendor/securevideoblit/.find-ignore
 case "${1:?sync, build, images, m or restore}" in
 sync)
     # Without the projects of other local manifests (the GSI build's

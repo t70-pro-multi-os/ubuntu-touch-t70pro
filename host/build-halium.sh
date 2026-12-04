@@ -20,26 +20,64 @@
 # the manifest's commit (7598b31) plus the HWC2 compat layer's layer z-order
 # and changed composition types, which lomiri-system-compositor's overlay
 # planes need (only used when those are switched on).
+# vendor/securevideoblit is lexia/secure-video-blit at the commit of
+# host/private-sources.sh, the one host/build-debs.sh builds the client
+# packages from (both sides speak one protocol version), read from the mirror
+# that script keeps on this machine. Its securevideoblitd, the blitter
+# service that converts protected video for the display's planes in graphics
+# mode K, goes into the system image as system_ext/bin/hw/securevideoblitd
+# with system_ext/etc/init/securevideoblitd.rc. No product file names it
+# (halium_arm64 is upstream's), so the build takes it as CUSTOM_MODULES, and
+# the image is checked for both files before it is packed. The service is
+# disabled in its init script: the container starts it when the host sets
+# sys.securevideoblit.enable (t70pro-kms-planes.service).
+# Soong reads every Android.bp it finds in the tree, whatever the product,
+# and no manifest knows vendor/securevideoblit, so no sync of another layout
+# takes it away. Outside a run of this script the checkout therefore has a
+# .find-ignore file, at which Soong's search for sources turns back: the
+# other products built from this tree (waydroid/build-images.sh) do not read
+# its modules.
 set -euo pipefail
+here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 tree="$(realpath "${1:?Halium 16 tree}")"
 out="$(realpath -m "${2:?output directory}")"
+# Read before the tree is touched: a mirror without the pinned commit stops
+# the run here, and the last line it prints is the command that fills it.
+securevideoblit_url=$("$here/host/private-sources.sh" path secure-video-blit)
+securevideoblit_rev=$("$here/host/private-sources.sh" rev secure-video-blit)
+securevideoblit_files="system_ext/bin/hw/securevideoblitd system_ext/etc/init/securevideoblitd.rc"
 device_rev=8dbc6dc51d521c8e0f89331148a3b13007f58c3c
 recovery_rev=ca6bd774a1939b7014d7a5ece7398c1ebefe0ef6
 libhybris_rev=36835bbceeee40837f0bdbae536803aed9202df8
 mediaprovider_rev=d04629507175fed3b0bfd1ea060a376f9d454977
 
+# pin <directory> <URL> <branch> <commit>. Without a branch the commit itself
+# is fetched: a mirror of host/private-sources.sh serves its pinned commit
+# from whichever branch has it.
 pin() {
     local dir="$1" url="$2" branch="$3" rev="$4"
-    [ -d "$dir/.git" ] || git clone -q -b "$branch" "$url" "$dir"
-    git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$branch"
+    if [ -n "$branch" ]; then
+        [ -d "$dir/.git" ] || git clone -q -b "$branch" "$url" "$dir"
+        git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$branch"
+    else
+        [ -d "$dir/.git" ] || git init -q "$dir"
+        git -C "$dir" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$rev"
+    fi
     git -C "$dir" checkout -q --detach "$rev"
 }
+# However this run ends, Soong does not find vendor/securevideoblit after it.
+securevideoblit_hide() {
+    [ ! -d "$tree/vendor/securevideoblit" ] || : > "$tree/vendor/securevideoblit/.find-ignore"
+}
+trap securevideoblit_hide EXIT
 pin "$tree/device/halium/halium_arm64" https://github.com/Halium/android_device_halium_halium_arm64 \
     halium-16.0 "$device_rev"
 pin "$tree/bootable/recovery" https://github.com/t70-pro-multi-os/halium_bootable_recovery \
     t70pro "$recovery_rev"
 pin "$tree/vendor/halium/libhybris" https://github.com/t70-pro-multi-os/libhybris \
     t70pro "$libhybris_rev"
+pin "$tree/vendor/securevideoblit" "$securevideoblit_url" "" "$securevideoblit_rev"
+rm -f "$tree/vendor/securevideoblit/.find-ignore"
 # The GSI's framework needs MediaProvider's exported aconfig flags
 # (mediaprovider_exported_aconfig_flag_lib), but the Halium manifest leaves
 # packages/providers/* out. A local manifest keeps it in the repo checkout,
@@ -66,7 +104,7 @@ set +u
 source build/envsetup.sh > /dev/null
 lunch lineage_halium_arm64-bp4a-userdebug > /dev/null
 set -u
-m systemimage recoveryramdisk
+m CUSTOM_MODULES=securevideoblitd systemimage recoveryramdisk
 
 product="$tree/out/target/product/halium_arm64"
 rm -rf "$out/w"
@@ -79,6 +117,14 @@ else
     cp "$product/system.img" "$rootfs"
 fi
 e2fsck -fy "$rootfs" || true
+for f in $securevideoblit_files; do
+    # debugfs ends with 0 whatever it finds: a file's stat names its type.
+    stat=$(debugfs -R "stat /system/$f" "$rootfs" 2> /dev/null)
+    if ! grep -q "Type: regular" <<< "$stat"; then
+        echo "build-halium: the system image has no /system/$f" >&2
+        exit 1
+    fi
+done
 resize2fs -p -M "$rootfs"
 chmod 755 "$out/w/system"
 rm -f "$out/halium_halium_arm64.tar" "$out/halium_halium_arm64.tar.xz"

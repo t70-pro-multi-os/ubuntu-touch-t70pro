@@ -69,6 +69,16 @@
 #                                    V4L2 decoder elements themselves are in
 #                                    gstreamer1.0-plugins-good, which the image
 #                                    has
+#   secure-video-blit-mir, secure-video-blit-tools
+#                                    protected video in graphics mode K
+#                                    (host/build-debs.sh): the converter
+#                                    module Mir's atomic-kms display loads
+#                                    when client buffers go to the display's
+#                                    planes (t70pro-gpu-mode kms-planes on,
+#                                    usr/share/t70pro/gfx-mode-kms-planes.env),
+#                                    with libsecure-video-blit0, and svb-tool,
+#                                    which calls the Android container's
+#                                    blitter service from a shell
 #   mir-platform-graphics-gbm-kms, mir-platform-graphics-atomic-kms
 #                                    Mir 2's KMS display platforms
 #                                    (-gbm-kms23, -atomic-kms23) with its
@@ -109,6 +119,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     libgles1 mesa-vulkan-panvk-v9
     strace wayland-utils
     gstreamer1.0-tools v4l-utils gstreamer1.0-gl
+    secure-video-blit-mir secure-video-blit-tools
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"

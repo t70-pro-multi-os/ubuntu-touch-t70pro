@@ -20,6 +20,7 @@ at run time.
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
 | `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, hybris-vulkan, lomiri-telephony-service, pulseaudio-modules-droid, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
+| `host/private-sources.sh` | The sources that are in private repositories only (secure-video-blit), their pinned commits, and the mirror on the build machine that the builds read them from |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |
@@ -70,10 +71,12 @@ partitions at run time.
   tools fetch it.
 - Halium 16 GSI and recovery: `host/build-halium.sh` builds them in a Halium
   16 tree (github.com/Halium/android `halium-16.0`; on arm64 hosts with the
-  LineagePorts host changes). The GSI is the generic `halium_arm64`, packed
-  as UBports' CI packs it. The recovery is the UBports recovery from the
-  `halium-16.0` port of halium_bootable_recovery, in place of the Halium 14
-  one the build tools download.
+  LineagePorts host changes). The GSI is the generic `halium_arm64` plus
+  secure-video-blit's blitter service (securevideoblitd, off until graphics
+  mode K's kms-planes switch starts it), packed as UBports' CI packs it. The
+  recovery is the UBports recovery from the `halium-16.0` port of
+  halium_bootable_recovery, in place of the Halium 14 one the build tools
+  download.
 - Rootfs: `host/build-rootfs.sh` builds Ubuntu Touch 26.04-1.x with UBports'
   rootfs-builder-debos recipe, from a branch whose recipes also run without
   fakemachine.
