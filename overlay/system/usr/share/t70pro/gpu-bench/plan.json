@@ -6,7 +6,7 @@
  "sampler": {"period_s": 1.0, "sync_s": 5.0, "units_every_s": 10},
  "readback_wait_s": 0.5,
  "attempts_max": 3,
- "stats": {"margin": 0.98, "scene_floor": 0.95, "bracket_tolerance": 0.01, "instrument_tolerance": 0.005, "min_valid": 3, "require_h_top": true, "vk_equal_trust": false, "wsi_effect_min": 0.01, "indirect_shell_ok": true},
+ "stats": {"margin": 1.0, "scene_floor": 1.0, "bracket_tolerance": 0.01, "instrument_tolerance": 0.005, "min_valid": 3, "require_h_top": true, "vk_equal_trust": false, "wsi_effect_min": 0.01, "indirect_shell_ok": true},
  "gates": {"idle_window_s": 15, "idle_total_max": 0.05, "idle_big_core_min_idle": 0.95, "idle_wait_max_s": 120, "heat_delta_c": 3, "heat_wait_max_s": 180, "cpu_zone_regex": "^cpu_(big|little)", "restart_quiet_s": 60, "cross_boot_temp_c": 3, "cross_boot_wait_max_s": 600},
  "void_rules": {"clock_share_min": 0.99, "clock_measured_tolerance": 0.01, "shell_gpu_share_max": 0.005, "shell_jobs_per_s_max": 4.0, "shell_cpu_share_max": 0.03, "panel_fb_changes_max": 1, "panel_fb_changes_per_min_max": 2.0, "other_gpu_share_max": 0.005, "other_gpu_jobs_per_s_max": 4.0, "other_cpu_share_max": 0.06, "floor_tolerance": 0.01, "release_temp_c": 85, "release_temp_fix_c": 80, "gpu_cooling_regex": "(?i)gpu|mali|devfreq", "cpu_cooling_regex": "(?i)cpu", "gpu_limiter_regex": "(?i)therm|batt|pbm|oc"},
  "kernel_patterns": {"interest": "(?i)panfrost|13000000\\.gpu|mali|kbase|gpufreq|\\bged\\b|mfg|t70pro-gpu-bench", "gpu_error": "(?i)fault|timeout|timed out|job .*fail|reset", "safe_point": "MFGPLL is at|divided down"},
