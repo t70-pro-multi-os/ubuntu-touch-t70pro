@@ -33,6 +33,7 @@ at run time.
 | `tests/qemu-ged-ge.sh` | `ged_ge`, the kernel module behind Android's buffer allocator in the panfrost GPU mode, under QEMU: `/proc/ged` as MediaTek's user space uses it, and never loaded with `ged` |
 | `tests/sd-trial.sh` | Boot images for trying a build from slot B with the system and data on the SD card |
 | `tests/gpu-bench/` | Tests of the GPU benchmark kit (`t70pro-gpu-bench`): `run-tests.sh` runs it against fake roots of both graphics stacks with fake programs; `vm-check.sh` runs it against the real benchmark programs in the Lomiri VM |
+| `tests/kms-planes-test.sh` | Graphics mode K's switch for client buffers on the display's planes (`t70pro-gpu-mode kms-planes`), offline in a user namespace: the Mir environment of Lomiri and the login screen in each graphics mode with the switch on and off, and the start and stop of the Android container's blitter service |
 | `tests/switches/` | `t70pro-switches` on a fake root with stock values: `python3 -B -m unittest discover -s tests/switches -v` |
 
 Nothing proprietary is kept here or used to build. The module lists are the
