@@ -13,7 +13,11 @@
 #   kms-video-check --decode          also: makes a 2 s VP9 and VP8 clip
 #                                     (software encoders) and decodes each
 #                                     with the V4L2 decoder into fakesink,
-#                                     with the negotiated caps in the log
+#                                     with the negotiated caps in the log.
+#                                     Fails unless each decoder outputs 60 frames.
+#   kms-video-check --decode-file CODEC FILE
+#                                     parses a short video-only clip and
+#                                     tests the named V4L2 decoder directly.
 #   kms-video-check --file FILE       also: plays FILE through playbin into
 #                                     fakesink (which decoder, which caps)
 #   kms-video-check --show FILE       also: plays 10 s of FILE on the screen
@@ -30,13 +34,23 @@
 set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
-decode=0 file= show=
+decode=0 file= show= decode_failed=0
+sample_codec= sample=
 while [ $# -gt 0 ]; do
     case "$1" in
     --decode) decode=1 ;;
+    --decode-file)
+        sample_codec=${2:?--decode-file CODEC FILE}
+        sample=${3:?--decode-file CODEC FILE}
+        case "$sample_codec" in
+        h264|hevc|vp8|vp9|mpeg2|mpeg4|h263|av1) ;;
+        *) echo "Unknown video codec: $sample_codec" >&2; exit 2 ;;
+        esac
+        [ -f "$sample" ] && [ -r "$sample" ] || { echo "Cannot read clip: $sample" >&2; exit 2; }
+        shift 2 ;;
     --file) file=${2:?--file FILE}; shift ;;
     --show) show=${2:?--show FILE}; shift ;;
-    *) echo "usage: kms-video-check [--decode] [--file FILE] [--show FILE]" >&2; exit 2 ;;
+    *) echo "usage: kms-video-check [--decode] [--decode-file CODEC FILE] [--file FILE] [--show FILE]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -47,7 +61,8 @@ if [ "$(id -u)" = 0 ]; then
 else
     log=$HOME/kms-video-$stamp
 fi
-mkdir -p "$log" || exit 1
+mkdir -p "${log%/*}" || exit 1
+log=$(mktemp -d "$log.XXXXXX") || exit 1
 summary=$log/summary.txt
 mode=$(/usr/libexec/t70pro/gfx-mode 2> /dev/null || echo unknown)
 echo "kms-video-check $stamp, gfx-mode $mode, user $(id -un), $(uname -r)" | tee "$summary"
@@ -129,26 +144,54 @@ else
     echo "gst-inspect-1.0: not installed (gstreamer1.0-tools)" | tee -a "$summary"
 fi
 
-# decode_clip <codec> <encoder> <decoder>: a clip from the software encoder
-# through the V4L2 decoder; the caps between decoder and sink are in the log.
+# decode_to_sink <label> <decoder> <parser-or-demuxer> <file>
+decode_to_sink() {
+    label=$1 decoder=$2 parser=$3 input=$4
+    gst-inspect-1.0 --exists "$decoder" 2> /dev/null || { echo "$label: no $decoder" | tee -a "$summary"; return 1; }
+    if ! GST_DEBUG=v4l2*:4,videodecoder:4 GST_DEBUG_NO_COLOR=1 \
+        step "$label" 60 gst-launch-1.0 -v filesrc location="$input" ! "$parser" ! \
+        "$decoder" ! fakesink sync=false silent=false; then
+        return 1
+    fi
+    grep -hE "fakesink0.*caps = |ERROR|WARN" "$log/$label.txt" | head -n 6 |
+        sed "s/^/$label /" | tee -a "$summary"
+    frames=$(grep -c 'GstFakeSink:fakesink0: last-message = chain ' "$log/$label.txt" || :)
+    echo "$label: $decoder delivered $frames frames" | tee -a "$summary"
+    [ "$frames" -gt 0 ]
+}
+
+# Produce a known 60-frame clip and check that all frames were decoded.
 decode_clip() {
     codec=$1 encoder=$2 decoder=$3
     clip=$log/clip-$codec.webm
-    gst-inspect-1.0 --exists "$encoder" 2> /dev/null || { echo "decode-$codec: no $encoder" | tee -a "$summary"; return; }
-    gst-inspect-1.0 --exists "$decoder" 2> /dev/null || { echo "decode-$codec: no $decoder" | tee -a "$summary"; return; }
-    step "encode-$codec" 120 gst-launch-1.0 -q videotestsrc num-buffers=60 ! \
+    gst-inspect-1.0 --exists "$encoder" 2> /dev/null || { echo "decode-$codec: no $encoder" | tee -a "$summary"; return 1; }
+    gst-inspect-1.0 --exists "$decoder" 2> /dev/null || { echo "decode-$codec: no $decoder" | tee -a "$summary"; return 1; }
+    if ! step "encode-$codec" 120 gst-launch-1.0 -q videotestsrc num-buffers=60 ! \
         video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! "$encoder" deadline=1 ! webmmux ! \
-        filesink location="$clip" || return
-    GST_DEBUG=v4l2*:4,videodecoder:4 GST_DEBUG_NO_COLOR=1 \
-        step "decode-$codec" 60 gst-launch-1.0 -v filesrc location="$clip" ! matroskademux ! \
-        "$decoder" ! fakesink sync=false
-    grep -hE "fakesink0.*caps = |ERROR|WARN" "$log/decode-$codec.txt" | head -n 6 |
-        sed "s/^/decode-$codec /" | tee -a "$summary"
+        filesink location="$clip"; then
+        rm -f "$clip"
+        return 1
+    fi
+    rc=0
+    decode_to_sink "decode-$codec" "$decoder" matroskademux "$clip" || rc=1
     rm -f "$clip"
+    [ "$rc" -eq 0 ] && [ "$frames" -eq 60 ]
 }
-if [ "$decode" = 1 ] && have gst-launch-1.0; then
-    decode_clip vp9 vp9enc v4l2vp9dec
-    decode_clip vp8 vp8enc v4l2vp8dec
+if [ "$decode" = 1 ] || [ -n "$sample" ]; then
+    if have gst-launch-1.0 && have gst-inspect-1.0; then
+        if [ "$decode" = 1 ]; then
+            decode_clip vp9 vp9enc v4l2vp9dec || decode_failed=1
+            decode_clip vp8 vp8enc v4l2vp8dec || decode_failed=1
+        fi
+        if [ -n "$sample" ]; then
+            suffix=$sample_codec
+            [ "$sample_codec" != hevc ] || suffix=h265
+            decode_to_sink "decode-file-$sample_codec" "v4l2${suffix}dec" parsebin "$sample" || decode_failed=1
+        fi
+    else
+        echo "decode: missing GStreamer tools" | tee -a "$summary"
+        decode_failed=1
+    fi
 fi
 
 uri_of() { echo "file://$(realpath "$1")"; }
@@ -176,3 +219,4 @@ grep -hE "Using the dmabuf backend|Found hybris backend|V4L2 decoder|no V4L2" "$
 dmesg 2> /dev/null | grep -iE "vcodec|vcu|vdec|vpud" | tail -n 80 > "$log/kernel.txt"
 sync
 echo "log: $log"
+exit "$decode_failed"
