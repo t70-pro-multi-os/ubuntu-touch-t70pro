@@ -244,7 +244,7 @@ lomiri_rev=7207fb6f5f168198d651aa5fa36b9cc1943fd90f
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=c84034aee0865787e165a084cc25d107539f772b
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
-qtmir_rev=37544621e1768b2cd4cac276362ea2ff966dbe68
+qtmir_rev=27f745d3a36de00ed25e48cead6fa695d1c1002c
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
@@ -277,12 +277,15 @@ apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
 # /var/lib/lomiri-system-compositor/hwc2-device-composition exists), and
 # tablet tools (5001-5003: the tool's state on pointer events and in miroil,
 # the host's tablet tools in the Wayland platform, tablet-unstable-v2 in the
-# frontend; always on), and YUV client buffers (Waydroid video in per-app
-# windows) drawn into RGBA textures (4004).
+# frontend; always on), YUV client buffers (Waydroid video in per-app
+# windows) drawn into RGBA textures (4004), and for graphics mode K
+# protected dma-bufs, client buffers on the display's planes with
+# atomic-kms and the protected buffer converter hook (4006-4015), and the
+# compositor timing switches (6001-6003, off unless set).
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=00e16b0869f5cf2c446d962cf2f93d7c9d6a0267
+mir_packaging_rev=9b0b636dbc10716b259455c35fe9157fc17b0db6
 # Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
 # with the mir1 packaging fork.
 mir1_url=https://github.com/canonical/mir.git
