@@ -1,0 +1,608 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: wait for all acquire fences before committing a task scene
+
+Leave the current scene attached when a producer fence fails. Hold its
+superseded timeline points until a subsequent scene commits or the
+Wayland connection is torn down.
+
+diff --git a/hwcomposer/task-scene.cpp b/hwcomposer/task-scene.cpp
+--- a/hwcomposer/task-scene.cpp
++++ b/hwcomposer/task-scene.cpp
+@@ -26,6 +26,7 @@
+ #include "wayland-hwc.h"
+ #include "hwcomposer.h"
+ #include "gralloc_handler.h"
++#include "task_scene_acquire.h"
+
+ #include <cinttypes>
+ #include <algorithm>
+@@ -76,16 +77,20 @@
+ struct scene_job {
+     uint32_t task_id;
+     uint64_t generation;
++    uint64_t epoch;
+     uint32_t width, height;
+     /* Integer buffer scale, used only without wp_viewporter. */
+     int32_t scale;
+     std::vector<scene_job_layer> layers;
+     std::vector<int> acquire;
++    bool acquire_missing{false};
+     /* Points whose buffers this scene takes off screen. */
+     std::vector<supersede> superseded;
+ };
+
+ struct pending_signal {
++    uint32_t task_id;
++    uint64_t epoch;
+     std::chrono::steady_clock::time_point when;
+     supersede what;
+     bool operator>(const pending_signal &o) const { return when > o.when; }
+@@ -231,11 +236,16 @@
+ }
+
+ struct scene_worker {
++    enum class apply_result { committed, retryable, stale };
++
+     struct display *display;
+     std::mutex mutex;
+     std::condition_variable cond;
+     std::deque<scene_job> jobs;
+     std::priority_queue<pending_signal, std::vector<pending_signal>, std::greater<>> signals;
++    task_scene_acquire::deferred_points<supersede> deferred_superseded;
++    task_scene_acquire::cancelled_points<supersede> cancelled_superseded;
++    std::map<uint32_t, uint64_t> task_epochs;
+     std::thread thread;
+
+     explicit scene_worker(struct display *d) : display(d) {
+@@ -246,21 +256,139 @@
+     void push(scene_job &&job) {
+         {
+             std::scoped_lock lock(mutex);
++            job.epoch = task_epochs[job.task_id];
+             jobs.push_back(std::move(job));
+         }
+         cond.notify_one();
+     }
+
+-    void release_later(std::vector<supersede> &&what) {
++    void defer_superseded(uint32_t task_id, uint64_t epoch, std::vector<supersede> &&what) {
+         if (what.empty())
+             return;
++        std::scoped_lock lock(mutex);
++        if (task_epochs[task_id] == epoch) {
++            deferred_superseded.defer(task_id, std::move(what));
++        } else {
++            hold_cancelled_locked(task_id, std::move(what));
++        }
++    }
++
++    void defer_uncommitted(scene_job& job, std::vector<supersede>&& what) {
++        if (what.empty())
++            return;
++        std::scoped_lock display_lock(display->windowsMutex);
++        if (!epoch_is_current(job.task_id, job.epoch)) {
++            std::scoped_lock lock(mutex);
++            hold_cancelled_locked(job.task_id, std::move(what));
++            return;
++        }
++        const auto stream = display->task_streams.find(job.task_id);
++        if (stream != display->task_streams.end() &&
++            stream->second.scene_generation == job.generation) {
++            defer_superseded(job.task_id, job.epoch, std::move(what));
++        } else {
++            /* A leave_task_scene commit already removed the old attachments. */
++            release_later(job.task_id, job.epoch, std::move(what));
++        }
++    }
++
++    void release_later(uint32_t task_id, std::vector<supersede> &&what) {
++        uint64_t epoch;
++        {
++            std::scoped_lock lock(mutex);
++            epoch = task_epochs[task_id];
++        }
++        release_later(task_id, epoch, std::move(what));
++    }
++
++    void release_later(uint32_t task_id, uint64_t epoch, std::vector<supersede> &&what) {
+         const auto when = std::chrono::steady_clock::now() + release_grace();
+         {
+             std::scoped_lock lock(mutex);
++            if (task_epochs[task_id] != epoch) {
++                hold_cancelled_locked(task_id, std::move(what));
++                return;
++            }
++            what = deferred_superseded.take_for_commit(task_id, std::move(what));
+             for (auto &s : what)
+-                signals.push({when, std::move(s)});
++                signals.push({task_id, epoch, when, std::move(s)});
++        }
++        if (!what.empty())
++            cond.notify_one();
++    }
++
++    void hold_cancelled_locked(uint32_t task_id, std::vector<supersede>&& what) {
++        cancelled_superseded.hold(task_id, std::move(what));
++    }
++
++    void cancel_queued(uint32_t task_id, std::vector<supersede>& superseded) {
++        std::scoped_lock lock(mutex);
++        for (auto job = jobs.begin(); job != jobs.end();) {
++            if (job->task_id != task_id) {
++                ++job;
++                continue;
++            }
++            superseded.insert(superseded.end(),
++                             std::make_move_iterator(job->superseded.begin()),
++                             std::make_move_iterator(job->superseded.end()));
++            for (int fd : job->acquire) {
++                if (fd >= 0)
++                    close(fd);
++            }
++            job = jobs.erase(job);
++        }
++    }
++
++    void cancel_task(uint32_t task_id) {
++        {
++            std::scoped_lock lock(mutex);
++            ++task_epochs[task_id];
++            cancelled_superseded.begin(task_id);
++            auto deferred = deferred_superseded.take(task_id);
++            cancelled_superseded.hold(task_id, std::move(deferred));
++
++            std::deque<scene_job> kept_jobs;
++            for (auto& job : jobs) {
++                if (job.task_id == task_id) {
++                    cancelled_superseded.hold(task_id, std::move(job.superseded));
++                    for (int fd : job.acquire) {
++                        if (fd >= 0)
++                            close(fd);
++                    }
++                } else {
++                    kept_jobs.push_back(std::move(job));
++                }
++            }
++            jobs = std::move(kept_jobs);
++
++            std::vector<pending_signal> kept_signals;
++            while (!signals.empty()) {
++                auto signal = signals.top();
++                signals.pop();
++                if (signal.task_id == task_id)
++                    cancelled_superseded.hold(task_id,
++                                              std::vector<supersede>{std::move(signal.what)});
++                else
++                    kept_signals.push_back(std::move(signal));
++            }
++            for (auto& signal : kept_signals)
++                signals.push(std::move(signal));
+         }
+         cond.notify_one();
++    }
++
++    void finish_task_teardown(uint32_t task_id) {
++        std::vector<supersede> finished;
++        {
++            std::scoped_lock lock(mutex);
++            finished = cancelled_superseded.finish(task_id);
++        }
++        (void)finished;
++    }
++
++    auto epoch_is_current(uint32_t task_id, uint64_t epoch) -> bool {
++        std::scoped_lock lock(mutex);
++        return task_epochs[task_id] == epoch;
+     }
+
+     void run() {
+@@ -268,8 +396,10 @@
+         for (;;) {
+             const auto now = std::chrono::steady_clock::now();
+             while (!signals.empty() && signals.top().when <= now) {
+-                signal_to(signals.top().what);
++                auto signal = signals.top();
+                 signals.pop();
++                if (task_epochs[signal.task_id] == signal.epoch)
++                    signal_to(signal.what);
+             }
+             if (!jobs.empty()) {
+                 scene_job job = std::move(jobs.front());
+@@ -287,30 +417,40 @@
+     }
+
+     void apply(scene_job &job) {
+-        for (int fd : job.acquire) {
+-            if (sync_wait(fd, kAcquireWaitMs) < 0)
+-                ALOGW("task %u: acquire fence not done after %d ms", job.task_id, kAcquireWaitMs);
+-            close(fd);
+-        }
+-        job.acquire.clear();
+-        {
+-            std::scoped_lock lock(display->windowsMutex);
+-            apply_locked(job);
+-        }
+-        release_later(std::move(job.superseded));
+-    }
+-
+-    void apply_locked(scene_job &job) {
++        apply_result result = apply_result::retryable;
++        const bool acquired = task_scene_acquire::commit_after_acquire(
++            job.acquire, std::chrono::milliseconds{kAcquireWaitMs}, !job.acquire_missing,
++            [](int fd, int timeout_ms) { return sync_wait(fd, timeout_ms); },
++            [](int fd) { close(fd); }, [&] {
++                std::scoped_lock lock(display->windowsMutex);
++                result = apply_locked(job);
++            });
++        if (!acquired) {
++            ALOGW("task %u: retaining the previous scene because an acquire fence did not signal",
++                  job.task_id);
++            defer_uncommitted(job, std::move(job.superseded));
++            return;
++        }
++        if (result == apply_result::committed || result == apply_result::stale) {
++            release_later(job.task_id, job.epoch, std::move(job.superseded));
++        } else {
++            defer_uncommitted(job, std::move(job.superseded));
++        }
++    }
++
++    auto apply_locked(scene_job &job) -> apply_result {
++        if (!epoch_is_current(job.task_id, job.epoch))
++            return apply_result::stale;
+         const std::string tid = std::to_string(job.task_id);
+         auto wit = display->windows.find(tid);
+         auto sit = display->task_streams.find(job.task_id);
+         if (wit == display->windows.end() || sit == display->task_streams.end() ||
+             sit->second.scene_generation != job.generation)
+-            return;
++            return apply_result::stale;
+         window *w = wit->second.get();
+         wl_conn *conn = w->conn;
+         if (!conn->proxies_valid || w->layers.empty() || !conn->subcompositor)
+-            return;
++            return apply_result::stale;
+         const bool vp = conn->viewporter != nullptr;
+         task_stream &stream = sit->second;
+
+@@ -325,7 +465,7 @@
+             w->scene_backing->metadata.height != static_cast<uint32_t>(bh)) {
+             w->scene_backing = create_solid_buffer(conn, 0xff000000, bw, bh);
+             if (!w->scene_backing)
+-                return;
++                return apply_result::retryable;
+             content.attach_buffer(w->scene_backing);
+             content.damage_surface(0, 0, INT32_MAX, INT32_MAX);
+             if (vp)
+@@ -376,7 +516,8 @@
+                 next.push_back(std::move(*old));
+             }
+             auto &sl = next.back();
+-            if (jl.attach || fresh) {
++            if (task_scene_acquire::must_attach(jl.attach, fresh,
++                                                 sl.attached_buffer, jl.buf)) {
+                 sl.attach_buffer(jl.buf);
+                 sl.damage_surface(0, 0, INT32_MAX, INT32_MAX);
+             }
+@@ -419,6 +560,7 @@
+         /* Synchronized subsurfaces: one parent commit shows the scene. */
+         wl_surface_commit(w->surface);
+         wl_display_flush(conn->display);
++        return apply_result::committed;
+     }
+ };
+
+@@ -453,8 +595,8 @@
+     if (wit == display->windows.end() || !wit->second->configured ||
+         wit->second->layers.empty()) {
+         if (stream.scene_active)
+-            leave_task_scene(display, stream, wit == display->windows.end() ? nullptr
+-                                                                           : wit->second.get());
++            leave_task_scene(display, taskId, stream, wit == display->windows.end() ? nullptr
++                                                                                    : wit->second.get());
+         return -EINPROGRESS;
+     }
+     window *w = wit->second.get();
+@@ -584,10 +726,12 @@
+         jl.attach = changed;
+         if (l.buffer_id && *track.fence >= 0)
+             (*fences)[i] = dup(*track.fence);
+-        if (l.acquire_fd >= 0 && changed) {
++        if (l.buffer_id && l.acquire_fd >= 0) {
+             const int fd = dup(l.acquire_fd);
+             if (fd >= 0)
+                 job.acquire.push_back(fd);
++            else
++                job.acquire_missing = true;
+         }
+         tracks.emplace(l.layer_id, std::move(track));
+         job.layers.push_back(std::move(jl));
+@@ -604,11 +748,26 @@
+     return 0;
+ }
+
+-void leave_task_scene(struct display *display, task_stream &stream, struct window *w)
++void cancel_task_scene_work(struct display *display, uint32_t taskId)
++{
++    if (display->scene_worker)
++        display->scene_worker->cancel_task(taskId);
++}
++
++void finish_task_scene_work(struct display *display, uint32_t taskId)
++{
++    if (display->scene_worker)
++        display->scene_worker->finish_task_teardown(taskId);
++}
++
++void leave_task_scene(struct display *display, uint32_t taskId,
++                      task_stream &stream, struct window *w)
+ {
+     stream.scene_generation++;
+     stream.scene_active = false;
+     std::vector<supersede> all;
++    if (display->scene_worker)
++        display->scene_worker->cancel_queued(taskId, all);
+     for (auto &[id, track] : stream.tracks) {
+         if (track.point)
+             all.push_back({track.timeline, track.point});
+@@ -629,5 +788,5 @@
+         wl_surface_commit(w->surface);
+     }
+     if (display->scene_worker)
+-        display->scene_worker->release_later(std::move(all));
+-}
++        display->scene_worker->release_later(taskId, std::move(all));
++}
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -551,7 +551,10 @@
+                     const std::vector<uint64_t> &forget, std::vector<int> *fences);
+
+ /* Drop a task's scene and release everything it showed. windowsMutex held. */
+-void leave_task_scene(struct display *display, struct task_stream &stream, struct window *w);
++void cancel_task_scene_work(struct display *display, uint32_t taskId);
++void finish_task_scene_work(struct display *display, uint32_t taskId);
++void leave_task_scene(struct display *display, uint32_t taskId,
++                      struct task_stream &stream, struct window *w);
+
+ int update_task_list(struct waydroid_hwc_composer_device_1 *pdev,
+                      const std::vector<uint32_t> &tasks, std::vector<uint32_t> *wanted);
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1758,8 +1758,8 @@
+     if (stream.scene_active) {
+         /* Back from scenes: the stream buffer replaces the subsurfaces. */
+         auto win = display->windows.find(tid);
+-        leave_task_scene(display, stream, win == display->windows.end() ? nullptr
+-                                                                        : win->second.get());
++        leave_task_scene(display, taskId, stream, win == display->windows.end() ? nullptr
++                                                                               : win->second.get());
+     }
+     *releasedSlots = std::move(stream.released);
+     stream.released.clear();
+@@ -3758,10 +3758,15 @@
+     if (numeric && detach_task_conn(this, static_cast<uint32_t>(id)))
+         return had_window;
+
+-    if (numeric)
+-        task_streams.erase(static_cast<uint32_t>(id));
++    if (numeric) {
++        const uint32_t taskId = static_cast<uint32_t>(id);
++        cancel_task_scene_work(this, taskId);
++        task_streams.erase(taskId);
++    }
+     if (had_window)
+         windows.erase(tid);
++    if (numeric)
++        finish_task_scene_work(this, static_cast<uint32_t>(id));
+     return had_window;
+ }
+
+@@ -4012,8 +4017,12 @@
+          * there; ctl's disconnect does not touch them. */
+         if (display->task_conns.count(it->first))
+             ++it;
+-        else
++        else {
++            cancel_task_scene_work(display, it->first);
++            const auto taskId = it->first;
+             it = display->task_streams.erase(it);
++            finish_task_scene_work(display, taskId);
++        }
+     }
+     /* The cursor handler holds wl_surfaces; drop it now and let the caller
+      * (which has pdev) recreate it after we rebind the compositor. */
+@@ -4169,6 +4178,8 @@
+  * and the connection itself last. Runs on the conn worker with no lock held. */
+ static void destroy_dying_conn(struct dying_task_conn &dying)
+ {
++    struct display *display = dying.conn ? dying.conn->dpy : nullptr;
++    const uint32_t taskId = dying.conn ? dying.conn->task_id : 0;
+     if (dying.conn) {
+         pthread_join(dying.conn->wayland_thread, nullptr);
+         clear_touch_ids(dying.conn.get());
+@@ -4178,6 +4189,7 @@
+     /* A slot the compositor still held is dropped here too: the socket is
+      * already down, so its wl_buffer.release is never coming. */
+     dying.stream.slots.clear();
++    dying.stream = task_stream{};
+
+     if (dying.conn) {
+         dying.conn->buffer_map.clear();
+@@ -4189,6 +4201,8 @@
+         wl_conn_destroy(dying.conn.get());
+         dying.conn.reset();
+     }
++    if (display)
++        finish_task_scene_work(display, taskId);
+ }
+
+ static void open_task_conn(struct display *display, uint32_t taskId)
+@@ -4310,6 +4324,11 @@
+      * wl_buffers plus busy slots whose release will never come. A stale busy
+      * slot refuses the next post for it with -EBUSY, which is what earns
+      * SurfaceFlinger's 300-frame backoff. */
++    for (auto& [taskId, stream] : display->task_streams) {
++        auto window = display->windows.find(std::to_string(taskId));
++        leave_task_scene(display, taskId, stream,
++                         window == display->windows.end() ? nullptr : window->second.get());
++    }
+     display->task_streams.clear();
+
+     std::scoped_lock requests(display->conn_worker_mutex);
+@@ -4321,6 +4340,8 @@
+     auto it = display->task_conns.find(taskId);
+     if (it == display->task_conns.end())
+         return false;
++
++    cancel_task_scene_work(display, taskId);
+
+     struct dying_task_conn dying;
+     /* Phase A. End the session host-side first: the dispatch thread then
+diff --git a/hwcomposer/task_scene_acquire.h b/hwcomposer/task_scene_acquire.h
+new file mode 100644
+index 0000000..fff87b67e0f5960c38f4817c97232d95910f9a5d
+--- /dev/null
++++ b/hwcomposer/task_scene_acquire.h
+@@ -0,0 +1,139 @@
++#pragma once
++
++#include <algorithm>
++#include <chrono>
++#include <cstdint>
++#include <iterator>
++#include <map>
++#include <functional>
++#include <utility>
++#include <vector>
++
++namespace task_scene_acquire {
++
++template<class Wait, class Close>
++bool wait_and_close(std::vector<int>& fds, std::chrono::milliseconds timeout,
++                    Wait&& wait, Close&& close)
++{
++    bool ready = true;
++    const auto deadline = std::chrono::steady_clock::now() + timeout;
++
++    for (int fd : fds) {
++        if (fd < 0)
++            continue;
++
++        const auto now = std::chrono::steady_clock::now();
++        if (now >= deadline || wait(fd, static_cast<int>(
++                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count())) < 0) {
++            ready = false;
++            break;
++        }
++    }
++
++    for (int fd : fds) {
++        if (fd >= 0)
++            close(fd);
++    }
++    fds.clear();
++    return ready;
++}
++
++template<class Wait, class Close, class Commit>
++bool commit_after_acquire(std::vector<int>& fds, std::chrono::milliseconds timeout,
++                          bool acquire_handles_valid, Wait&& wait, Close&& close,
++                          Commit&& commit)
++{
++    const bool ready = wait_and_close(fds, timeout, std::forward<Wait>(wait),
++                                      std::forward<Close>(close));
++    if (!ready || !acquire_handles_valid)
++        return false;
++    std::forward<Commit>(commit)();
++    return true;
++}
++
++template<class Buffer>
++bool must_attach(bool requested, bool fresh_surface, Buffer const& attached, Buffer const& next)
++{
++    return requested || fresh_surface || attached != next;
++}
++
++template<class Point>
++class deferred_points
++{
++public:
++    void defer(uint32_t task_id, std::vector<Point>&& points)
++    {
++        if (points.empty())
++            return;
++        auto& pending = points_[task_id];
++        pending.insert(pending.end(), std::make_move_iterator(points.begin()),
++                       std::make_move_iterator(points.end()));
++    }
++
++    auto take_for_commit(uint32_t task_id, std::vector<Point>&& current) -> std::vector<Point>
++    {
++        auto pending = points_.find(task_id);
++        if (pending == points_.end())
++            return std::move(current);
++
++        current.insert(current.end(), std::make_move_iterator(pending->second.begin()),
++                       std::make_move_iterator(pending->second.end()));
++        points_.erase(pending);
++        return current;
++    }
++
++    auto take(uint32_t task_id) -> std::vector<Point>
++    {
++        auto pending = points_.find(task_id);
++        if (pending == points_.end())
++            return {};
++
++        auto result = std::move(pending->second);
++        points_.erase(pending);
++        return result;
++    }
++
++    void discard(uint32_t task_id)
++    {
++        points_.erase(task_id);
++    }
++
++private:
++    std::map<uint32_t, std::vector<Point>> points_;
++};
++
++template<class Point>
++class cancelled_points
++{
++public:
++    void begin(uint32_t task_id)
++    {
++        held_.try_emplace(task_id);
++    }
++
++    void hold(uint32_t task_id, std::vector<Point>&& points)
++    {
++        auto held = held_.find(task_id);
++        if (held == held_.end() || points.empty())
++            return;
++
++        held->second.insert(held->second.end(), std::make_move_iterator(points.begin()),
++                            std::make_move_iterator(points.end()));
++    }
++
++    auto finish(uint32_t task_id) -> std::vector<Point>
++    {
++        auto held = held_.find(task_id);
++        if (held == held_.end())
++            return {};
++
++        auto result = std::move(held->second);
++        held_.erase(held);
++        return result;
++    }
++
++private:
++    std::map<uint32_t, std::vector<Point>> held_;
++};
++
++} // namespace task_scene_acquire
