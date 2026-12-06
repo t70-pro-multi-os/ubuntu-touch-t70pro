@@ -121,6 +121,32 @@ boot with a different platform key. For a release build, sign the Android
 target-files package with the project's approved release keys before
 extracting its system image. [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds)
 
+With the Waydroid product checkout prepared by `build-images.sh`, build its
+target-files and matching OTA tools in the Linux build environment:
+
+```sh
+T70_WAYDROID_GRAPHICS=host waydroid/build-images.sh m target-files-package otatools-package dist
+```
+
+If you also build a Mesa vendor image, keep the host target-files before
+running the same command with `T70_WAYDROID_GRAPHICS=mesa`. Keep the product
+configuration, including the GAPPS selection, consistent across both builds.
+Use `sign_target_files_apks` from the matching OTA tools with the project's
+approved APK, APEX and applicable AVB key mappings. [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds)
+
+Export the signed Waydroid images with:
+
+```sh
+platform_sha=$(openssl x509 -in /path/to/platform.x509.pem -outform DER | sha256sum | cut -d ' ' -f 1)
+waydroid/export-signed-images.sh signed-host-target_files.zip "$platform_sha" ./signed-images
+```
+
+For a paired build, append `signed-mesa-target_files.zip` to the export command.
+The export expands Android sparse images when needed, checks the system APK
+signature, and requires an identical signed `system.img` across the host and
+Mesa target-files before writing `vendor-mesa.img`. It writes a hash manifest
+into the new output directory.
+
 To verify the exact platform signer before producing Waydroid OTA channel
 files, pass the approved **public certificate** fingerprint to the packager:
 
