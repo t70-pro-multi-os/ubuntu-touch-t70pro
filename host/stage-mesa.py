@@ -122,7 +122,7 @@ def stage_mesa(build, destination):
         stage = Path(work) / "root"
         stage.mkdir()
         subprocess.run(["meson", "install", "-C", str(build), "--no-rebuild", "--destdir",
-                        str(stage)], check=True)
+                        str(stage), "--skip-subprojects=*"], check=True)
         check_stage(stage, *layout)
         destination.mkdir()
         try:

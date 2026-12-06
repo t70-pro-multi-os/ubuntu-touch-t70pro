@@ -23,6 +23,9 @@ including Gallium, GBM, and any configured X11 DRI libraries, and publishes the
 new staging directory. Run it with Python 3.9 or newer. The package should
 preserve the install destinations configured in Meson.
 
+The staged tree contains Mesa's own install targets. Package its dependencies
+separately if you build any of them as Meson subprojects.
+
 Keep PanVK's Vulkan manifest in the private directory shown above on T70 images
 that switch between Panfrost/KMS and the vendor/HWC stack. The system Vulkan
 loader searches its usual directories, typically `/usr/share/vulkan/icd.d` for

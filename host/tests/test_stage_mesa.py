@@ -77,6 +77,7 @@ class StageMesaTest(unittest.TestCase):
                               "from pathlib import Path\n"
                               "assert sys.argv[1:3] == ['install', '-C']\n"
                               "assert sys.argv[4:6] == ['--no-rebuild', '--destdir']\n"
+                              "assert sys.argv[7:] == ['--skip-subprojects=*']\n"
                               f"runpy.run_path({str(Path(__file__).resolve())!r})"
                               "['install_fixture'](Path(sys.argv[3]), Path(sys.argv[6]))\n")
         fake_meson.chmod(0o755)
