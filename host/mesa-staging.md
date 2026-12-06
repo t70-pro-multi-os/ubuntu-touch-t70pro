@@ -190,6 +190,29 @@ check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
 Mali hardware on the target. Sandboxed applications also need access to the
 render node and compatible Mesa libraries in their own runtime.
 
+### Build a Debian or Ubuntu ARM64 package
+
+Use `dpkg-dev` and `binutils` in the target distribution with Mesa's runtime
+dependency packages installed. Build the Mesa archive for that distribution
+under `/opt/t70-mesa` with GLVND EGL, GBM and PanVK. The recipe reads the
+archive's ARM64 ELF dependencies and resolves them against the target's
+package metadata. It also declares the GLVND and Vulkan loaders opened at
+runtime, with GLX included when installed in the archive.
+
+```sh
+mkdir -p out
+host/build-deb-package.sh \
+  /path/to/t70-mesa-linux-arm64.tar.gz \
+  2e37a991815f505beca026413a7fc70dacad6a09f2d62dc9afde335784a0a2df \
+  27.0.0~git20261206.98d14f2b4bd4-1~ubuntu26.04.1 out
+sudo apt install ./out/t70-mesa-private_27.0.0~git20261206.98d14f2b4bd4-1~ubuntu26.04.1_arm64.deb
+host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
+```
+
+Use the SHA-256 and version of your archive. The example ABI was tested on
+Ubuntu 26.04 ARM64. Rebuild the archive for older releases or distributions
+with different runtime libraries.
+
 ### Build an Arch ARM package
 
 Build the native package on an Arch Linux ARM64 machine with the distribution's
