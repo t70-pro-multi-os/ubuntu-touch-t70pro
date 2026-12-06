@@ -99,12 +99,18 @@ linker namespace in the guest.
   Widevine session, a secure decoder and a protected layer. In KMS mode
   also compare completed secure frames and errors. Check the tablet panel
   for video in both modes.
-- `waydroid/check-widevine.sh` shows on the device whether the TEE gives L1
-  with the bootloader unlocked and whether the keybox is intact.
+- `waydroid/check-widevine.sh` reports service availability, boot state
+  and whether TEE storage is present. Its optional `--query` asks the
+  host HAL for its advertised levels. To check the level of an Android
+  session, read `MediaDrm.getSecurityLevel(sessionId)` and require
+  `SECURITY_LEVEL_HW_SECURE_ALL`. That check establishes the session's
+  level. Verify secure decoding and panel output during protected playback.
 - For native Ubuntu Touch playback, the browser installer supplies the
-  Linux Widevine CDM. Native L1 requires an authorized hardware-backed CDM
-  integration with secure decoding and protected display. The Waydroid HAL
-  integration does not provide that native browser interface.
+  Linux Widevine CDM. QtWebEngine 6.11 registers the Linux library CDM as
+  software-secure. Native L1 requires a Widevine client and OEMCrypto
+  integration approved for the T70's boot configuration, plus a native
+  player that maintains the protected path through decoding and display.
+  The host HAL forwarding described above serves Android MediaDrm clients.
 - Apps also check Play Integrity and device certification, which is a
   separate matter from Widevine. Waydroid reports the host's own build
   fingerprint (`ro.build.fingerprint` from `ro.vendor.build.fingerprint`,
