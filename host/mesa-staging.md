@@ -81,6 +81,26 @@ host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
 Use `--driver panfrost` or `--driver zink` to select a Gallium driver for
 an OpenGL test, and pass the prefix used to build the archive.
 
+### Use a private archive with Nix
+
+On glibc AArch64 Linux, `host/mesa-private.nix` packages the tested
+no-LLVM GLVND build with Panfrost, PanVK and Zink. Its input archive
+contains `opt/t70-mesa`, with libraries under `lib64` and the PanVK
+and GLVND manifests under `share`. The recipe checks the supplied SHA-256,
+moves the libraries into the Nix output, and points the manifests and
+Zink's Vulkan loader search at the store.
+
+```sh
+mesa=$(nix-build host/mesa-private.nix --no-out-link \
+  --arg archive /absolute/path/to/t70-mesa-linux-arm64-no-llvm.tar.gz \
+  --argstr sha256 2e37a991815f505beca026413a7fc70dacad6a09f2d62dc9afde335784a0a2df)
+"$mesa/bin/mesa-run" -- vulkaninfo --summary
+```
+
+Use the SHA-256 of your archive. The verified archive in the example
+requires `GLIBC_2.43` symbols and was tested with glibc 2.44. The launcher
+selects the private drivers for the command and its children.
+
 After installing the native package over a compatible Panfrost-enabled kernel,
 check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
 `kms-vulkan run vulkaninfo --summary` in KMS mode. Verify the renderer reports
