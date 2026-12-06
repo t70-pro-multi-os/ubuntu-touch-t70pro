@@ -19,6 +19,28 @@ property() {
     printf '%s=%s\n' "$key" "${value:-unavailable}"
 }
 
+build_id() {
+    # On ARM64 these are little-endian ELF notes with a GNU SHA-1 descriptor.
+    note=$(od -An -v -tx1 "$1" 2>/dev/null) || return 1
+    note=$(printf '%s' "$note" | tr -d '[:space:]')
+    header=040000001400000003000000474e5500
+    id=${note#"$header"}
+    [ "$id" != "$note" ] && [ "${#id}" -eq 40 ] || return 1
+    printf '%s\n' "$id"
+}
+
+display_module_build_ids() {
+    for module in mediatek_drm_v1 mtk_disp_sec; do
+        path=/sys/module/$module
+        if [ ! -d "$path" ]; then
+            printf '%s: no live module in sysfs\n' "$module"
+            continue
+        fi
+        id=$(build_id "$path/notes/.note.gnu.build-id") || id=unavailable
+        printf '%s: live build ID %s\n' "$module" "$id"
+    done
+}
+
 drm_state() {
     readable=0
     for state in /sys/kernel/debug/dri/[0-9]*/state; do
@@ -40,6 +62,8 @@ drm_state() {
 }
 
 echo "== 0. graphics mode and host display"
+printf 'Host observation time: %s\n' "$(date -Is)"
+printf 'Host boot ID: %s\n' "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unavailable)"
 mode=$(/usr/libexec/t70pro/gfx-mode 2>/dev/null)
 printf 'Host graphics: %s\n' "${mode:-unknown}"
 timeout 15 waydroid status 2>/dev/null | grep -E '^(Session|Container|Graphics):' ||
@@ -53,6 +77,7 @@ case "$mode" in
         fi
         ;;
     kms)
+        display_module_build_ids
         if [ -r /run/t70pro/kms-planes.env ]; then
             grep -E '^(MIR_SERVER_PLATFORM_DISPLAY_LIBS|MIR_CLIENT_BUFFER_PASSTHROUGH|MIR_PROTECTED_BUFFER_CONVERTER)=' \
                 /run/t70pro/kms-planes.env

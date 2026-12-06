@@ -96,9 +96,11 @@ linker namespace in the guest.
   `persist.waydroid.protected_overlay=true` with the appropriate host
   display path. Run `check-protected-video.sh` before and during an
   authorized protected stream. Look for an active `HW_SECURE_ALL`
-  Widevine session, a secure decoder and a protected layer. In KMS mode
-  also compare completed secure frames and errors. Check the tablet panel
-  for video in both modes.
+  Widevine session, a secure decoder and a protected layer. In KMS mode,
+  confirm both captures have the same boot ID, compare the live
+  `mediatek_drm_v1` and `mtk_disp_sec` build IDs to the paired build
+  artifacts, and compare completed secure frames and errors. Check the
+  tablet panel for video in both modes.
 - `waydroid/check-widevine.sh` reports service availability, boot state
   and whether TEE storage is present. Its optional `--query` asks the
   host HAL for its advertised levels. To check the level of an Android
