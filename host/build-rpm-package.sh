@@ -7,6 +7,7 @@ usage() {
 }
 
 [[ $# == 4 ]] || usage
+host=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 archive=$(realpath -- "$1")
 expected_sha=$(printf '%s' "$2" | tr 'A-F' 'a-f')
 version=$3
@@ -59,8 +60,9 @@ topdir=$work/rpmbuild
 mkdir -p "$topdir/BUILD" "$topdir/BUILDROOT" "$topdir/RPMS" \
     "$topdir/SOURCES" "$topdir/SPECS" "$topdir/SRPMS"
 cp -- "$archive" "$topdir/SOURCES/t70-mesa-linux-arm64.tar.gz"
+cp -- "$host/mesa-run" "$topdir/SOURCES/mesa-run"
 sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$expected_sha/g" \
-    "$(dirname -- "$0")/rpm/t70-mesa-private.spec.in" > "$topdir/SPECS/t70-mesa-private.spec"
+    "$host/rpm/t70-mesa-private.spec.in" > "$topdir/SPECS/t70-mesa-private.spec"
 
 rpmbuild -bb --define "_topdir $topdir" "$topdir/SPECS/t70-mesa-private.spec"
 

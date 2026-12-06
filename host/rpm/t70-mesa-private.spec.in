@@ -13,6 +13,7 @@ Summary:        Private-prefix Mesa Panfrost, PanVK and Zink drivers for T70
 License:        MIT AND BSD-3-Clause AND SGI-B-2.0
 URL:            https://www.mesa3d.org/
 Source0:        t70-mesa-linux-arm64.tar.gz
+Source1:        mesa-run
 ExclusiveArch:  aarch64
 Requires:       libglvnd-egl%{?_isa}
 Requires:       libglvnd-gles%{?_isa}
@@ -27,6 +28,10 @@ Applications select the private Mesa libraries and manifests explicitly.
 printf '%s  %s\n' @SHA256@ '%{SOURCE0}' | sha256sum -c
 mkdir -p '%{buildroot}'
 tar --no-same-owner -xzf '%{SOURCE0}' -C '%{buildroot}'
+install -Dm755 '%{SOURCE1}' '%{buildroot}/opt/t70-mesa/bin/mesa-run'
+install -d '%{buildroot}%{_bindir}'
+ln -s ../../opt/t70-mesa/bin/mesa-run '%{buildroot}%{_bindir}/t70-mesa-run'
 
 %files
 /opt/t70-mesa
+%{_bindir}/t70-mesa-run

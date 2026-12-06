@@ -190,6 +190,10 @@ check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
 Mali hardware on the target. Sandboxed applications also need access to the
 render node and compatible Mesa libraries in their own runtime.
 
+The Debian, Arch ARM, Alpine, and Fedora recipes install `t70-mesa-run`.
+Invoke `t70-mesa-run -- COMMAND` to select the packaged driver for that
+command. Use `--driver panfrost` or `--driver zink` to select a Gallium driver.
+
 ### Build a Debian or Ubuntu ARM64 package
 
 Use `dpkg-dev` and `binutils` in the target distribution with Mesa's runtime
@@ -206,7 +210,7 @@ host/build-deb-package.sh \
   2e37a991815f505beca026413a7fc70dacad6a09f2d62dc9afde335784a0a2df \
   27.0.0~git20261206.98d14f2b4bd4-1~ubuntu26.04.1 out
 sudo apt install ./out/t70-mesa-private_27.0.0~git20261206.98d14f2b4bd4-1~ubuntu26.04.1_arm64.deb
-host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
+t70-mesa-run -- vulkaninfo --summary
 ```
 
 Use the SHA-256 and version of your archive. The example ABI was tested on
@@ -228,12 +232,12 @@ host/build-arch-package.sh \
   2e37a991815f505beca026413a7fc70dacad6a09f2d62dc9afde335784a0a2df \
   27.0.0.r20261206.g98d14f2b4bd4 out
 sudo pacman -U out/t70-mesa-private-27.0.0.r20261206.g98d14f2b4bd4-1-aarch64.pkg.tar.zst
+t70-mesa-run -- vulkaninfo --summary
 ```
 
 Use the SHA-256 and Mesa revision of the archive you built. The Arch recipe
 declares its runtime dependencies so pacman resolves them on the target
-distribution. Use `host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary`
-to select its PanVK manifest and private libraries for a command.
+distribution.
 
 ### Build an Alpine APK
 
@@ -249,7 +253,7 @@ host/build-alpine-package.sh \
   9fa0444c02d5bdde8bcee28d1c3f76bbdfaae056f062201f154e0d2e3f60535f \
   27.0.0_pre20261206-r0 out
 apk add --allow-untrusted out/t70-mesa-alpine-27.0.0_pre20261206-r0.apk
-host/mesa-run --prefix /opt/t70-mesa-alpine -- vulkaninfo --summary
+t70-mesa-run -- vulkaninfo --summary
 ```
 
 Use the SHA-256 and version of the archive you built. The recipe derives APK
@@ -274,7 +278,7 @@ mkdir -p out
 host/build-rpm-package.sh \
   "$archive" "$sha256" "$version" out
 sudo dnf install "out/t70-mesa-private-$version-1.fc44.aarch64.rpm"
-host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
+t70-mesa-run -- vulkaninfo --summary
 ~~~
 
 Use the SHA-256 and version of your archive. RPM derives additional shared

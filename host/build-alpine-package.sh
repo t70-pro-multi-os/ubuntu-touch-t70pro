@@ -11,6 +11,7 @@ fail() {
 
 [ "$#" -eq 4 ] || fail 'Usage: build-alpine-package.sh MESA_ARCHIVE SHA256 VERSION OUTPUT_DIR'
 [ "$(apk --print-arch)" = aarch64 ] || fail 'run this recipe on Alpine ARM64'
+host=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 archive=$(realpath "$1")
 expected=$(printf '%s' "$2" | tr 'A-F' 'a-f')
 version=$3
@@ -69,6 +70,10 @@ awk -F '|' '
     }
 ' "$work/elf" > "$work/dependencies" || fail 'expected only ARM64 musl ELF libraries'
 depends=$(sort "$work/dependencies" | paste -sd ' ' -)
+
+install -Dm755 "$host/mesa-run" "$prefix/bin/mesa-run"
+install -d "$work/root/usr/bin"
+ln -s ../../opt/t70-mesa-alpine/bin/mesa-run "$work/root/usr/bin/t70-mesa-run"
 
 name=t70-mesa-alpine
 package="$output/$name-$version.apk"

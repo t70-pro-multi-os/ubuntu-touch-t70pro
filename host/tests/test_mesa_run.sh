@@ -6,6 +6,7 @@ host=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 launcher=$host/mesa-run
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+work=$(CDPATH='' cd -- "$work" && pwd -P)
 glvnd="$work/glvnd prefix"
 standalone="$work/standalone"
 relocated="$work/moved"
@@ -56,6 +57,8 @@ fi
 [ "$__GLX_VENDOR_LIBRARY_NAME" = old ]
 [ "$VK_LOADER_DRIVERS_DISABLE" = '*' ]
 
+expect_failure 'the prefix must be an absolute path' --prefix '' -- true
+
 stage_panvk "$standalone" lib '../../../lib/libvulkan_panfrost.so'
 touch "$standalone/lib/libEGL.so.1"
 "$launcher" --prefix "$standalone" -- env > "$work/standalone.env"
@@ -64,6 +67,22 @@ if grep -Eq '^(__EGL_VENDOR_LIBRARY_FILENAMES|__GLX_VENDOR_LIBRARY_NAME|MESA_LOA
     exit 1
 fi
 
+for provider in t70-mesa t70-mesa-alpine; do
+    root="$work/installed-$provider"
+    installed="$root/opt/$provider"
+    stage_panvk "$installed" lib '../../../lib/libvulkan_panfrost.so'
+    touch "$installed/lib/libEGL.so.1"
+    mkdir -p "$installed/bin" "$root/usr/bin"
+    cp "$launcher" "$installed/bin/mesa-run"
+    ln -s "../../opt/$provider/bin/mesa-run" "$root/usr/bin/t70-mesa-run"
+    (
+        PATH="$root/usr/bin:$PATH"
+        t70-mesa-run -- env > "$work/installed.env"
+    )
+    grep -Fxq "LD_LIBRARY_PATH=$installed/lib:/old/libraries" "$work/installed.env"
+    grep -Fxq "VK_DRIVER_FILES=$installed/share/vulkan/icd.d/panfrost_icd.json" "$work/installed.env"
+done
+
 stage_panvk "$relocated" lib64 "$glvnd/lib64/libvulkan_panfrost.so"
 expect_failure 'does not select the library installed under' --prefix "$relocated" -- true
 
@@ -71,4 +90,4 @@ mkdir -p "$glvnd/lib"
 touch "$glvnd/lib/libvulkan_panfrost.so"
 expect_failure 'multiple PanVK library directories' --prefix "$glvnd" -- true
 
-printf '%s\n' 'Stale selectors, standalone EGL, moved ICD, mixed prefixes, and parent environment passed.'
+printf '%s\n' 'Installed launchers, stale selectors, standalone EGL, moved ICD, mixed prefixes, and parent environment passed.'

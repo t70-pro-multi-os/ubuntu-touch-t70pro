@@ -12,8 +12,8 @@ depends=(
   'wayland' 'expat' 'zlib' 'zstd' 'systemd-libs' 'vulkan-icd-loader'
 )
 options=('!strip' '!debug' '!lto' '!zipman' '!purge')
-source=('mesa.tar.gz')
-sha256sums=('@SHA256@')
+source=('mesa.tar.gz' 'mesa-run')
+sha256sums=('@SHA256@' '@LAUNCHER_SHA256@')
 
 package() {
   for file in \
@@ -30,4 +30,7 @@ package() {
 
   install -d "$pkgdir/opt"
   cp -a "$srcdir/opt/t70-mesa" "$pkgdir/opt/"
+  install -Dm755 "$srcdir/mesa-run" "$pkgdir/opt/t70-mesa/bin/mesa-run"
+  install -d "$pkgdir/usr/bin"
+  ln -s ../../opt/t70-mesa/bin/mesa-run "$pkgdir/usr/bin/t70-mesa-run"
 }

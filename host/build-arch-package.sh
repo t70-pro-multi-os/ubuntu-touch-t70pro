@@ -7,6 +7,7 @@ usage() {
 }
 
 [[ $# == 4 ]] || usage
+host=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 archive=$(realpath -- "$1")
 expected_sha=$(printf '%s' "$2" | tr 'A-F' 'a-f')
 version=$3
@@ -54,8 +55,10 @@ done <<< "$members"
 work=$(mktemp -d "${TMPDIR:-/tmp}/t70-mesa-arch.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cp -- "$archive" "$work/mesa.tar.gz"
+cp -- "$host/mesa-run" "$work/mesa-run"
+read -r launcher_sha _ < <(sha256sum < "$work/mesa-run")
 sed -e "s/@PKGVER@/$version/g" -e "s/@SHA256@/$expected_sha/g" \
-    "$(dirname -- "${BASH_SOURCE[0]}")/arch/PKGBUILD.in" > "$work/PKGBUILD"
+    -e "s/@LAUNCHER_SHA256@/$launcher_sha/g" "$host/arch/PKGBUILD.in" > "$work/PKGBUILD"
 cp -- /etc/makepkg.conf "$work/makepkg.conf"
 printf "\nPKGEXT='.pkg.tar.zst'\n" >> "$work/makepkg.conf"
 

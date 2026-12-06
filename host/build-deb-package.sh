@@ -10,6 +10,7 @@ fail() {
 
 [[ $# == 4 ]] || fail 'Usage: build-deb-package.sh MESA_ARCHIVE SHA256 VERSION OUTPUT_DIR'
 [[ $(dpkg --print-architecture) == arm64 ]] || fail 'run this recipe in the target ARM64 distribution'
+host=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 archive=$(realpath -- "$1")
 expected=$(printf '%s' "$2" | tr 'A-F' 'a-f')
 version=$3
@@ -90,7 +91,10 @@ rm -- "$tree/DEBIAN/shlibs"
 # GLVND dispatch and Zink open these libraries independently of DT_NEEDED.
 depends="libegl1, libgles2, libvulkan1, $depends"
 if [[ -f $libdir/libGLX_mesa.so.0 ]]; then depends="libgl1, libglx0, $depends"; fi
-installed_size=$(du -sk "$prefix" | cut -f1)
+install -Dm755 "$host/mesa-run" "$prefix/bin/mesa-run"
+install -d "$tree/usr/bin"
+ln -s ../../opt/t70-mesa/bin/mesa-run "$tree/usr/bin/t70-mesa-run"
+installed_size=$(du -sk -c "$tree/opt" "$tree/usr" | awk 'END {print $1}')
 cat > "$tree/DEBIAN/control" <<CONTROL
 Package: $name
 Version: $version
@@ -105,7 +109,7 @@ Description: Private-prefix Panfrost, PanVK and Zink build for ARM64
 CONTROL
 (
     cd "$tree"
-    find opt -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums
+    find opt usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums
 )
 staged=$(mktemp "$output/.t70-mesa-deb.XXXXXXXX")
 dpkg-deb --root-owner-group --build "$tree" "$staged"
