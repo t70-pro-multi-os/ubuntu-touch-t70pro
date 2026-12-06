@@ -31,6 +31,12 @@ split and dependency metadata used by that distribution. For example, Fedora's
 Mesa packages own files under `/usr/lib64/dri`, `/usr/lib64/gbm`, and
 `/usr/share/drirc.d`. To install the T70 build alongside those packages, use
 a private prefix such as `/opt/t70-mesa` and select its manifests as shown below.
+Set `--prefix=/opt/t70-mesa --libdir=lib64` and
+`-Dvulkan-icd-dir=share/vulkan/icd.d` in the Meson setup command to place the
+entire installation under that prefix.
+To distribute this tree as an archive, package the `opt` directory from the
+staging root and extract it at the same prefix on the target. Build the tree
+against the target distribution's libraries before packaging it.
 
 Keep PanVK's Vulkan manifest in the private directory shown above on T70 images
 that switch between Panfrost/KMS and the vendor/HWC stack. The system Vulkan
@@ -48,6 +54,21 @@ PANVK_MANIFEST=/opt/t70-mesa/share/vulkan/icd.d/panfrost_icd.aarch64.json
 
 For a custom prefix, the package must also make its libraries available to
 the target's dynamic linker according to the distribution's conventions.
+For a per-command test of the private-prefix build, use a shell environment
+like the following. It selects this build's drivers and leaves the login
+session's loader settings available to other programs.
+
+```sh
+(
+  mesa=/opt/t70-mesa
+  export LD_LIBRARY_PATH="$mesa/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
+  export VK_DRIVER_FILES="$mesa/share/vulkan/icd.d/panfrost_icd.aarch64.json"
+  export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+  export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+  vulkaninfo --summary
+)
+```
 
 After installing the native package over a compatible Panfrost-enabled kernel,
 check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
