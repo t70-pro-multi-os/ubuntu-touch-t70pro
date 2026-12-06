@@ -130,6 +130,9 @@
 #                  MediaTek's tiled NV12 with its modifier; each kind of
 #                  buffer logged once; minigbm buffers with all their planes
 #                  (waydroid/GRAPHICS.md)
+#   hardware-waydroid-hwcomposer-validate-plane-fds.patch
+#                  select the dma-bufs in each handle, skipping metadata fds,
+#                  and require them to match the mapper's plane layout
 #   vendor-extra-init-mesa-on-android-vendor-hosts.patch
 #                  waydroid-init takes a host for Halium only with the host's
 #                  vendor bound over /vendor_extra (the bare directory is in
@@ -509,6 +512,8 @@ build)
     # android_wlegl (after the three hwcomposer patches above).
     grep -q "create_gralloc_dmabuf_wl_buffer" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
+    grep -q '"gralloc_dmabuf_fds.h"' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-validate-plane-fds.patch
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it
