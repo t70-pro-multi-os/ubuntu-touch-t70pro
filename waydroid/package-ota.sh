@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Waydroid OTA channels from the images waydroid/build-images.sh builds:
-#   waydroid/package-ota.sh <images dir> <base URL> [out dir]
+#   waydroid/package-ota.sh [--development] <images dir> <base URL> [out dir]
 # <images dir> holds system.img and vendor.img (out/target/product/waydroid_arm64_only,
 # or a copy of them), and vendor-mesa.img if the Mesa vendor image was built
 # (T70_WAYDROID_GRAPHICS=mesa or both); <base URL> is where the out dir will
@@ -25,8 +25,8 @@
 #   sudo waydroid init -c <base URL>/system -v <base URL>/vendor
 # or by default through /usr/share/waydroid-extra/channels.cfg, which this
 # prints. Nothing is uploaded.
-# Set T70_WAYDROID_PLATFORM_SIGNER_SHA256 to require an approved platform
-# certificate before producing channel files.
+# Release channels require T70_WAYDROID_PLATFORM_SIGNER_SHA256. Use
+# --development to package an image for testing without an approved signer.
 #
 # HALIUM_16 is what UBports' Waydroid reports for the T70's vendor (no
 # ro.vndk.version; ro.vendor.build.version.sdk 36, patch 0008). MAINLINE is
@@ -36,6 +36,16 @@
 # the kernel's GPU driver). Without vendor-mesa.img that file points at the
 # host-graphics image, as before.
 set -euo pipefail
+development=0
+if [[ ${1:-} == --development ]]; then
+    development=1
+    shift
+fi
+signer=${T70_WAYDROID_PLATFORM_SIGNER_SHA256:-}
+if [[ $development == 0 && -z $signer ]]; then
+    echo 'Release OTA requires T70_WAYDROID_PLATFORM_SIGNER_SHA256. Use --development for a test image.' >&2
+    exit 1
+fi
 images=$(realpath "${1:?images dir with system.img and vendor.img}")
 base=${2:?base URL the out dir is served from}
 base=${base%/}
@@ -51,9 +61,9 @@ vendor_types="HALIUM_16 MAINLINE"
 for f in system.img vendor.img; do
     [ -f "$images/$f" ] || { echo "no $images/$f" >&2; exit 1; }
 done
-if [[ -n ${T70_WAYDROID_PLATFORM_SIGNER_SHA256:-} ]]; then
+if [[ -n $signer ]]; then
     here=$(cd -- "$(dirname -- "$0")" && pwd -P)
-    "$here/verify-platform-signer.sh" "$images/system.img" "$T70_WAYDROID_PLATFORM_SIGNER_SHA256"
+    "$here/verify-platform-signer.sh" "$images/system.img" "$signer"
 fi
 mesa=
 [ ! -f "$images/vendor-mesa.img" ] || mesa=$images/vendor-mesa.img
@@ -137,6 +147,6 @@ rom_type = $rom
 system_type = $system_type
 EOF
 echo "OTA channels in $out:"
-(cd "$out" && find . -type f -printf '%10s %p\n' | sort -k2)
+(cd "$out" && find . -type f -exec stat -c '%10s %n' {} + | sort -k2)
 echo "channels.cfg for /usr/share/waydroid-extra/channels.cfg:"
 cat "$out/channels.cfg"

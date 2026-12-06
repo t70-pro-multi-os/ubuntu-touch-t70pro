@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Waydroid images and their OTA channel in one go:
-#   waydroid/build-release.sh [--gapps] [--graphics host|mesa|both] [--vendor-only] <images dir> <channel out dir> <base URL>
+#   waydroid/build-release.sh [--development] [--gapps] [--graphics host|mesa|both] [--vendor-only] <images dir> <channel out dir> <base URL>
+#     --development    build and package for testing without an approved signer
 #     --gapps          Google apps (T70_WAYDROID_GAPPS=1, channel type GAPPS)
 #     --graphics       which vendor images to build (T70_WAYDROID_GRAPHICS,
 #                      waydroid/build-images.sh): host (default) system.img
@@ -24,8 +25,10 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 type=VANILLA
 graphics=host
+development=
 while :; do
     case "${1:-}" in
+        --development) development=$1; shift ;;
         --gapps) export T70_WAYDROID_GAPPS=1; type=GAPPS; shift ;;
         --graphics) graphics="${2:?host, mesa or both}"; shift 2 ;;
         --vendor-only) export T70_WAYDROID_VENDOR_ONLY=1; shift ;;
@@ -37,6 +40,11 @@ export T70_WAYDROID_GRAPHICS=$graphics
 images="$(realpath -m "${1:?images dir}")"
 channel="$(realpath -m "${2:?channel out dir}")"
 base="${3:?base URL}"
+signer=${T70_WAYDROID_PLATFORM_SIGNER_SHA256:-}
+if [[ -z $development && -z $signer ]]; then
+    echo 'WAYDROID-END failed: release OTA requires T70_WAYDROID_PLATFORM_SIGNER_SHA256. Use --development for a test image.' >&2
+    exit 1
+fi
 tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
 product=waydroid_arm64_only
 cd "$here"
@@ -56,21 +64,38 @@ else
     [ "$graphics" = mesa ] || built="vendor.img"
     [ "$graphics" = mesa ] || [ "${T70_WAYDROID_VENDOR_ONLY:-0}" = 1 ] || built="system.img $built"
     [ "$graphics" = host ] || built="$built vendor-mesa.img"
-    mkdir -p "$images"
-    for f in $built; do
-        if [ -s "$o/$f" ]; then cp "$o/$f" "$images/"; else result="failed: no $f"; fi
-    done
-    for f in system.img vendor.img; do
-        [ -s "$images/$f" ] || result="failed: no $f in $images"
-    done
+    system=$images/system.img
+    if [[ $graphics != mesa && ${T70_WAYDROID_VENDOR_ONLY:-0} != 1 ]]; then
+        system=$o/system.img
+    fi
+    if [[ -n $signer ]] && ! waydroid/verify-platform-signer.sh "$system" "$signer"; then
+        result="failed: platform signer"
+    else
+        mkdir -p "$images"
+        for f in $built; do
+            if [ ! -s "$o/$f" ]; then
+                result="failed: no $f"
+                break
+            elif ! cp "$o/$f" "$images/"; then
+                result="failed: copy $f"
+                break
+            fi
+        done
+        for f in system.img vendor.img; do
+            [ -s "$images/$f" ] || result="failed: no $f in $images"
+        done
+    fi
     [ "$result" != ok ] || sha256sum "$images"/*.img
 fi
 step restore
 waydroid/build-images.sh restore || { [ "$result" = ok ] && result="failed: restore"; }
 if [ "$result" = ok ]; then
     step "channel ($type)"
-    T70_WAYDROID_SYSTEM_TYPE=$type waydroid/package-ota.sh "$images" "$base" "$channel" || result="failed: channel"
-    find "$channel" -type f -exec ls -la {} \;
+    if T70_WAYDROID_SYSTEM_TYPE=$type waydroid/package-ota.sh ${development:+"$development"} "$images" "$base" "$channel"; then
+        find "$channel" -type f -exec ls -la {} \;
+    else
+        result="failed: channel"
+    fi
 fi
 echo "WAYDROID-END $result"
 [ "$result" = ok ]

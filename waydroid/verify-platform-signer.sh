@@ -10,7 +10,7 @@ fail() {
 
 [[ $# == 2 ]] || fail 'usage: verify-platform-signer.sh SYSTEM_IMG EXPECTED_SHA256'
 image=$1
-expected=${2,,}
+expected=$(printf '%s' "$2" | tr 'A-F' 'a-f')
 [[ $expected =~ ^[0-9a-f]{64}$ ]] || fail 'expected an approved platform certificate SHA-256'
 [[ -s $image ]] || fail "system image is missing: $image"
 apksigner=${APKSIGNER:-apksigner}

@@ -134,15 +134,16 @@ packages into an existing repository. Set
 `T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img` for build.sh to put the
 UBports recovery in.
 
-Waydroid (Android 16 for the container, 64-bit only; `--gapps` for the
-Google apps build):
+Waydroid development build (Android 16 for the container, 64-bit only,
+`--gapps` for the Google apps build):
 
 ```
-waydroid/build-release.sh --gapps ~/waydroid16-images-gapps ~/waydroid-ota-gapps file:///home/phablet/waydroid-ota
+waydroid/build-release.sh --development --gapps ~/waydroid16-images-gapps ~/waydroid-ota-gapps file:///home/phablet/waydroid-ota
 ```
 
 It syncs Waydroid's projects into the Halium tree, builds, and restores the
-tree for the Halium build afterwards.
+tree for the Halium build afterwards. For release channels, see the
+[Waydroid signing and export steps](waydroid/WIDEVINE.md).
 
 ### Keys
 

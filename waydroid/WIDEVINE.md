@@ -149,8 +149,7 @@ signature, and requires an identical signed `system.img` across the host and
 Mesa target-files before writing `vendor-mesa.img`. It writes a hash manifest
 into the new output directory.
 
-To verify the exact platform signer before producing Waydroid OTA channel
-files, pass the approved **public certificate** fingerprint to the packager:
+Release OTA channels require the approved **public certificate** fingerprint:
 
 ```sh
 export T70_WAYDROID_PLATFORM_SIGNER_SHA256=$(openssl x509 -in /path/to/platform.x509.pem -outform DER | sha256sum | cut -d ' ' -f 1)
@@ -160,7 +159,10 @@ waydroid/package-ota.sh /path/to/signed/images https://updates.example.org ./out
 The packager verifies the APK signature in `system.img` with Android SDK
 `apksigner`, rejects known AOSP development certificates and checks the actual
 signer against the approved fingerprint. Set `APKSIGNER` to the SDK tool's
-path when it is outside `PATH`.
+path when it is outside `PATH`. Use `--development` for a test OTA without an
+approved platform signer. The Ubuntu Touch rootfs recovery ZIP updates the
+host system and leaves the Waydroid system image on its persistent data path.
+Use the signed Waydroid channel to replace that image.
 
 Google Play's device-integrity verdict uses hardware-backed evidence of a
 locked bootloader and a certified OS image on Android 13 and later. Netflix

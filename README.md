@@ -241,11 +241,12 @@ binder devices of its own, `anbox-binder`, `anbox-hwbinder` and
 (`CONFIG_ANDROID_BINDER_DEVICES`, as UBports' GKI `halium.config` does).
 
 The images reach the device as a Waydroid OTA channel, the way Waydroid
-updates them (`waydroid upgrade`). `waydroid/package-ota.sh` writes the two
-channels and their zips for the URL they are served from:
+updates them (`waydroid upgrade`). Export the signed images and set
+`T70_WAYDROID_PLATFORM_SIGNER_SHA256` as described in [Widevine release
+signing](waydroid/WIDEVINE.md). Then write the channels and their zips:
 
 ```
-waydroid/package-ota.sh out/target/product/waydroid_arm64_only https://<host>/<path> out/waydroid-ota
+waydroid/package-ota.sh ./signed-images https://<host>/<path> out/waydroid-ota
 ```
 
 On the device, `sudo waydroid init -c https://<host>/<path>/system -v https://<host>/<path>/vendor`
