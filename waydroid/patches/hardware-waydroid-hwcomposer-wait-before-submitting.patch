@@ -1,0 +1,220 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: wait for acquire fences before Wayland submission
+
+Wait before buffer lookup, SHM readback and attachment. Keep the previous surface and preserve layer order when an acquire fence fails.
+
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -199,8 +199,7 @@
+          * the producer first so the copy is of the finished frame; the fence
+          * stays open, and the caller's wait on it then returns at once. */
+         if (buf->isShm && (!buf->shm_filled || layer_content_changed(layer))) {
+-            if (layer->acquireFenceFd != -1 && sync_wait(layer->acquireFenceFd, 100) < 0)
+-                ALOGW("get_wl_buffer: SHM layer fence %d not signalled in 100 ms", layer->acquireFenceFd);
++            /* The caller consumed the acquire fence before looking up the buffer. */
+             gralloc_handler.update_shm_buffer(pdev->display, buf.get());
+         }
+         return buf;
+@@ -600,15 +599,44 @@
+     });
+ }
+
++static void discard_acquire_fence(hwc_layer_1 *layer) {
++    const int fd = layer->acquireFenceFd;
++    layer->acquireFenceFd = -1;
++    if (fd >= 0)
++        close(fd);
++}
++
++static int wait_acquire_fence(hwc_layer_1 *layer) {
++    constexpr int acquireWaitMS = 100;
++    const int fd = layer->acquireFenceFd;
++    layer->acquireFenceFd = -1;
++    if (fd < 0)
++        return 0;
++
++    const int result = sync_wait(fd, acquireWaitMS);
++    const int wait_error = result < 0 ? errno : 0;
++    const int close_result = close(fd);
++    const int close_error = close_result < 0 ? errno : 0;
++    if (result < 0 || close_result < 0) {
++        const int error = result < 0 ? wait_error : close_error;
++        ALOGE("hwcomposer skipped frame with acquire fence %d after %d ms: %s",
++              fd, acquireWaitMS, strerror(error));
++        layer->releaseFenceFd = -1;
++        return -(error ? error : EIO);
++    }
++    return 0;
++}
++
+ static int apply_hwc_layer_to_surface_context(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index, surface_context &surface_context, std::shared_ptr<buffer> buf = nullptr) {
+-    constexpr int acquireWarningMS = 100;
+-    int res = -1;
++    hwc_layer->releaseFenceFd = -1;
++    if (wait_acquire_fence(hwc_layer) != 0)
++        return -1;
+
+     if (!buf) {
+         buf = get_wl_buffer(pdev, hwc_layer, hwc_layer_index);
+         if (!buf) {
+             ALOGE("Failed to get wayland buffer");
+-            goto out;
++            return -1;
+         }
+     }
+
+@@ -628,24 +656,8 @@
+         surface_context.set_buffer_scale(pdev->display->scale);
+     }
+
+-    // TODO: Implement explicit synchronization
+-    if (hwc_layer->acquireFenceFd != -1) {
+-        res = sync_wait(hwc_layer->acquireFenceFd, acquireWarningMS);
+-        if (res < 0 && errno == ETIME) {
+-            ALOGE("hwcomposer waited on fence %d for %d ms", hwc_layer->acquireFenceFd,
+-                  acquireWarningMS);
+-        }
+-    } else {
+-        res = 0;
+-    }
+-
+     wl_surface_commit(surface_context.surface);
+-
+-out:
+-    if (hwc_layer->acquireFenceFd != -1) {
+-        close(hwc_layer->acquireFenceFd);
+-    }
+-    return res;
++    return 0;
+ }
+
+ int apply_hwc_layer_to_window(waydroid_hwc_composer_device_1 *pdev, hwc_layer_1 *hwc_layer, size_t hwc_layer_index, window *window) {
+@@ -653,20 +665,21 @@
+      * Attaching it blanks every card, which is what users report as "the
+      * screen turns black after a few seconds". Keep the last real frame
+      * attached until we wake instead. */
++    hwc_layer->releaseFenceFd = -1;
+     if (pdev->display->dozing.load()) {
+-        hwc_layer->releaseFenceFd = -1;
+-        if (hwc_layer->acquireFenceFd != -1) {
+-            close(hwc_layer->acquireFenceFd);
+-        }
++        discard_acquire_fence(hwc_layer);
+         return 0;
++    }
++
++    if (wait_acquire_fence(hwc_layer) != 0) {
++        window->skip_next_layer();
++        return -1;
+     }
+
+     std::shared_ptr<buffer> buf = get_wl_buffer(pdev, hwc_layer, hwc_layer_index);
+     if (!buf) {
+         ALOGE("Failed to get wayland buffer");
+-        if (hwc_layer->acquireFenceFd != -1) {
+-            close(hwc_layer->acquireFenceFd);
+-        }
++        window->skip_next_layer();
+         return -1;
+     }
+
+@@ -850,6 +863,10 @@
+
+     hwc_display_contents_1_t* contents = displays[HWC_DISPLAY_PRIMARY];
+     assert(contents);
++
++    contents->retireFenceFd = -1;
++    for (size_t i = 0; i < contents->numHwLayers; ++i)
++        contents->hwLayers[i].releaseFenceFd = -1;
+
+     maybe_dump_hal_state(pdev, contents);
+
+@@ -892,10 +909,8 @@
+                           pdev->display->task_conns.size());
+                 }
+                 /* Consume the frame without touching wayland. */
+-                for (size_t l = 0; l < contents->numHwLayers; l++) {
+-                    if (contents->hwLayers[l].acquireFenceFd != -1)
+-                        close(contents->hwLayers[l].acquireFenceFd);
+-                }
++                for (size_t l = 0; l < contents->numHwLayers; l++)
++                    discard_acquire_fence(&contents->hwLayers[l]);
+                 sw_sync_timeline_inc(pdev->timeline_fd, 1);
+                 contents->retireFenceFd = sw_sync_fence_create(pdev->timeline_fd, "hwc_contents_release", ++pdev->next_sync_point);
+                 return 0;
+@@ -1362,9 +1377,8 @@
+
+ int subsurface_cursor_handler::apply_cursor(waydroid_hwc_composer_device_1* pdev, hwc_layer_1* hwc_layer, size_t hwc_layer_index) {
+     if (!pdev->display->ctl->pointer_surface) {
+-        if (hwc_layer->acquireFenceFd != -1) {
+-            close(hwc_layer->acquireFenceFd);
+-        }
++        hwc_layer->releaseFenceFd = -1;
++        discard_acquire_fence(hwc_layer);
+         clear_previous_subsurface_if_needed(pdev);
+         return 0;
+     }
+@@ -1382,9 +1396,8 @@
+                   });
+     });
+     if (window_it == pdev->display->windows.end()) {
+-        if (hwc_layer->acquireFenceFd != -1) {
+-            close(hwc_layer->acquireFenceFd);
+-        }
++        hwc_layer->releaseFenceFd = -1;
++        discard_acquire_fence(hwc_layer);
+         clear_previous_subsurface_if_needed(pdev);
+         return 0;
+     }
+@@ -1395,7 +1408,7 @@
+         window_key = window_it->first;
+         return 0;
+     } else {
+-        window_key = {};
++        /* The last committed cursor is still visible; preserve its cleanup key. */
+         return res;
+     }
+ }
+@@ -1445,9 +1458,10 @@
+             return -1;
+         }
+         set_cursor(pdev->display);
+-    } else if (hwc_layer->acquireFenceFd != -1) {
+-        /* Not rendering the cursor still leaves us owning its fence */
+-        close(hwc_layer->acquireFenceFd);
++    } else {
++        /* Not rendering the cursor still leaves us owning its fence. */
++        hwc_layer->releaseFenceFd = -1;
++        discard_acquire_fence(hwc_layer);
+     }
+     return 0;
+ }
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -1322,11 +1322,13 @@
+ }
+
+ window::layer& window::get_next_layer() {
+-    if (lastLayer >= layers.size()) {
+-        assert(lastLayer == layers.size());
++    while (static_cast<size_t>(lastLayer) >= layers.size())
+         create_new_layer();
+-    }
+     return layers[lastLayer++];
++}
++
++void window::skip_next_layer() {
++    ++lastLayer;
+ }
+
+ window::layer& window::create_new_layer() {
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -459,6 +459,7 @@
+
+     window::layer &get_next_layer();
+     window::layer &create_new_layer();
++    void skip_next_layer();
+     void reset_per_set_state();
+
+     void minimize();

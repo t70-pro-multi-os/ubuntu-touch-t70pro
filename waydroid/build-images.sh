@@ -514,6 +514,10 @@ build)
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
     grep -q '"gralloc_dmabuf_fds.h"' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-validate-plane-fds.patch
+    grep -q 'query_buffer_protection' hardware/waydroid/hwcomposer/gralloc_handler.h \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-keep-protected-usage.patch
+    grep -q 'window::skip_next_layer' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-wait-before-submitting.patch
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it

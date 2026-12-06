@@ -1,0 +1,160 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: preserve Android protected usage across window routing
+
+Keep protected usage marked across android_wlegl and separate unsupported or unclassified Android buffers from ordinary Wayland export and CPU copies.
+
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -370,18 +370,23 @@
+         if (contents->hwLayers[i].flags & HWC_SKIP_LAYER)
+             continue;
+
+-        if (pdev->selected_mode->prepare(&contents->hwLayers[i], i) != 0) {
++        auto &layer = contents->hwLayers[i];
++        const auto protection = layer.handle
++                && pdev->display->gtype == GrallocType::GRALLOC_ANDROID
++                ? query_buffer_protection(layer.handle)
++                : waydroid::hwc::buffer_protection::unprotected;
++        if (pdev->selected_mode->prepare(&layer, i) != 0) {
+             return -1;
+         }
+
+-        /* Protected content SurfaceFlinger's GPU composition can only show
+-         * black: our own subsurface below its frame, which leaves the area
+-         * clear (persist.waydroid.protected_overlay). */
+-        auto &layer = contents->hwLayers[i];
+-        if (layer.compositionType == HWC_FRAMEBUFFER && protected_overlay_enabled()
+-                && is_protected_buffer(layer.handle)) {
++        const auto route = waydroid::hwc::route_protected_layer(
++                protection, protected_overlay_enabled());
++        if (route.force_framebuffer) {
++            layer.compositionType = HWC_FRAMEBUFFER;
++        } else if (route.mark_protected) {
+             layer.compositionType = HWC_OVERLAY;
+-            layer.hints |= HWC_HINT_CLEAR_FB;
++            if (route.clear_framebuffer)
++                layer.hints |= HWC_HINT_CLEAR_FB;
+         }
+     }
+
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -535,6 +535,11 @@
+ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_metadata& metadata, buffer_handle_t handle,
+                                                  const wl_buffer_listener *listener, void *listener_data)
+ {
++    const auto protection = query_buffer_protection(handle);
++    if (protection == waydroid::hwc::buffer_protection::unknown) {
++        ALOGE("create_android_wl_buffer: refusing a buffer with unknown protection usage");
++        return nullptr;
++    }
+     if (!conn->android_wlegl) {
+         if (conn->dmabuf)
+             return create_gralloc_dmabuf_wl_buffer(conn, metadata, handle, listener, listener_data);
+@@ -574,7 +579,7 @@
+
+     /* The host must know protected content so that it never samples it. */
+     int32_t usage = GRALLOC_USAGE_HW_RENDER;
+-    if (protected_overlay_enabled() && is_protected_buffer(handle))
++    if (protection == waydroid::hwc::buffer_protection::protected_content)
+         usage |= GRALLOC_USAGE_PROTECTED;
+     buf->wl_buffer = android_wlegl_create_buffer(conn->android_wlegl, buf->metadata.width, buf->metadata.height, buf->metadata.pixel_stride, metadata.format, usage, wlegl_handle);
+     android_wlegl_handle_destroy(wlegl_handle);
+@@ -685,20 +690,41 @@
+     return enabled;
+ }
+
+-bool is_protected_buffer(buffer_handle_t handle) {
++waydroid::hwc::buffer_protection query_buffer_protection(buffer_handle_t handle) {
++    using waydroid::hwc::buffer_protection;
++
+     if (!handle)
+-        return false;
++        return buffer_protection::unknown;
++
++    auto &mapper = android::GraphicBufferMapper::get();
+     uint64_t usage = 0;
+-    if (android::GraphicBufferMapper::get().getUsage(handle, &usage) != android::OK)
+-        return false;
+-    return (usage & GRALLOC_USAGE_PROTECTED) != 0;
++    if (mapper.getUsage(handle, &usage) == android::OK) {
++        return usage & GRALLOC_USAGE_PROTECTED
++                ? buffer_protection::protected_content
++                : buffer_protection::unprotected;
++    }
++
++    /* Some grallocs only answer metadata queries for an imported handle. */
++    buffer_handle_t imported = nullptr;
++    if (mapper.importBufferNoValidate(handle, &imported) != android::OK || !imported)
++        return buffer_protection::unknown;
++
++    const android::status_t result = mapper.getUsage(imported, &usage);
++    mapper.freeBuffer(imported);
++    if (result != android::OK)
++        return buffer_protection::unknown;
++
++    return usage & GRALLOC_USAGE_PROTECTED
++            ? buffer_protection::protected_content
++            : buffer_protection::unprotected;
+ }
+
+ bool cpu_render_to_pixels(buffer *buffer) {
+     const auto &metadata = buffer->metadata;
+
+     /* Protected content is not for the CPU either. */
+-    if (is_protected_buffer(buffer->handle))
++    if (query_buffer_protection(buffer->handle)
++            != waydroid::hwc::buffer_protection::unprotected)
+         return false;
+
+     switch (metadata.format) {
+--- a/hwcomposer/gralloc_handler.h
++++ b/hwcomposer/gralloc_handler.h
+@@ -29,6 +29,7 @@
+ #include <memory>
+
+ #include "wayland-hwc.h"
++#include "protected-layer-policy.h"
+
+ std::unique_ptr<buffer> create_shm_wl_buffer(wl_conn *conn, const buffer_metadata& metadata, buffer_handle_t handle);
+ std::unique_ptr<buffer> create_dmabuf_wl_buffer(wl_conn *conn, const buffer_metadata& metadata,
+@@ -45,8 +46,8 @@
+  * black. The host shows them on an overlay plane (Lomiri passes them on to
+  * the system compositor). Read once. */
+ bool protected_overlay_enabled();
+-/* Whether the buffer holds protected content (its gralloc usage). */
+-bool is_protected_buffer(buffer_handle_t handle);
++/* Query usage. Unknown is fail-closed because it may be protected. */
++waydroid::hwc::buffer_protection query_buffer_protection(buffer_handle_t handle);
+
+
+ class gralloc_handler {
+--- /dev/null
++++ b/hwcomposer/protected-layer-policy.h
+@@ -0,0 +1,26 @@
++#pragma once
++
++namespace waydroid::hwc {
++
++enum class buffer_protection {
++    unknown,
++    unprotected,
++    protected_content,
++};
++
++struct protected_layer_route {
++    bool force_framebuffer;
++    bool mark_protected;
++    bool clear_framebuffer;
++};
++
++constexpr protected_layer_route route_protected_layer(buffer_protection protection,
++                                                       bool protected_overlay_enabled) {
++    if (protection == buffer_protection::unprotected)
++        return {false, false, false};
++    if (protection == buffer_protection::protected_content && protected_overlay_enabled)
++        return {false, true, true};
++    return {true, false, false};
++}
++
++} // namespace waydroid::hwc
