@@ -4,7 +4,7 @@
 %global __spec_install_post %{nil}
 # Mesa is opt-in under /opt, so its GL and GBM SONAMEs are provided privately.
 %global __provides_exclude_from ^/opt/t70-mesa/
-%global __requires_exclude ^(libgallium-27[.]0[.]0-devel[.]so|libgbm[.]so[.]1|lib(EGL|GLX)_mesa[.]so[.]0)([(]|$)
+%global __requires_exclude ^(libgallium(-[0-9]+([.][0-9]+)*(-(devel|rc[0-9]+))?|_dri)[.]so([.][0-9]+)*|libgbm[.]so[.]1|lib(EGL|GLX)_mesa[.]so[.]0)([(]|$)
 
 Name:           t70-mesa-private
 Version:        @VERSION@
