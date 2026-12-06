@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf 'Usage: %s MESA_ARCHIVE SHA256 VERSION OUTPUT_DIR\n' "${0##*/}" >&2
+    exit 2
+}
+
+[[ $# == 4 ]] || usage
+archive=$(realpath -- "$1")
+expected_sha=$(printf '%s' "$2" | tr 'A-F' 'a-f')
+version=$3
+output=$(realpath -- "$4")
+
+[[ $(uname -m) == aarch64 ]] || {
+    printf 'build-arch-package: run makepkg on Arch ARM64\n' >&2
+    exit 2
+}
+[[ $(id -u) != 0 ]] || {
+    printf 'build-arch-package: makepkg must run as an unprivileged user\n' >&2
+    exit 2
+}
+[[ $expected_sha =~ ^[0-9a-f]{64}$ ]] || {
+    printf 'build-arch-package: SHA256 must be 64 hexadecimal digits\n' >&2
+    exit 2
+}
+[[ $version =~ ^[0-9][A-Za-z0-9._+]*$ ]] || {
+    printf 'build-arch-package: invalid Arch package version\n' >&2
+    exit 2
+}
+[[ -f $archive && -d $output && -x $(command -v makepkg) ]] || {
+    printf 'build-arch-package: archive, output directory, or makepkg is unavailable\n' >&2
+    exit 2
+}
+
+printf '%s  %s\n' "$expected_sha" "$archive" | sha256sum --check --status || {
+    printf 'build-arch-package: archive SHA256 mismatch\n' >&2
+    exit 1
+}
+
+members=$(tar -tzf "$archive")
+while IFS= read -r member; do
+    [[ $member != /* && /$member/ != *'/../'* ]] || {
+        printf 'build-arch-package: unsafe archive path %s\n' "$member" >&2
+        exit 1
+    }
+    [[ $member == opt || $member == opt/ || $member == opt/t70-mesa ||
+        $member == opt/t70-mesa/* ]] || {
+        printf 'build-arch-package: unexpected archive path %s\n' "$member" >&2
+        exit 1
+    }
+done <<< "$members"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/t70-mesa-arch.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cp -- "$archive" "$work/mesa.tar.gz"
+sed -e "s/@PKGVER@/$version/g" -e "s/@SHA256@/$expected_sha/g" \
+    "$(dirname -- "${BASH_SOURCE[0]}")/arch/PKGBUILD.in" > "$work/PKGBUILD"
+cp -- /etc/makepkg.conf "$work/makepkg.conf"
+printf "\nPKGEXT='.pkg.tar.zst'\n" >> "$work/makepkg.conf"
+
+(
+    cd "$work"
+    PKGDEST="$work" makepkg --config "$work/makepkg.conf" --cleanbuild --noconfirm
+)
+
+package="$work/t70-mesa-private-$version-1-aarch64.pkg.tar.zst"
+[[ -f $package ]] || {
+    printf 'build-arch-package: makepkg did not create %s\n' "${package##*/}" >&2
+    exit 1
+}
+destination="$output/${package##*/}"
+[[ ! -e $destination && ! -L $destination ]] || {
+    printf 'build-arch-package: output already exists: %s\n' "$destination" >&2
+    exit 1
+}
+staged=$(mktemp "$output/.t70-mesa.XXXXXXXX")
+trap 'rm -rf -- "$work"; rm -f -- "$staged"' EXIT
+install -m 0644 -- "$package" "$staged"
+ln -- "$staged" "$destination"
+printf '%s\n' "$destination"

@@ -190,6 +190,50 @@ check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
 Mali hardware on the target. Sandboxed applications also need access to the
 render node and compatible Mesa libraries in their own runtime.
 
+### Build an Arch ARM package
+
+Build the native package on an Arch Linux ARM64 machine with the distribution's
+normal `makepkg` tool and dependencies. The recipe installs under
+`/opt/t70-mesa`, preserving Arch's system Mesa files. Pass the archive made
+from the target's Meson staging tree, its SHA-256, a package version, and an
+existing output directory:
+
+```sh
+mkdir -p out
+host/build-arch-package.sh \
+  /path/to/t70-mesa-linux-arm64.tar.gz \
+  2e37a991815f505beca026413a7fc70dacad6a09f2d62dc9afde335784a0a2df \
+  27.0.0.r20261206.g98d14f2b4bd4 out
+sudo pacman -U out/t70-mesa-private-27.0.0.r20261206.g98d14f2b4bd4-1-aarch64.pkg.tar.zst
+```
+
+Use the SHA-256 and Mesa revision of the archive you built. The Arch recipe
+declares its runtime dependencies so pacman resolves them on the target
+distribution. Use `host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary`
+to select its PanVK manifest and private libraries for a command.
+
+### Build an Alpine APK
+
+Build the Mesa archive against Alpine ARM64's musl libraries with standalone
+EGL and the private prefix `/opt/t70-mesa-alpine`. On Alpine ARM64 with
+`apk-tools` 3 and `pax-utils`, run the recipe as root inside the build
+environment so the package records root ownership for the installed files.
+
+```sh
+mkdir -p out
+host/build-alpine-package.sh \
+  /path/to/t70-mesa-linux-arm64-musl.tar.gz \
+  9fa0444c02d5bdde8bcee28d1c3f76bbdfaae056f062201f154e0d2e3f60535f \
+  27.0.0_pre20261206-r0 out
+apk add --allow-untrusted out/t70-mesa-alpine-27.0.0_pre20261206-r0.apk
+host/mesa-run --prefix /opt/t70-mesa-alpine -- vulkaninfo --summary
+```
+
+Use the SHA-256 and version of the archive you built. The recipe derives APK
+dependencies from the staged ARM64 musl libraries and includes the Vulkan
+loader used by Zink. The example installs an unsigned local test package.
+For distribution, sign the APK and use the target's normal trust settings.
+
 Run the staging fixture tests with `python3 host/tests/test_stage_mesa.py`
 the private loader tests with `sh host/tests/test_mesa_run.sh`, and the
 session selection tests with `sh tests/mesa-runtime-test.sh`.

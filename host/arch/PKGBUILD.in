@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+pkgname=t70-mesa-private
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc='Private-prefix Panfrost, PanVK and Zink build for ARM64'
+arch=('aarch64')
+url='https://mesa3d.org/'
+license=('MIT')
+depends=(
+  'glibc>=2.43' 'libgcc' 'libstdc++' 'libdrm>=2.4.109' 'libglvnd'
+  'libx11' 'libxext' 'libxxf86vm' 'libxcb' 'libxshmfence'
+  'wayland' 'expat' 'zlib' 'zstd' 'systemd-libs' 'vulkan-icd-loader'
+)
+options=('!strip' '!debug' '!lto' '!zipman' '!purge')
+source=('mesa.tar.gz')
+sha256sums=('@SHA256@')
+
+package() {
+  for file in \
+    opt/t70-mesa/lib64/libvulkan_panfrost.so \
+    opt/t70-mesa/lib64/libEGL_mesa.so.0 \
+    opt/t70-mesa/lib64/libgbm.so.1 \
+    opt/t70-mesa/share/vulkan/icd.d/panfrost_icd.aarch64.json \
+    opt/t70-mesa/share/glvnd/egl_vendor.d/50_mesa.json; do
+    if [[ ! -e "$srcdir/$file" ]]; then
+      error "missing private Mesa runtime file: $file"
+      return 1
+    fi
+  done
+
+  install -d "$pkgdir/opt"
+  cp -a "$srcdir/opt/t70-mesa" "$pkgdir/opt/"
+}
