@@ -1,0 +1,237 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: wait for the host to release protected buffers
+
+Keep submitted protected buffers and their Wayland proxies alive until the
+compositor releases their attachments. Ordinary buffers retain the timed
+fallback for older compositors. Drop protected frames when a producer
+release fence cannot be made.
+
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index 5e83d53..ae93e5f 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -539,7 +539,12 @@ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_met
+         return nullptr;
+     }
++    const bool protected_content = protection == waydroid::hwc::buffer_protection::protected_content;
+     if (!conn->android_wlegl) {
+-        if (conn->dmabuf)
+-            return create_gralloc_dmabuf_wl_buffer(conn, metadata, handle, listener, listener_data);
++        if (conn->dmabuf) {
++            auto buf = create_gralloc_dmabuf_wl_buffer(conn, metadata, handle, listener, listener_data);
++            if (buf)
++                buf->protected_content = protected_content;
++            return buf;
++        }
+         ALOGE("create_android_wl_buffer called without android_wlegl or linux-dmabuf");
+         return nullptr;
+@@ -549,4 +554,5 @@ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_met
+     std::unique_ptr<buffer> buf { new buffer() };
+     buf->conn = conn;
++    buf->protected_content = protected_content;
+
+     buf->metadata = metadata;
+@@ -578,5 +584,5 @@ std::unique_ptr<buffer> create_android_wl_buffer(wl_conn *conn, const buffer_met
+     /* The host must know protected content so that it never samples it. */
+     int32_t usage = GRALLOC_USAGE_HW_RENDER;
+-    if (protection == waydroid::hwc::buffer_protection::protected_content)
++    if (protected_content)
+         usage |= GRALLOC_USAGE_PROTECTED;
+     buf->wl_buffer = android_wlegl_create_buffer(conn->android_wlegl, buf->metadata.width, buf->metadata.height, buf->metadata.pixel_stride, metadata.format, usage, wlegl_handle);
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 06d8e05..866a575 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -641,7 +641,9 @@ static int apply_hwc_layer_to_surface_context(waydroid_hwc_composer_device_1 *pd
+     }
+
+-    /* Signals once the host is done with this attachment (release_fence.h);
+-     * -1, released at once, for SHM copies or with the fences turned off. */
+-    hwc_layer->releaseFenceFd = buffer_release_fence(buf.get());
++    hwc_layer->releaseFenceFd = buffer_release_fence(buf);
++    if (buf->protected_content && hwc_layer->releaseFenceFd < 0) {
++        ALOGE("hwcomposer skipped a protected attachment without a release fence");
++        return -1;
++    }
+
+     surface_context.attach_buffer(buf);
+diff --git a/hwcomposer/release_fence.cpp b/hwcomposer/release_fence.cpp
+index 1bdc0d1..88da82e 100644
+--- a/hwcomposer/release_fence.cpp
++++ b/hwcomposer/release_fence.cpp
+@@ -18,4 +18,5 @@
+ #include "wayland-hwc.h"
+
++#include <cerrno>
+ #include <cutils/properties.h>
+ #include <libsync/sw_sync.h>
+@@ -24,15 +25,11 @@
+
+ void release_timeline::signal_one() {
+-    if (fd >= 0 && created > signaled) {
+-        sw_sync_timeline_inc(fd, 1);
++    if (fd >= 0 && created > signaled && sw_sync_timeline_inc(fd, 1) == 0)
+         ++signaled;
+-    }
+ }
+
+ void release_timeline::signal_all() {
+-    if (fd >= 0 && created > signaled) {
+-        sw_sync_timeline_inc(fd, created - signaled);
++    if (fd >= 0 && created > signaled && sw_sync_timeline_inc(fd, created - signaled) == 0)
+         signaled = created;
+-    }
+ }
+
+@@ -53,6 +50,7 @@ static std::chrono::milliseconds release_timeout() {
+ }
+
+-int buffer_release_fence(buffer *buf) {
+-    if (!buf || buf->isShm || !buf->conn || !buf->wl_buffer || !release_fences_enabled())
++int buffer_release_fence(const std::shared_ptr<buffer>& buf) {
++    if (!buf || buf->isShm || !buf->conn || !buf->wl_buffer ||
++        (!buf->protected_content && !release_fences_enabled()))
+         return -1;
+     wl_conn *conn = buf->conn;
+@@ -65,5 +63,5 @@ int buffer_release_fence(buffer *buf) {
+             if (!logged) {
+                 logged = true;
+-                ALOGE("release fences: no sw_sync timeline (%d); layers are released at once", errno);
++                ALOGE("release fences: no sw_sync timeline (%d)", errno);
+             }
+             return -1;
+@@ -73,7 +71,13 @@ int buffer_release_fence(buffer *buf) {
+     }
+     release_timeline &timeline = *buf->release;
++    const int fence = sw_sync_fence_create(timeline.fd, "waydroid-release", timeline.created + 1);
++    if (fence < 0)
++        return -1;
++    ++timeline.created;
++    if (buf->protected_content)
++        conn->pending_protected_buffers.try_emplace(buf->wl_buffer, buf);
+     timeline.composition = conn->release_composition;
+     timeline.replaced = {};
+-    return sw_sync_fence_create(timeline.fd, "waydroid-release", ++timeline.created);
++    return fence;
+ }
+
+@@ -84,5 +88,6 @@ void sweep_release_fences(wl_conn *conn) {
+     std::lock_guard<std::mutex> lock(conn->release_mutex);
+     for (auto &[wl_buf, timeline] : conn->releases) {
+-        if (timeline->composition == conn->release_composition || timeline->created == timeline->signaled)
++        if (timeline->composition == conn->release_composition || timeline->created == timeline->signaled ||
++            conn->pending_protected_buffers.count(wl_buf))
+             continue;
+         if (timeline->replaced == std::chrono::steady_clock::time_point{})
+@@ -105,10 +110,28 @@ void forget_release_timeline(buffer *buf) {
+ }
+
++void clear_disconnected_releases(wl_conn *conn) {
++    for (const auto& entry : conn->pending_protected_buffers)
++        entry.second->wl_buffer = nullptr;
++    conn->pending_protected_buffers.clear();
++    conn->releases.clear();
++}
++
+ static void buffer_released(void *data, struct wl_buffer *wl_buf) {
+     auto *conn = static_cast<wl_conn *>(data);
++    /* Dropping the last buffer ref can acquire release_mutex in its destructor. */
++    std::shared_ptr<buffer> retired;
+     std::lock_guard<std::mutex> lock(conn->release_mutex);
+     auto it = conn->releases.find(wl_buf);
+-    if (it != conn->releases.end())
+-        it->second->signal_one();
++    if (it == conn->releases.end())
++        return;
++    auto& timeline = *it->second;
++    timeline.signal_one();
++    if (timeline.created == timeline.signaled) {
++        auto pending = conn->pending_protected_buffers.find(wl_buf);
++        if (pending != conn->pending_protected_buffers.end()) {
++            retired = std::move(pending->second);
++            conn->pending_protected_buffers.erase(pending);
++        }
++    }
+ }
+
+diff --git a/hwcomposer/release_fence.h b/hwcomposer/release_fence.h
+index 02545f0..7529300 100644
+--- a/hwcomposer/release_fence.h
++++ b/hwcomposer/release_fence.h
+@@ -19,4 +19,5 @@
+ #include <chrono>
+ #include <cstdint>
++#include <memory>
+ #include <wayland-client.h>
+
+@@ -31,7 +32,6 @@ struct wl_conn;
+  * attachment. Each release therefore signals the next point only. The points
+  * of a buffer that no composition attaches any more are signalled once the
+- * release timeout has passed since it was replaced: a compositor that sends
+- * no release (Mir 1), or one for several attachments, holds nothing up. The
+- * buffer going away closes its timeline, which signals what is left. */
++ * release timeout has passed since it was replaced. Protected buffers only
++ * use the host's releases while the connection is active. */
+ struct release_timeline {
+     int fd = -1;
+@@ -56,13 +56,12 @@ struct release_timeline {
+  * the next frame into.
+  *
+- * persist.waydroid.release_fences (default true) turns them on;
+- * persist.waydroid.release_timeout_ms (default 100) is how long the points of
+- * a replaced buffer wait for wl_buffer.release before they are signalled
+- * anyway. Both are read once. */
++ * For ordinary buffers, persist.waydroid.release_fences (default true) turns
++ * them on. persist.waydroid.release_timeout_ms (default 100) is how long a
++ * replaced ordinary buffer waits for wl_buffer.release. Both are read once. */
+ bool release_fences_enabled();
+
+-/* A new release fence for one attachment of buf, or -1 (SHM buffers, fences
+- * turned off, no sw_sync). The caller hands it to Android. */
+-int buffer_release_fence(buffer *buf);
++/* The caller hands the fence to Android and only attaches protected buffers
++ * when fence creation succeeds. */
++int buffer_release_fence(const std::shared_ptr<buffer>& buf);
+
+ /* At the end of a composition: the buffers it did not attach start their
+@@ -74,4 +73,7 @@ void sweep_release_fences(wl_conn *conn);
+ void forget_release_timeline(buffer *buf);
+
++/* Called after the socket and proxies are gone and no callbacks can run. */
++void clear_disconnected_releases(wl_conn *conn);
++
+ /* wl_buffer listener of buffers with release fences; its data is the
+  * connection. */
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index ab33b8b..150314f 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -3988,4 +3988,5 @@ static void wl_conn_reconnect(struct wl_conn *conn) {
+     conn->proxies_valid = false;
+     wl_display_disconnect(conn->display);
++    clear_disconnected_releases(conn);
+     conn->display = nullptr;
+     reset_wayland_globals(conn);
+@@ -4172,4 +4173,5 @@ static void wl_conn_destroy(struct wl_conn *conn) {
+     conn->proxies_valid = false;
+     wl_display_disconnect(conn->display);
++    clear_disconnected_releases(conn);
+
+     sem_destroy(&conn->reconnect_resume);
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 65c99d8..66b239a 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -154,4 +154,5 @@ struct buffer {
+
+     bool isShm = false;
++    bool protected_content = false;
+     void *shm_data = nullptr;
+     /* shm_data holds the gralloc buffer's content as of the last readback.
+@@ -273,4 +274,6 @@ struct wl_conn {
+     std::mutex release_mutex;
+     std::unordered_map<struct wl_buffer *, std::shared_ptr<release_timeline>> releases;
++    /* Keep protected proxies alive through cache eviction until the host releases them. */
++    std::unordered_map<struct wl_buffer *, std::shared_ptr<buffer>> pending_protected_buffers;
+     /* Compositions so far, counted by sweep_release_fences() */
+     uint64_t release_composition = 0;

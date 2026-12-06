@@ -122,6 +122,8 @@
 #                  GRALLOC_USAGE_PROTECTED, for Lomiri to pass on to the
 #                  system compositor's overlay planes instead of the black
 #                  GPU composition shows them as
+#   hardware-waydroid-hwcomposer-protected-release.patch
+#                  hold protected window attachments until Wayland releases them
 #   hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
 #                  gralloc "android" without android_wlegl on the compositor
 #                  (the host's GPU runs a mainline driver, Lomiri draws with
@@ -520,6 +522,8 @@ build)
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-wait-before-submitting.patch
     grep -q 'finish_task_scene_work' hardware/waydroid/hwcomposer/wayland-hwc.h \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-wait-for-task-scenes.patch
+    grep -q 'pending_protected_buffers' hardware/waydroid/hwcomposer/wayland-hwc.h \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-release.patch
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it
