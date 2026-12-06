@@ -48,6 +48,9 @@ mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
 export GBM_BACKEND=dri
 mesa_json=$(/usr/libexec/t70pro/mesa-runtime egl) || { note "FAIL resolving Mesa EGL"; exit 1; }
 export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_json"
+if mesa_lib=$(/usr/libexec/t70pro/mesa-runtime libdir); then
+    export LD_LIBRARY_PATH="$mesa_lib"
+fi
 
 # The KMS card is the one panfrost does not drive (MediaTek's "mediatek").
 kms=

@@ -35,6 +35,10 @@ run)
     for v in $vars; do
         export "$v"
     done
+    unset VK_ADD_DRIVER_FILES VK_LOADER_DRIVERS_DISABLE VK_LOADER_DRIVERS_SELECT
+    if mesa_lib=$(/usr/libexec/t70pro/mesa-runtime libdir); then
+        export LD_LIBRARY_PATH="$mesa_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
     exec "$@" ;;
 *)
     echo "usage: kms-vulkan env | run CMD..." >&2

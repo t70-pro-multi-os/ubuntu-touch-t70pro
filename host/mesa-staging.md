@@ -57,33 +57,29 @@ a native package, when you omit `-Dvulkan-icd-dir`. If using a custom prefix or
 manifest directory on the T70, configure the installed PanVK and EGL manifest
 paths in `/etc/t70pro/mesa-runtime.conf` with `PANVK_MANIFEST` and
 `MESA_EGL_MANIFEST`. The normal Mesa GLVND manifest is
-`share/glvnd/egl_vendor.d/50_mesa.json` under the selected prefix.
+`share/glvnd/egl_vendor.d/50_mesa.json` under the selected prefix. Set
+`MESA_LIB_DIR` to the private library directory so the K session and
+greeter resolve the Mesa EGL SONAME from that installation.
 
 ```ini
 MESA_EGL_MANIFEST=/opt/t70-mesa/share/glvnd/egl_vendor.d/50_mesa.json
 PANVK_MANIFEST=/opt/t70-mesa/share/vulkan/icd.d/panfrost_icd.aarch64.json
+MESA_LIB_DIR=/opt/t70-mesa/lib64
 ```
 
 For a custom prefix, the package must also make its libraries available to
 the target's dynamic linker according to the distribution's conventions.
-For a per-command test of the private-prefix build, use a shell environment
-like the following. It selects this build's drivers and leaves the login
-session's loader settings available to other programs.
+Use `host/mesa-run` to select an installed private prefix for a single
+command. It checks the manifests against the prefix and selects compatible
+GLVND or standalone EGL libraries. Other applications keep their existing
+loader settings.
 
 ```sh
-(
-  mesa=/opt/t70-mesa
-  export LD_LIBRARY_PATH="$mesa/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-  export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa/share/glvnd/egl_vendor.d/50_mesa.json"
-  export VK_DRIVER_FILES="$mesa/share/vulkan/icd.d/panfrost_icd.aarch64.json"
-  export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
-  export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
-  vulkaninfo --summary
-)
+host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
 ```
 
-For a standalone EGL build, select `libEGL.so.1` through the application's
-library search path. Keep the Vulkan manifest selection shown above.
+Use `--driver panfrost` or `--driver zink` to select a Gallium driver for
+an OpenGL test, and pass the prefix used to build the archive.
 
 After installing the native package over a compatible Panfrost-enabled kernel,
 check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
@@ -92,4 +88,5 @@ Mali hardware on the target. Sandboxed applications also need access to the
 render node and compatible Mesa libraries in their own runtime.
 
 Run the staging fixture tests with `python3 host/tests/test_stage_mesa.py`
-and the session selection tests with `sh tests/mesa-runtime-test.sh`.
+the private loader tests with `sh host/tests/test_mesa_run.sh`, and the
+session selection tests with `sh tests/mesa-runtime-test.sh`.

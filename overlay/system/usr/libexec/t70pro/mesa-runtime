@@ -11,20 +11,30 @@ configured_path() {
     [ -r "$config" ] || return 1
     path=$(sed -n "s/^$1=//p" "$config" | tail -n 1)
     case "$path" in
-        /*.json)
+        /*)
             case "$path" in
                 *[!a-zA-Z0-9_./+-]*) ;;
                 *) printf '%s\n' "$path"; return 0 ;;
             esac ;;
         '') return 1 ;;
     esac
-    printf 'mesa-runtime: %s in %s must be a plain absolute JSON path\n' "$1" "$config" >&2
+    printf 'mesa-runtime: %s in %s must be a plain absolute path\n' "$1" "$config" >&2
     return 1
+}
+
+configured_manifest() {
+    path=$(configured_path "$1") || return 1
+    case "$path" in
+        *.json) printf '%s\n' "$path" ;;
+        *)
+            printf 'mesa-runtime: %s in %s must name a JSON manifest\n' "$1" "$config" >&2
+            return 1 ;;
+    esac
 }
 
 case "${1:-}" in
 egl)
-    if path=$(configured_path MESA_EGL_MANIFEST); then
+    if path=$(configured_manifest MESA_EGL_MANIFEST); then
         printf '%s\n' "$path"
         exit 0
     fi
@@ -39,7 +49,7 @@ egl)
     printf '%s\n' "$default_egl"
     ;;
 vulkan)
-    if path=$(configured_path PANVK_MANIFEST); then
+    if path=$(configured_manifest PANVK_MANIFEST); then
         [ -f "$path" ] && [ -r "$path" ] || exit 1
         printf '%s\n' "$path"
         exit 0
@@ -57,8 +67,16 @@ vulkan)
     done
     exit 1
     ;;
+libdir)
+    path=$(configured_path MESA_LIB_DIR) || exit 1
+    if [ ! -f "$path/libEGL_mesa.so.0" ] || [ ! -r "$path/libEGL_mesa.so.0" ]; then
+        printf 'mesa-runtime: %s has no readable Mesa EGL library\n' "$path" >&2
+        exit 1
+    fi
+    printf '%s\n' "$path"
+    ;;
 *)
-    echo "usage: mesa-runtime egl | vulkan" >&2
+    echo "usage: mesa-runtime egl | vulkan | libdir" >&2
     exit 2
     ;;
 esac

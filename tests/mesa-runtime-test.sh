@@ -46,6 +46,10 @@ session_egl() {
     "$root$generator" | sed -n 's/^__EGL_VENDOR_LIBRARY_FILENAMES=//p'
 }
 
+session_libdir() {
+    "$root$generator" | sed -n 's/^LD_LIBRARY_PATH=//p'
+}
+
 session_vulkan() {
     "$root$libexec/kms-vulkan" env | sed -n 's/^VK_DRIVER_FILES=//p'
 }
@@ -62,9 +66,11 @@ mkdir -p "$root/run/t70pro"
 
 # H leaves both loader settings alone, even with a Mesa installation.
 expect '' "$(session_egl)"
+expect '' "$(session_libdir)"
 expect '' "$(session_vulkan)"
 printf 'kms\n' > "$root/run/t70pro/gfx-mode"
 expect "$std_egl" "$(session_egl)"
+expect '' "$(session_libdir)"
 expect '' "$(session_vulkan)"
 
 manifest "$std_icd"
@@ -83,14 +89,34 @@ expect "$local_egl" "$(session_egl)"
 # Custom paths cover a distro-specific filename or a private install prefix.
 custom_egl=$root/opt/mesa/share/mesa-egl.json
 custom_icd=$root/opt/mesa/share/mesa-vulkan.json
+custom_lib=$root/opt/mesa/lib64
 manifest "$custom_egl"
 manifest "$custom_icd"
+mkdir -p "$custom_lib"
+: > "$custom_lib/libEGL_mesa.so.0"
 mkdir -p "$root/etc/t70pro"
-printf 'MESA_EGL_MANIFEST=%s\nPANVK_MANIFEST=%s\n' "$custom_egl" "$custom_icd" \
+printf 'MESA_EGL_MANIFEST=%s\nPANVK_MANIFEST=%s\nMESA_LIB_DIR=%s\n' "$custom_egl" "$custom_icd" "$custom_lib" \
     > "$root/etc/t70pro/mesa-runtime.conf"
+export LD_LIBRARY_PATH="$root/inherited"
 expect "$custom_egl" "$(session_egl)"
+expect "$custom_lib:$LD_LIBRARY_PATH" "$(session_libdir)"
 expect "$custom_egl" "$("$root$libexec/kms-greeter" printenv __EGL_VENDOR_LIBRARY_FILENAMES)"
+expect "$custom_lib:$LD_LIBRARY_PATH" "$("$root$libexec/kms-greeter" printenv LD_LIBRARY_PATH)"
 expect "$custom_icd" "$(session_vulkan)"
+expect "$custom_lib:$LD_LIBRARY_PATH" "$("$root$libexec/kms-vulkan" run printenv LD_LIBRARY_PATH)"
+expect 'unset,unset,unset' "$(env VK_ADD_DRIVER_FILES=old VK_LOADER_DRIVERS_DISABLE='*' \
+    VK_LOADER_DRIVERS_SELECT=old "$root$libexec/kms-vulkan" run sh -c \
+    'printf "%s,%s,%s" "${VK_ADD_DRIVER_FILES-unset}" "${VK_LOADER_DRIVERS_DISABLE-unset}" "${VK_LOADER_DRIVERS_SELECT-unset}"')"
+
+printf 'hwc\n' > "$root/run/t70pro/gfx-mode"
+expect '' "$(session_egl)"
+expect '' "$(session_libdir)"
+expect '' "$(session_vulkan)"
+printf 'kms\n' > "$root/run/t70pro/gfx-mode"
+
+rm "$custom_lib/libEGL_mesa.so.0"
+expect '' "$(session_libdir 2>/dev/null)"
+expect "$LD_LIBRARY_PATH" "$("$root$libexec/kms-greeter" printenv LD_LIBRARY_PATH 2>/dev/null)"
 rm "$custom_icd"
 expect '' "$(session_vulkan)"
 

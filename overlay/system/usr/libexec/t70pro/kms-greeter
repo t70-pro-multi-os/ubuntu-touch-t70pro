@@ -20,6 +20,9 @@ env_file=/usr/share/t70pro/gfx-mode-kms.env
 vars=$(grep -Ev '^[[:space:]]*(#|$)' "$env_file")
 mesa_egl=$(/usr/libexec/t70pro/mesa-runtime egl)
 export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_egl"
+if mesa_lib=$(/usr/libexec/t70pro/mesa-runtime libdir); then
+    export LD_LIBRARY_PATH="$mesa_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 vars="$vars
 $(/usr/libexec/t70pro/kms-planes env || true)"
 set -f

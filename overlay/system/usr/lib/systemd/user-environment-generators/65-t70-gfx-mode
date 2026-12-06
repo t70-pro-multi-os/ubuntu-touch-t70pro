@@ -8,5 +8,8 @@ grep -Ev '^[[:space:]]*(#|$)' "/usr/share/t70pro/gfx-mode-$mode.env"
 if [ "$mode" = kms ]; then
     manifest=$(/usr/libexec/t70pro/mesa-runtime egl) &&
         printf '__EGL_VENDOR_LIBRARY_FILENAMES=%s\n' "$manifest"
+    if libdir=$(/usr/libexec/t70pro/mesa-runtime libdir); then
+        printf 'LD_LIBRARY_PATH=%s%s\n' "$libdir" "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
 fi
 exit 0
