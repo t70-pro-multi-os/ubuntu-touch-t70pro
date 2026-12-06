@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+%global debug_package %{nil}
+%global _build_id_links none
+%global __spec_install_post %{nil}
+# Mesa is opt-in under /opt, so its GL and GBM SONAMEs are provided privately.
+%global __provides_exclude_from ^/opt/t70-mesa/
+%global __requires_exclude ^(libgallium-27[.]0[.]0-devel[.]so|libgbm[.]so[.]1|lib(EGL|GLX)_mesa[.]so[.]0)([(]|$)
+
+Name:           t70-mesa-private
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Private-prefix Mesa Panfrost, PanVK and Zink drivers for T70
+License:        MIT AND BSD-3-Clause AND SGI-B-2.0
+URL:            https://www.mesa3d.org/
+Source0:        t70-mesa-linux-arm64.tar.gz
+ExclusiveArch:  aarch64
+Requires:       libglvnd-egl%{?_isa}
+Requires:       libglvnd-gles%{?_isa}
+Requires:       libglvnd-glx%{?_isa}
+Requires:       vulkan-loader%{?_isa}
+
+%description
+ARM64 Panfrost, PanVK and Zink test build installed under /opt/t70-mesa.
+Applications select the private Mesa libraries and manifests explicitly.
+
+%install
+printf '%s  %s\n' @SHA256@ '%{SOURCE0}' | sha256sum -c
+mkdir -p '%{buildroot}'
+tar --no-same-owner -xzf '%{SOURCE0}' -C '%{buildroot}'
+
+%files
+/opt/t70-mesa

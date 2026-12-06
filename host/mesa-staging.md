@@ -234,6 +234,29 @@ dependencies from the staged ARM64 musl libraries and includes the Vulkan
 loader used by Zink. The example installs an unsigned local test package.
 For distribution, sign the APK and use the target's normal trust settings.
 
+### Build a Fedora ARM64 RPM
+
+Build the native package on Fedora ARM64 with rpmbuild installed. Use a
+Mesa archive built against Fedora's runtime libraries and staged at
+/opt/t70-mesa. The RPM installs the private tree there and records the
+Fedora GLVND and Vulkan loader dependencies, preserving Fedora's system
+Mesa packages:
+
+~~~sh
+archive=t70-mesa-linux-arm64-fedora.tar.gz
+tar -C mesa-package-root -czf "$archive" opt/t70-mesa
+sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+version=27.0.0~git20261206.98d14f2b4bd4
+mkdir -p out
+host/build-rpm-package.sh \
+  "$archive" "$sha256" "$version" out
+sudo dnf install "out/t70-mesa-private-$version-1.fc44.aarch64.rpm"
+host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
+~~~
+
+Use the SHA-256 and version of your archive. RPM derives additional shared
+library dependencies from the packaged ELF files.
+
 Run the staging fixture tests with `python3 host/tests/test_stage_mesa.py`
 the private loader tests with `sh host/tests/test_mesa_run.sh`, and the
 session selection tests with `sh tests/mesa-runtime-test.sh`.
