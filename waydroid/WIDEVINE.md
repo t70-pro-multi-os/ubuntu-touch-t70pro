@@ -164,8 +164,10 @@ approved platform signer. The Ubuntu Touch rootfs recovery ZIP updates the
 host system and leaves the Waydroid system image on its persistent data path.
 Use the signed Waydroid channel to replace that image.
 
-The HWC window path keeps a submitted protected buffer alive until Wayland
-releases it. The ordinary buffer timeout still supports older compositors.
+The HWC window and task-scene paths keep submitted protected buffers alive
+until Wayland releases them. Task-scene frames have independent release
+fences so a later frame can finish first. The ordinary buffer timeout still
+supports older compositors.
 Check both protected playback and ordinary accelerated playback when validating
 the H and K vendor builds on the tablet.
 

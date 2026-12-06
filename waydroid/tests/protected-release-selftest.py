@@ -36,6 +36,7 @@ struct wl_conn {
     std::mutex release_mutex;
     std::unordered_map<wl_buffer*, std::shared_ptr<release_timeline>> releases;
     std::unordered_map<wl_buffer*, std::shared_ptr<buffer>> pending_protected_buffers;
+    std::unordered_map<wl_buffer*, protected_scene_attachment> pending_scene_attachments;
     uint64_t release_composition = 0;
 };
 """
@@ -52,6 +53,7 @@ static bool enable_ordinary = true;
 static bool fail_fence = false;
 static bool fail_timeline = false;
 static unsigned int last_created = 0;
+static std::unordered_map<int, unsigned int> increments;
 
 bool property_get_bool(const char*, bool) { return enable_ordinary; }
 int property_get_int32(const char*, int) { return 0; }
@@ -65,9 +67,12 @@ int sw_sync_timeline_create() {
 int sw_sync_fence_create(int, const char*, unsigned int point) {
     if (fail_fence) return -1;
     last_created = point;
-    return 100;
+    return open("/dev/null", O_RDONLY);
 }
-int sw_sync_timeline_inc(int, unsigned int) { return 0; }
+int sw_sync_timeline_inc(int fd, unsigned int count) {
+    increments[fd] += count;
+    return 0;
+}
 
 static auto make_buffer(wl_conn& conn, wl_buffer& proxy, bool protected_content) {
     auto buf = std::make_shared<buffer>();
@@ -84,8 +89,7 @@ static void pass_timeout(wl_conn& conn) {
     sweep_release_fences(&conn);
 }
 
-int main(int argc, char** argv) {
-    enable_ordinary = argc == 1 || std::string_view(argv[1]) != "disable-ordinary";
+static void test_window_release() {
     wl_conn conn;
     wl_buffer protected_proxy, ordinary_proxy, failed_proxy;
     auto protected_buf = make_buffer(conn, protected_proxy, true);
@@ -121,6 +125,64 @@ int main(int argc, char** argv) {
     clear_disconnected_releases(&conn);
     assert(pending.expired());
     assert(conn.releases.empty());
+}
+
+static void test_scene_release() {
+    wl_conn conn;
+    wl_buffer first_proxy, second_proxy, later_proxy;
+    auto first = make_buffer(conn, first_proxy, true);
+    auto second = make_buffer(conn, second_proxy, true);
+    auto later = make_buffer(conn, later_proxy, true);
+    fail_fence = true;
+    assert(!make_protected_scene_fence());
+    fail_fence = false;
+
+    auto first_fence = make_protected_scene_fence();
+    auto second_fence = make_protected_scene_fence();
+    auto unsubmitted = make_protected_scene_fence();
+    assert(first_fence && second_fence && unsubmitted);
+    const int unsubmitted_timeline = unsubmitted->timeline.fd;
+    const unsigned int prior = increments[unsubmitted_timeline];
+    assert(!register_protected_scene_attachments(conn, {{first, first_fence}, {first, unsubmitted}}));
+    assert(!register_protected_scene_attachments(conn, {{first, first_fence}, {second, first_fence}}));
+    assert(conn.pending_scene_attachments.empty());
+    assert(!first_fence->submitted && !unsubmitted->submitted);
+    unsubmitted.reset();
+    assert(increments[unsubmitted_timeline] == prior + 1);
+
+    assert(register_protected_scene_attachments(conn, {{first, first_fence}, {second, second_fence}}));
+    auto blocked = make_protected_scene_fence();
+    assert(blocked);
+    assert(!register_protected_scene_attachments(conn, {{first, blocked}}));
+    assert(!blocked->submitted);
+    std::weak_ptr<buffer> first_pending = first;
+    std::weak_ptr<buffer> second_pending = second;
+    first.reset();
+    second.reset();
+    pass_timeout(conn);
+    assert(!first_pending.expired() && !second_pending.expired());
+    assert(first_fence->timeline.signaled == 0 && second_fence->timeline.signaled == 0);
+
+    release_listener.release(&conn, &second_proxy);
+    assert(second_pending.expired());
+    assert(second_fence->timeline.signaled == 1 && first_fence->timeline.signaled == 0);
+    assert(!register_protected_scene_attachments(conn, {{later, second_fence}}));
+    release_listener.release(&conn, &first_proxy);
+    assert(first_pending.expired() && first_fence->timeline.signaled == 1);
+
+    assert(register_protected_scene_attachments(conn, {{later, blocked}}));
+    std::weak_ptr<buffer> later_pending = later;
+    later.reset();
+    conn.proxies_valid = false;
+    clear_disconnected_releases(&conn);
+    assert(later_pending.expired() && conn.pending_scene_attachments.empty());
+    assert(blocked->timeline.signaled == 0);
+}
+
+int main(int argc, char** argv) {
+    enable_ordinary = argc == 1 || std::string_view(argv[1]) != "disable-ordinary";
+    test_window_release();
+    test_scene_release();
 }
 """
 

@@ -1,0 +1,346 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: release protected task scenes on Wayland events
+
+Give each protected frame an independent release fence. Only register frames
+that are going to be submitted, and retain their buffer proxies until
+Wayland releases them. Keep the grace timer for ordinary scene buffers.
+
+diff --git a/hwcomposer/release_fence.cpp b/hwcomposer/release_fence.cpp
+index 88da82e..9b63594 100644
+--- a/hwcomposer/release_fence.cpp
++++ b/hwcomposer/release_fence.cpp
+@@ -22,4 +22,5 @@
+ #include <libsync/sw_sync.h>
+ #include <log/log.h>
++#include <unordered_set>
+ #include <unistd.h>
+
+@@ -39,4 +40,47 @@ release_timeline::~release_timeline() {
+ }
+
++protected_scene_fence::~protected_scene_fence() {
++    /* When all queued jobs and the track have dropped a frame which was
++     * never attached, the producer can reuse it immediately. */
++    if (!submitted)
++        timeline.signal_one();
++    if (fd >= 0)
++        close(fd);
++}
++
++std::shared_ptr<protected_scene_fence> make_protected_scene_fence() {
++    auto fence = std::make_shared<protected_scene_fence>();
++    fence->timeline.fd = sw_sync_timeline_create();
++    if (fence->timeline.fd < 0)
++        return nullptr;
++    fence->fd = sw_sync_fence_create(fence->timeline.fd, "waydroid-protected-scene", 1);
++    if (fence->fd < 0)
++        return nullptr;
++    fence->timeline.created = 1;
++    return fence;
++}
++
++bool register_protected_scene_attachments(wl_conn& conn,
++        const std::vector<protected_scene_attachment>& attachments) {
++    if (attachments.empty())
++        return true;
++
++    std::lock_guard<std::mutex> lock(conn.release_mutex);
++    std::unordered_set<struct wl_buffer *> proxies;
++    std::unordered_set<const protected_scene_fence *> fences;
++    for (const auto& attachment : attachments) {
++        const auto& buf = attachment.buf;
++        if (buf->conn != &conn || !buf->wl_buffer || !buf->protected_content || attachment.fence->submitted ||
++            conn.pending_scene_attachments.count(buf->wl_buffer) || !proxies.insert(buf->wl_buffer).second ||
++            !fences.insert(attachment.fence.get()).second)
++            return false;
++    }
++    for (const auto& attachment : attachments) {
++        conn.pending_scene_attachments.emplace(attachment.buf->wl_buffer, attachment);
++        attachment.fence->submitted = true;
++    }
++    return true;
++}
++
+ bool release_fences_enabled() {
+     static const bool enabled = property_get_bool("persist.waydroid.release_fences", true);
+@@ -111,4 +155,7 @@ void forget_release_timeline(buffer *buf) {
+
+ void clear_disconnected_releases(wl_conn *conn) {
++    for (const auto& entry : conn->pending_scene_attachments)
++        entry.second.buf->wl_buffer = nullptr;
++    conn->pending_scene_attachments.clear();
+     for (const auto& entry : conn->pending_protected_buffers)
+         entry.second->wl_buffer = nullptr;
+@@ -121,5 +168,13 @@ static void buffer_released(void *data, struct wl_buffer *wl_buf) {
+     /* Dropping the last buffer ref can acquire release_mutex in its destructor. */
+     std::shared_ptr<buffer> retired;
++    protected_scene_attachment retired_scene;
+     std::lock_guard<std::mutex> lock(conn->release_mutex);
++    auto scene = conn->pending_scene_attachments.find(wl_buf);
++    if (scene != conn->pending_scene_attachments.end()) {
++        scene->second.fence->timeline.signal_one();
++        retired_scene = std::move(scene->second);
++        conn->pending_scene_attachments.erase(scene);
++        return;
++    }
+     auto it = conn->releases.find(wl_buf);
+     if (it == conn->releases.end())
+diff --git a/hwcomposer/release_fence.h b/hwcomposer/release_fence.h
+index 7529300..e2a26ca 100644
+--- a/hwcomposer/release_fence.h
++++ b/hwcomposer/release_fence.h
+@@ -20,4 +20,5 @@
+ #include <cstdint>
+ #include <memory>
++#include <vector>
+ #include <wayland-client.h>
+
+@@ -49,4 +50,25 @@ struct release_timeline {
+ };
+
++/* One producer frame in a task scene. A single point lets the compositor
++ * release frames in any order without advancing another frame's fence. */
++struct protected_scene_fence {
++    release_timeline timeline;
++    int fd = -1;
++    bool submitted = false; // Guarded by release_mutex once published.
++
++    ~protected_scene_fence();
++};
++
++struct protected_scene_attachment {
++    std::shared_ptr<buffer> buf;
++    std::shared_ptr<protected_scene_fence> fence;
++};
++
++std::shared_ptr<protected_scene_fence> make_protected_scene_fence();
++
++/* Register the new attachments before committing any scene surfaces. */
++bool register_protected_scene_attachments(wl_conn& conn,
++        const std::vector<protected_scene_attachment>& attachments);
++
+ /* Layers composed by the host get a release fence that signals once the
+  * host compositor is done with that attachment of the buffer, rather than
+diff --git a/hwcomposer/task-scene.cpp b/hwcomposer/task-scene.cpp
+index 1b3001f..7914da5 100644
+--- a/hwcomposer/task-scene.cpp
++++ b/hwcomposer/task-scene.cpp
+@@ -34,7 +34,9 @@
+ #include <deque>
+ #include <queue>
++#include <unordered_set>
+ #include <syscall.h>
+ #include <sys/mman.h>
+
++#include <android-base/unique_fd.h>
+ #include <libsync/sw_sync.h>
+ #include <log/log.h>
+@@ -67,4 +69,5 @@ struct scene_job_layer {
+     uint32_t id;
+     std::shared_ptr<buffer> buf;
++    std::shared_ptr<protected_scene_fence> protected_fence;
+     /* A new buffer (or frame) to attach; otherwise only geometry. */
+     bool attach;
+@@ -243,4 +246,5 @@ struct scene_worker {
+     std::condition_variable cond;
+     std::deque<scene_job> jobs;
++    scene_job *active_job = nullptr; // Protected by mutex, owned by the worker stack.
+     std::priority_queue<pending_signal, std::vector<pending_signal>, std::greater<>> signals;
+     task_scene_acquire::deferred_points<supersede> deferred_superseded;
+@@ -324,4 +328,6 @@ struct scene_worker {
+     void cancel_queued(uint32_t task_id, std::vector<supersede>& superseded) {
+         std::scoped_lock lock(mutex);
++        if (active_job && active_job->task_id == task_id)
++            active_job->layers.clear();
+         for (auto job = jobs.begin(); job != jobs.end();) {
+             if (job->task_id != task_id) {
+@@ -344,4 +350,8 @@ struct scene_worker {
+             std::scoped_lock lock(mutex);
+             ++task_epochs[task_id];
++            /* The caller holds windowsMutex, so this cannot race apply_locked.
++             * Drop old proxy references before the socket can be destroyed. */
++            if (active_job && active_job->task_id == task_id)
++                active_job->layers.clear();
+             cancelled_superseded.begin(task_id);
+             auto deferred = deferred_superseded.take(task_id);
+@@ -405,7 +415,9 @@ struct scene_worker {
+                 scene_job job = std::move(jobs.front());
+                 jobs.pop_front();
++                active_job = &job;
+                 lock.unlock();
+                 apply(job);
+                 lock.lock();
++                active_job = nullptr;
+                 continue;
+             }
+@@ -461,10 +473,28 @@ struct scene_worker {
+         const int32_t bw = vp ? 1 : display->width * job.scale;
+         const int32_t bh = vp ? 1 : display->height * job.scale;
+-        if (!w->scene_shown || !w->scene_backing ||
++        const bool replace_backing = !w->scene_shown || !w->scene_backing ||
+             w->scene_backing->metadata.width != static_cast<uint32_t>(bw) ||
+-            w->scene_backing->metadata.height != static_cast<uint32_t>(bh)) {
+-            w->scene_backing = create_solid_buffer(conn, 0xff000000, bw, bh);
+-            if (!w->scene_backing)
++            w->scene_backing->metadata.height != static_cast<uint32_t>(bh);
++        std::shared_ptr<buffer> backing;
++        if (replace_backing) {
++            backing = create_solid_buffer(conn, 0xff000000, bw, bh);
++            if (!backing)
+                 return apply_result::retryable;
++        }
++
++        std::vector<protected_scene_attachment> attachments;
++        for (const auto& jl : job.layers) {
++            if (!jl.protected_fence)
++                continue;
++            auto old = std::find_if(w->scene.begin(), w->scene.end(),
++                                    [&](const auto &s) { return s.id == jl.id && s.surface; });
++            if (old == w->scene.end() || old->protected_fence != jl.protected_fence)
++                attachments.push_back({jl.buf, jl.protected_fence});
++        }
++        if (!register_protected_scene_attachments(*conn, attachments))
++            return apply_result::retryable;
++
++        if (replace_backing) {
++            w->scene_backing = std::move(backing);
+             content.attach_buffer(w->scene_backing);
+             content.damage_surface(0, 0, INT32_MAX, INT32_MAX);
+@@ -517,9 +547,11 @@ struct scene_worker {
+             }
+             auto &sl = next.back();
+-            if (task_scene_acquire::must_attach(jl.attach, fresh,
+-                                                 sl.attached_buffer, jl.buf)) {
++            const bool attach = jl.protected_fence ? sl.protected_fence != jl.protected_fence
++                    : task_scene_acquire::must_attach(jl.attach, fresh, sl.attached_buffer, jl.buf);
++            if (attach) {
+                 sl.attach_buffer(jl.buf);
+                 sl.damage_surface(0, 0, INT32_MAX, INT32_MAX);
+             }
++            sl.protected_fence = jl.protected_fence;
+             sl.set_buffer_transform(hwc_transform_to_buffer_transform(jl.transform));
+             /* Round both edges, so neighbouring layers share them exactly. */
+@@ -675,4 +707,33 @@ int post_task_scene(struct waydroid_hwc_composer_device_1 *pdev, uint32_t taskId
+     }
+
++    /* Reserve every required producer fence before changing tracks. If the
++     * scene cannot be submitted, the previous tree stays in use. */
++    std::vector<std::shared_ptr<protected_scene_fence>> protected_fences(layers.size());
++    std::vector<android::base::unique_fd> protected_replies(layers.size());
++    std::unordered_set<const buffer *> protected_buffers;
++    std::unordered_set<uint32_t> layer_ids;
++    for (size_t i = 0; i < layers.size(); ++i) {
++        const auto& layer = layers[i];
++        if (!layer_ids.insert(layer.layer_id).second)
++            return -ENOTSUP;
++        if (!bufs[i]->protected_content)
++            continue;
++        if (!protected_buffers.insert(bufs[i].get()).second)
++            return -ENOTSUP;
++
++        auto& fence = protected_fences[i];
++        auto prev = stream.tracks.find(layer.layer_id);
++        if (prev != stream.tracks.end() && prev->second.buffer_id == layer.buffer_id &&
++            prev->second.frame == layer.frame && prev->second.protected_buffer.lock() == bufs[i])
++            fence = prev->second.protected_fence;
++        if (!fence)
++            fence = make_protected_scene_fence();
++        if (!fence)
++            return -ENOSPC;
++        protected_replies[i].reset(dup(fence->fd));
++        if (protected_replies[i] < 0)
++            return -ENOSPC;
++    }
++
+     if (!display->scene_worker)
+         display->scene_worker = new scene_worker(display);
+@@ -706,25 +767,39 @@ int post_task_scene(struct waydroid_hwc_composer_device_1 *pdev, uint32_t taskId
+         if (prev != stream.tracks.end())
+             stream.tracks.erase(prev);
+-        const bool changed = !track.fence || track.buffer_id != l.buffer_id || track.frame != l.frame;
+-        if (changed) {
++        if (protected_fences[i]) {
+             if (track.point)
+                 job.superseded.push_back({track.timeline, track.point});
+-            if (!track.timeline) {
+-                track.timeline = std::make_shared<scene_timeline>();
+-                track.timeline->fd = sw_sync_timeline_create();
+-            }
+-            track.point = ++track.timeline->created;
+-            const int fd = sw_sync_fence_create(track.timeline->fd, "waydroid-scene", track.point);
+-            track.fence = std::shared_ptr<int>(new int(fd), [](int *p) {
+-                if (*p >= 0)
+-                    close(*p);
+-                delete p;
+-            });
++            track = {};
++            track.protected_fence = protected_fences[i];
++            track.protected_buffer = bufs[i];
+             track.buffer_id = l.buffer_id;
+             track.frame = l.frame;
++            jl.protected_fence = track.protected_fence;
++            (*fences)[i] = protected_replies[i].release();
++        } else {
++            const bool changed = !track.fence || track.buffer_id != l.buffer_id || track.frame != l.frame;
++            if (changed) {
++                if (track.point)
++                    job.superseded.push_back({track.timeline, track.point});
++                if (!track.timeline) {
++                    track.timeline = std::make_shared<scene_timeline>();
++                    track.timeline->fd = sw_sync_timeline_create();
++                }
++                track.point = ++track.timeline->created;
++                const int fd = sw_sync_fence_create(track.timeline->fd, "waydroid-scene", track.point);
++                track.fence = std::shared_ptr<int>(new int(fd), [](int *p) {
++                    if (*p >= 0)
++                        close(*p);
++                    delete p;
++                });
++                track.buffer_id = l.buffer_id;
++                track.frame = l.frame;
++            }
++            track.protected_fence.reset();
++            track.protected_buffer.reset();
++            jl.attach = changed;
++            if (l.buffer_id && *track.fence >= 0)
++                (*fences)[i] = dup(*track.fence);
+         }
+-        jl.attach = changed;
+-        if (l.buffer_id && *track.fence >= 0)
+-            (*fences)[i] = dup(*track.fence);
+         if (l.buffer_id && l.acquire_fd >= 0) {
+             const int fd = dup(l.acquire_fd);
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 66b239a..1274632 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -276,4 +276,5 @@ struct wl_conn {
+     /* Keep protected proxies alive through cache eviction until the host releases them. */
+     std::unordered_map<struct wl_buffer *, std::shared_ptr<buffer>> pending_protected_buffers;
++    std::unordered_map<struct wl_buffer *, protected_scene_attachment> pending_scene_attachments;
+     /* Compositions so far, counted by sweep_release_fences() */
+     uint64_t release_composition = 0;
+@@ -411,4 +412,5 @@ struct window {
+     struct scene_layer : public layer {
+         uint32_t id = 0;
++        std::shared_ptr<protected_scene_fence> protected_fence;
+         scene_layer(layer &&l, uint32_t id) : layer(std::move(l)), id(id) {}
+     };
+@@ -682,8 +684,6 @@ struct task_stream_slot {
+     int unreleased = 0;
+ };
+-/* Scenes (postTaskScene): a task shown as a stack of subsurfaces holding the
+- * producers' own buffers. Each Android layer has a sw_sync timeline with one
+- * point per attached buffer. Mir 1.x never sends wl_buffer.release, so a point
+- * signals a grace period after a later commit replaced its buffer. */
++/* Timed release for ordinary task-scene buffers on Mir 1.x. Protected
++ * attachments use a separate fence for each frame (release_fence.h). */
+ struct scene_timeline {
+     int fd = -1;
+@@ -697,4 +697,6 @@ struct scene_timeline {
+ struct scene_track {
+     std::shared_ptr<scene_timeline> timeline;
++    std::shared_ptr<protected_scene_fence> protected_fence;
++    std::weak_ptr<buffer> protected_buffer;
+     uint64_t buffer_id = 0;
+     uint64_t frame = 0;
