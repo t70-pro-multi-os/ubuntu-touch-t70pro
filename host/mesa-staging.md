@@ -81,6 +81,8 @@ host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
 Use `--driver panfrost` or `--driver zink` to select a Gallium driver for
 an OpenGL test, and pass the prefix used to build the archive.
 
+For strict `core24` applications, see [the ARM64 Snap GPU provider](mesa-snap.md).
+
 ### Use a private archive with Nix
 
 On glibc AArch64 Linux, `host/mesa-private.nix` packages the tested
@@ -111,21 +113,42 @@ runtime's loader, libraries and GL extension directories. See the
 [Flatpak extension documentation](https://docs.flatpak.org/en/latest/extension.html)
 and the [Freedesktop Mesa layout](https://freedesktop-sdk.gitlab.io/documentation/reference/api-reference/fdsdk/elements/flatpak-images/mesa.html).
 
-Run the build inside that SDK with both the Mesa source and this checkout
-accessible. The example uses Freedesktop 26.08. From a directory containing
-both trees, open an SDK shell and then enter the packaging checkout.
+The Freedesktop 26.08 example uses the matching Rust SDK extension for
+`rustc` and `bindgen`. Make the Mesa source, this checkout and a PyYAML wheel
+for the SDK's ARM64 Python accessible in the sandbox. For an offline build,
+place any required Meson wrap archives in Mesa's `subprojects/packagecache`.
+Prepare the same-revision build tools `mesa_clc`, `vtn_bindgen2` and
+`panfrost_compile` described above. They must run in the SDK, with their
+shared libraries and any required Clang resource headers available there.
 
 ```sh
+flatpak install --user flathub org.freedesktop.Sdk//26.08 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08
 flatpak run --command=sh --filesystem="$PWD" --cwd="$PWD" org.freedesktop.Sdk//26.08
 ```
 
+In the SDK shell, enter the packaging checkout. The example places the
+build tools in `bin` and their libraries, including libclang for `bindgen`,
+in `lib` under the same directory. Use the Clang resource directory that
+matches that libclang build. The example uses Clang 21.
+
 ```sh
+. /usr/lib/sdk/rust-stable/enable.sh
+python3 -m pip install --no-index --target "$PWD/.mesa-flatpak-python" /path/to/pyyaml-wheel.whl
+export PYTHONPATH="$PWD/.mesa-flatpak-python${PYTHONPATH:+:$PYTHONPATH}"
+tools=/path/to/mesa-build-tools
+export PATH="$tools/bin:$PATH"
+export LD_LIBRARY_PATH="$tools/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LIBCLANG_PATH="$tools/lib"
+export BINDGEN_EXTRA_CLANG_ARGS="-resource-dir=$tools/lib/clang/21"
+
 meson setup mesa-flatpak-build /path/to/t70-mesa \
   --prefix=/usr/lib/aarch64-linux-gnu/GL/t70 --libdir=lib --datadir=. \
   -Dplatforms=wayland,x11 -Dglx=dri -Degl=enabled -Dglvnd=enabled -Dgbm=enabled \
   -Dgallium-drivers=panfrost,zink -Dvulkan-drivers=panfrost \
   -Dvulkan-icd-dir=vulkan/icd.d -Dvulkan-manifest-per-architecture=true \
-  -Ddisplay-info=disabled
+  -Ddisplay-info=disabled -Dllvm=disabled -Ddraw-use-llvm=false \
+  -Dmesa-clc=system -Dprecomp-compiler=system
 meson compile -C mesa-flatpak-build
 python3 host/stage-mesa.py mesa-flatpak-build mesa-flatpak-root
 ```
