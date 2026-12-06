@@ -83,19 +83,28 @@ lives in the Halium container's mount namespace. Bind-mounting the HAL into
 Waydroid would need all of that, plus vendor APEX activation and the vendor
 linker namespace in the guest.
 
-## Limits
+## Protected display and verification
 
-- L1 needs the secure path end to end: decryption into `mtk_svp` buffers,
-  a secure decoder (host Codec2 has them) and a display that never reads them.
-  The container's SurfaceFlinger composites every layer with the GPU (Waydroid
-  requests client composition) and draws protected layers black on a display
-  that is not secure; Lomiri composites with the GPU again. So L1 content
-  would decode but show black, which is why the image selects L3 (software
-  decryption): SD in Netflix, as on other devices that report L3. Real L1
-  would need the protected buffer passed to the host and put on a hardware
-  overlay plane by the host compositor.
+- In HWC mode, protected layers go to the host composer through
+  `android_wlegl` with the device-composition switch enabled. In KMS mode,
+  Waydroid graphics must be `mesa` with the host MediaTek allocator. The
+  port supplies `ged_ge` to run that allocator with Panfrost and selects
+  Mir's atomic KMS platform when KMS planes are enabled. The MediaTek DRM
+  driver and the secure blitter handle the protected buffers.
+- Waydroid's default is L3. An L1 trial needs
+  `persist.waydroid.widevine_l1=true` and
+  `persist.waydroid.protected_overlay=true` with the appropriate host
+  display path. Run `check-protected-video.sh` before and during an
+  authorized protected stream. Look for an active `HW_SECURE_ALL`
+  Widevine session, a secure decoder and a protected layer. In KMS mode
+  also compare completed secure frames and errors. Check the tablet panel
+  for video in both modes.
 - `waydroid/check-widevine.sh` shows on the device whether the TEE gives L1
   with the bootloader unlocked and whether the keybox is intact.
+- For native Ubuntu Touch playback, the browser installer supplies the
+  Linux Widevine CDM. Native L1 requires an authorized hardware-backed CDM
+  integration with secure decoding and protected display. The Waydroid HAL
+  integration does not provide that native browser interface.
 - Apps also check Play Integrity and device certification, which is a
   separate matter from Widevine. Waydroid reports the host's own build
   fingerprint (`ro.build.fingerprint` from `ro.vendor.build.fingerprint`,

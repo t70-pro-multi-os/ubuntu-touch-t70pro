@@ -99,17 +99,16 @@ way Mesa does: DRM format, modifier and every plane's offset and stride
   hwcomposer never maps or samples them.
 - minigbm buffers (`mesa-gbm`) now go over with all their planes too.
 
-## What the Mesa modes still need
+## Verifying the Mesa video path
 
-- Widevine L1 on screen needs the host side (kernel import of secure
-  buffers, Mir's underlay plane, the secure MDP conversion). The Waydroid
-  part is in place: the secure decoder, the host HAL and the protected
-  subsurface over linux-dmabuf. `persist.waydroid.widevine_l1` as before.
-- Hardware decoding needs the MediaTek allocator to work without
-  `mali_kbase` and `ged` (its service is off in the panfrost configuration
-  until the port has a stand-in for what it needs of `ged`; `auto` is
-  `mesa-gbm` until then), and Lomiri's Mesa to take NV12 with the MediaTek
-  tile modifier.
+- In mode K, the port loads `ged_ge` for the MediaTek allocator when
+  the kernel module is present. Confirm the allocator service is running
+  and the selected Waydroid mode is `mesa`. For ordinary hardware video
+  decoding, confirm Lomiri imports the decoder's tiled NV12 dma-buf.
+- For protected video, verify the secure decoder, the protected
+  subsurface and the host's atomic KMS plane. The host path depends on
+  the MediaTek secure DRM modules, Mir's underlay and the secure MDP
+  converter. See [the Widevine verification steps](WIDEVINE.md#protected-display-and-verification).
 - Colour information of YUV buffers does not reach the compositor
   (linux-dmabuf has none).
 
