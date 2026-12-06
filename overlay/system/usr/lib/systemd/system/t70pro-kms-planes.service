@@ -3,9 +3,9 @@
 # service (securevideoblitd), which converts protected video for the plane
 # below Lomiri's frame, may serve the session's and the login screen's
 # users, and runs. Nothing in mode H or without the setting
-# (/run/t70pro/kms-planes.env is not there then). The unit fails when the
-# container's init does not keep the service running: a container image
-# without it, or one whose service exits again, cannot show protected video.
+# (/run/t70pro/kms-planes.env is not there then). Startup checks that the
+# container keeps the service running and that it offers protected buffers
+# to a compositor user when svb-tool is installed.
 [Unit]
 Description=T70 Pro: the secure video blitter for Lomiri (graphics mode K)
 Documentation=file:///usr/libexec/t70pro/kms-planes

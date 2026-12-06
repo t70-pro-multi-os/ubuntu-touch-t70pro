@@ -11,9 +11,8 @@
 # the overlay's /usr/libexec/t70pro and /usr/share/t70pro laid over this
 # machine's, an empty /run and /etc/writable/t70pro, and stand-ins for id,
 # setprop and systemctl that write down their arguments and for getprop,
-# which answers for the container's init. Only two paths of kms-planes are
-# redirected, Mir's platform modules and the container's property socket,
-# and its waits for the blitter service are two seconds and one. Lomiri's
+# which answers for the container's init. The test redirects the Mir module
+# directory, property socket and blitter probe, and shortens the waits. Lomiri's
 # environment in the session is put together the way systemd does it: the user manager's (65-t70-gfx-mode) first, then the
 # unit's EnvironmentFile (lomiri-full-greeter.service.d/90-t70-kms-planes.conf).
 #
@@ -48,8 +47,10 @@ cp -a "$sys/usr/share/t70pro/." /usr/share/t70pro/
 cp -a "$sys/usr/bin/t70pro-gpu-mode" /usr/sbin/t70pro-gpu-mode
 sed -i -e "s|^mir_platforms=.*|mir_platforms=$t/mir|" \
     -e "s|^properties=.*|properties=$t/socket/property_service|" \
+    -e "s|^blitter_probe=.*|blitter_probe=$t/svb-tool|" \
     -e "s|^service_wait=.*|service_wait=2|" \
-    -e "s|^service_settle=.*|service_settle=1|" /usr/libexec/t70pro/kms-planes
+    -e "s|^service_settle=.*|service_settle=1|" \
+    -e "s|^probe_timeout=.*|probe_timeout=1|" /usr/libexec/t70pro/kms-planes
 generator=$sys/usr/lib/systemd/user-environment-generators/65-t70-gfx-mode
 dropin=$sys/usr/lib/systemd/user/lomiri-full-greeter.service.d/90-t70-kms-planes.conf
 unit=$sys/usr/lib/systemd/system/t70pro-kms-planes.service
@@ -212,6 +213,35 @@ gone="kms-planes: the container's securevideoblitd does not stay up (the contain
 start_case "service running, then restarting" 1 "$gone" "$back" "running 4000" "restarting 4000"
 start_case "service running as another process each time" 1 "$gone" "$back" "running #"
 start_case "service exits once, then stays" 0 "" "$asked" "running 4000" "restarting 4000" "running 4001"
+start_case "running without PID or Binder proof" 1 "$gone" "$back" "running"
+
+cat > /usr/sbin/runuser <<'EOF'
+#!/bin/sh
+[ "$1" = -u ] && [ "$2" = phablet ] && [ "$3" = -- ] || exit 1
+shift 3
+exec "$@"
+EOF
+cat > "$t/svb-tool" <<'EOF'
+#!/bin/sh
+[ "$1" = caps ] || exit 1
+case "$(cat /run/blitter-caps)" in
+denied) printf '%s\n' 'protocol 2, flags 0x0 ()' ;;
+clear-only) printf '%s\n' 'protocol 2, flags 0x2 (scaling )' ;;
+*)
+    printf '%s\n' 'protocol 2, flags 0x3 (protected scaling )'
+    [ "$(cat /run/blitter-caps)" = protected ] ;;
+esac
+EOF
+chmod +x /usr/sbin/runuser "$t/svb-tool"
+no_protected="kms-planes: securevideoblitd did not offer protected buffers to phablet"
+for caps in denied clear-only transport-error; do
+    echo "$caps" > /run/blitter-caps
+    start_case "running, $caps" 1 "$no_protected" "$back" "running 4000"
+done
+echo protected > /run/blitter-caps
+start_case "running with protected Binder capability" 0 "" "$asked" "running 4000"
+start_case "running with protected Binder capability and no debug PID" 0 "" "$asked" "running"
+
 blitter "running 4000"
 rm -f /run/calls
 /usr/libexec/t70pro/kms-planes stop
