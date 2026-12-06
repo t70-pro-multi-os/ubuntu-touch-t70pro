@@ -101,6 +101,66 @@ Use the SHA-256 of your archive. The verified archive in the example
 requires `GLIBC_2.43` symbols and was tested with glibc 2.44. The launcher
 selects the private drivers for the command and its children.
 
+### Build a Flatpak GL extension
+
+Build and stage in the ARM64 Freedesktop SDK for the branch used by the
+application. `flatpak info --show-runtime APP_ID` shows its runtime. Use the
+same Freedesktop branch for export, including for applications on a derived
+runtime that uses the Freedesktop GL extension point. The extension uses the
+runtime's loader, libraries and GL extension directories. See the
+[Flatpak extension documentation](https://docs.flatpak.org/en/latest/extension.html)
+and the [Freedesktop Mesa layout](https://freedesktop-sdk.gitlab.io/documentation/reference/api-reference/fdsdk/elements/flatpak-images/mesa.html).
+
+Run the build inside that SDK with both the Mesa source and this checkout
+accessible. The example uses Freedesktop 26.08. From a directory containing
+both trees, open an SDK shell and then enter the packaging checkout.
+
+```sh
+flatpak run --command=sh --filesystem="$PWD" --cwd="$PWD" org.freedesktop.Sdk//26.08
+```
+
+```sh
+meson setup mesa-flatpak-build /path/to/t70-mesa \
+  --prefix=/usr/lib/aarch64-linux-gnu/GL/t70 --libdir=lib --datadir=. \
+  -Dplatforms=wayland,x11 -Dglx=dri -Degl=enabled -Dglvnd=enabled -Dgbm=enabled \
+  -Dgallium-drivers=panfrost,zink -Dvulkan-drivers=panfrost \
+  -Dvulkan-icd-dir=vulkan/icd.d -Dvulkan-manifest-per-architecture=true \
+  -Ddisplay-info=disabled
+meson compile -C mesa-flatpak-build
+python3 host/stage-mesa.py mesa-flatpak-build mesa-flatpak-root
+```
+
+On the host, export the staged tree and install a local bundle for testing.
+
+```sh
+python3 host/mesa-flatpak.py mesa-flatpak-root mesa-flatpak-repo 26.08
+flatpak build-bundle --runtime mesa-flatpak-repo t70-mesa-26.08.flatpak \
+  org.freedesktop.Platform.GL.t70 26.08
+flatpak install --user --bundle t70-mesa-26.08.flatpak
+```
+
+In KMS mode with the Panfrost kernel driver active, select the extension for
+an application with `FLATPAK_GL_DRIVERS=t70`. Give the application access to
+the DRM render node. Select the extension's exact Vulkan manifest to avoid
+including drivers from other Vulkan search paths. PanVK on Mali-G57 also
+requires the opt-in Vulkan switch.
+
+```sh
+gl=/usr/lib/aarch64-linux-gnu/GL/t70
+FLATPAK_GL_DRIVERS=t70 flatpak run --device=dri \
+  --env=VK_DRIVER_FILES="$gl/vulkan/icd.d/panfrost_icd.aarch64.json" \
+  --env=PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 org.freedesktop.Platform.VulkanInfo --summary
+```
+
+Use a VulkanInfo build on the matching runtime branch and verify that the
+device is Mali-G57 and the driver is PanVK. For OpenGL, check the Mali
+renderer using a matching build of `org.freedesktop.Platform.GlxInfo -B`.
+Applications launched with the normal Flatpak driver selection keep their
+existing GL extension. `FLATPAK_GL_DRIVERS=t70` also keeps the local extension
+selected during `flatpak uninstall --unused`.
+
+### Verify an installed native package
+
 After installing the native package over a compatible Panfrost-enabled kernel,
 check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
 `kms-vulkan run vulkaninfo --summary` in KMS mode. Verify the renderer reports
