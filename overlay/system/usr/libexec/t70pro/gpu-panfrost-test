@@ -46,8 +46,8 @@ unset LD_LIBRARY_PATH LD_PRELOAD HYBRIS_LD_LIBRARY_PATH EGL_PLATFORM LIBGL_KOPPE
 export XDG_RUNTIME_DIR=/run/t70pro/gpu-test-xdg
 mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
 export GBM_BACKEND=dri
-mesa_json=/usr/share/glvnd/egl_vendor.d/50_mesa.json
-[ -f "$mesa_json" ] && export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_json"
+mesa_json=$(/usr/libexec/t70pro/mesa-runtime egl) || { note "FAIL resolving Mesa EGL"; exit 1; }
+export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_json"
 
 # The KMS card is the one panfrost does not drive (MediaTek's "mediatek").
 kms=
@@ -69,7 +69,7 @@ vk_env=$("$kvk" env 2> /dev/null)
 if [ -n "$vk_env" ]; then
     note "Vulkan environment: $(echo $vk_env)"
 else
-    note "Vulkan: no PanVK environment (graphics mode not K, or mesa-vulkan-panvk-v9 missing)"
+    note "Vulkan: no PanVK environment for graphics mode K"
 fi
 
 step() {

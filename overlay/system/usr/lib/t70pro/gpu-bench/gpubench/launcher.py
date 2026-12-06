@@ -65,7 +65,7 @@ STOP_TIMEOUT_S = 20
 BACKLIGHT_WAIT_S = 5.0
 MAX_STDOUT_BYTES = 32 * 1024 * 1024
 UCLAMP_RULE = "uclamp_not_applied"
-MESA_EGL = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+MESA_RUNTIME = "/usr/libexec/t70pro/mesa-runtime"
 KMS_VULKAN = "/usr/libexec/t70pro/kms-vulkan"
 
 _wide_affinity = None
@@ -206,8 +206,11 @@ def system_env():
     cache = _cache_dir("system")
     env = {"PATH": os.environ.get("PATH") or tools.DEFAULT_PATH, "XDG_RUNTIME_DIR": xdg,
            "XDG_CACHE_HOME": cache, "MESA_SHADER_CACHE_DIR": cache, "GBM_BACKEND": "dri"}
-    if paths.exists(MESA_EGL):
-        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = MESA_EGL
+    if tools.have(MESA_RUNTIME):
+        rc, out = tools.run([paths.root(MESA_RUNTIME), "egl"], timeout=10)
+        manifest = out.strip().rpartition("\n")[2]
+        if rc == 0 and manifest.startswith("/") and manifest.endswith(".json"):
+            env["__EGL_VENDOR_LIBRARY_FILENAMES"] = manifest
     if tools.have(KMS_VULKAN):
         rc, out = tools.run([paths.root(KMS_VULKAN), "env"], timeout=10)
         if rc == 0:

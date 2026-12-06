@@ -18,6 +18,8 @@ env_file=/usr/share/t70pro/gfx-mode-kms.env
 [ "$#" -gt 0 ] || { echo "usage: kms-greeter COMMAND [ARG...]" >&2; exit 2; }
 # KEY=VALUE lines without quoting, as 65-t70-gfx-mode passes them to systemd.
 vars=$(grep -Ev '^[[:space:]]*(#|$)' "$env_file")
+mesa_egl=$(/usr/libexec/t70pro/mesa-runtime egl)
+export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_egl"
 vars="$vars
 $(/usr/libexec/t70pro/kms-planes env || true)"
 set -f

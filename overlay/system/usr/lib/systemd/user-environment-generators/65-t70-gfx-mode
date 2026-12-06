@@ -5,4 +5,8 @@
 # gfx-mode-hwc.env, without comments.
 mode=$(/usr/libexec/t70pro/gfx-mode)
 grep -Ev '^[[:space:]]*(#|$)' "/usr/share/t70pro/gfx-mode-$mode.env"
+if [ "$mode" = kms ]; then
+    manifest=$(/usr/libexec/t70pro/mesa-runtime egl) &&
+        printf '__EGL_VENDOR_LIBRARY_FILENAMES=%s\n' "$manifest"
+fi
 exit 0

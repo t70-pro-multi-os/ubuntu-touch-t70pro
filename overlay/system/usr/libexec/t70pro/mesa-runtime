@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Driver manifest paths for the Panfrost session and its diagnostics.
+set -eu
+
+config=/etc/t70pro/mesa-runtime.conf
+default_egl=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+private_panvk=/usr/share/mesa-vulkan-panvk-v9/icd.d
+
+configured_path() {
+    [ -r "$config" ] || return 1
+    path=$(sed -n "s/^$1=//p" "$config" | tail -n 1)
+    case "$path" in
+        /*.json)
+            case "$path" in
+                *[!a-zA-Z0-9_./+-]*) ;;
+                *) printf '%s\n' "$path"; return 0 ;;
+            esac ;;
+        '') return 1 ;;
+    esac
+    printf 'mesa-runtime: %s in %s must be a plain absolute JSON path\n' "$1" "$config" >&2
+    return 1
+}
+
+case "${1:-}" in
+egl)
+    if path=$(configured_path MESA_EGL_MANIFEST); then
+        printf '%s\n' "$path"
+        exit 0
+    fi
+    for path in /etc/glvnd/egl_vendor.d/50_mesa.json "$default_egl" \
+        /usr/local/share/glvnd/egl_vendor.d/50_mesa.json; do
+        if [ -f "$path" ] && [ -r "$path" ]; then
+            printf '%s\n' "$path"
+            exit 0
+        fi
+    done
+    # Keep GLVND pinned to Mesa even when its manifest is missing.
+    printf '%s\n' "$default_egl"
+    ;;
+vulkan)
+    if path=$(configured_path PANVK_MANIFEST); then
+        [ -f "$path" ] && [ -r "$path" ] || exit 1
+        printf '%s\n' "$path"
+        exit 0
+    fi
+    arch=$(uname -m)
+    for dir in "$private_panvk" /etc/vulkan/icd.d /usr/local/etc/vulkan/icd.d \
+        /usr/local/share/vulkan/icd.d /usr/share/vulkan/icd.d; do
+        for name in "panfrost_icd.$arch.json" panfrost_icd.json; do
+            path=$dir/$name
+            if [ -f "$path" ] && [ -r "$path" ]; then
+                printf '%s\n' "$path"
+                exit 0
+            fi
+        done
+    done
+    exit 1
+    ;;
+*)
+    echo "usage: mesa-runtime egl | vulkan" >&2
+    exit 2
+    ;;
+esac
