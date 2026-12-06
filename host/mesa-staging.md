@@ -26,6 +26,12 @@ preserve the install destinations configured in Meson.
 The staged tree contains Mesa's own install targets. Package its dependencies
 separately if you build any of them as Meson subprojects.
 
+For a package that replaces the distribution's Mesa, preserve the package
+split and dependency metadata used by that distribution. For example, Fedora's
+Mesa packages own files under `/usr/lib64/dri`, `/usr/lib64/gbm`, and
+`/usr/share/drirc.d`. To install the T70 build alongside those packages, use
+a private prefix such as `/opt/t70-mesa` and select its manifests as shown below.
+
 Keep PanVK's Vulkan manifest in the private directory shown above on T70 images
 that switch between Panfrost/KMS and the vendor/HWC stack. The system Vulkan
 loader searches its usual directories, typically `/usr/share/vulkan/icd.d` for
