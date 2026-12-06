@@ -111,12 +111,30 @@ linker namespace in the guest.
   integration approved for the T70's boot configuration, plus a native
   player that maintains the protected path through decoding and display.
   The host HAL forwarding described above serves Android MediaDrm clients.
-- Apps also check Play Integrity and device certification, which is a
-  separate matter from Widevine. Waydroid reports the host's own build
-  fingerprint (`ro.build.fingerprint` from `ro.vendor.build.fingerprint`,
-  Waydroid's make_base_props), not the image's. The device verdict needs
-  hardware key attestation of a locked bootloader; the container's KeyMint is
-  software and the T70's bootloader is unlocked, so only the basic verdict
-  can pass. Google sign-in on the uncertified device needs the GSF ID
-  registered (google.com/android/uncertified). Play may then still hide
-  apps that require a certified device, such as Netflix.
+
+## Platform signing and app trust
+
+The development image's `framework-res.apk` uses the public AOSP platform
+certificate. Android checks app signatures both for updates and for access to
+shared application data. Use a separate test data directory for the first
+boot with a different platform key. For a release build, sign the Android
+target-files package with the project's approved release keys before
+extracting its system image. [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds)
+
+To verify the exact platform signer before producing Waydroid OTA channel
+files, pass the approved **public certificate** fingerprint to the packager:
+
+```sh
+export T70_WAYDROID_PLATFORM_SIGNER_SHA256=$(openssl x509 -in /path/to/platform.x509.pem -outform DER | sha256sum | cut -d ' ' -f 1)
+waydroid/package-ota.sh /path/to/signed/images https://updates.example.org ./out/waydroid-ota
+```
+
+The packager verifies the APK signature in `system.img` with Android SDK
+`apksigner`, rejects known AOSP development certificates and checks the actual
+signer against the approved fingerprint. Set `APKSIGNER` to the SDK tool's
+path when it is outside `PATH`.
+
+Google Play's device-integrity verdict uses hardware-backed evidence of a
+locked bootloader and a certified OS image on Android 13 and later. Netflix
+license authorization and real L1 playback require their own observations,
+including the app's MediaDrm session and protected frame output. [Play Integrity verdicts](https://developer.android.com/google/play/integrity/setup)

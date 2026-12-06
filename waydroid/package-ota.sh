@@ -25,6 +25,8 @@
 #   sudo waydroid init -c <base URL>/system -v <base URL>/vendor
 # or by default through /usr/share/waydroid-extra/channels.cfg, which this
 # prints. Nothing is uploaded.
+# Set T70_WAYDROID_PLATFORM_SIGNER_SHA256 to require an approved platform
+# certificate before producing channel files.
 #
 # HALIUM_16 is what UBports' Waydroid reports for the T70's vendor (no
 # ro.vndk.version; ro.vendor.build.version.sdk 36, patch 0008). MAINLINE is
@@ -49,6 +51,10 @@ vendor_types="HALIUM_16 MAINLINE"
 for f in system.img vendor.img; do
     [ -f "$images/$f" ] || { echo "no $images/$f" >&2; exit 1; }
 done
+if [[ -n ${T70_WAYDROID_PLATFORM_SIGNER_SHA256:-} ]]; then
+    here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+    "$here/verify-platform-signer.sh" "$images/system.img" "$T70_WAYDROID_PLATFORM_SIGNER_SHA256"
+fi
 mesa=
 [ ! -f "$images/vendor-mesa.img" ] || mesa=$images/vendor-mesa.img
 command -v dump.erofs > /dev/null || { echo "dump.erofs (erofs-utils) is needed" >&2; exit 1; }
