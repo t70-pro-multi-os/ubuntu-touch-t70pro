@@ -35,8 +35,8 @@ def runtime_layout(build):
         raise ValueError("configure Mesa with -Dvulkan-drivers=panfrost")
     if options["gbm"] == "disabled" or options.get("libgbm-external"):
         raise ValueError("configure Mesa with -Dgbm=enabled -Dlibgbm-external=false")
-    if options.get("egl") == "disabled" or options.get("glvnd") == "disabled":
-        raise ValueError("configure Mesa with -Degl=enabled -Dglvnd=enabled")
+    if options.get("egl") == "disabled":
+        raise ValueError("configure Mesa with -Degl=enabled")
 
     prefix = PurePosixPath(options["prefix"])
     libdir = prefix / options["libdir"]
@@ -47,14 +47,20 @@ def runtime_layout(build):
     icd_name = ("panfrost_icd.aarch64.json" if options["vulkan-manifest-per-architecture"]
                 else "panfrost_icd.json")
     libraries = [libdir / "libgbm.so.1", libdir / "gbm/dri_gbm.so"]
+    egl_manifest = datadir / "glvnd/egl_vendor.d/50_mesa.json"
+    if options.get("glvnd") == "disabled":
+        egl_manifest = None
+        libraries.append(libdir / f'libEGL{options.get("egl-lib-suffix", "")}.so.1')
+        if options.get("gles2", "enabled") != "disabled":
+            libraries.append(libdir / f'libGLESv2{options.get("gles-lib-suffix", "")}.so.2')
     if options.get("glx") == "dri" or "x11" in options.get("platforms", []):
         dri_dir = prefix / options["dri-drivers-path"] if options["dri-drivers-path"] else (
             libdir / "dri"
         )
         libraries += [dri_dir / "panfrost_dri.so", dri_dir / "zink_dri.so"]
     if options.get("glx") == "dri":
-        libraries.append(libdir / "libGLX_mesa.so.0")
-    return libdir, icd_dir / icd_name, datadir / "glvnd/egl_vendor.d/50_mesa.json", libraries
+        libraries.append(libdir / ("libGLX_mesa.so.0" if egl_manifest else "libGL.so.1"))
+    return libdir, icd_dir / icd_name, egl_manifest, libraries
 
 
 def staged_path(stage, path):
@@ -102,7 +108,8 @@ def check_stage(stage, libdir, vulkan_manifest, egl_manifest, libraries):
 
     libdir = staged_path(stage, libdir)
     check_manifest(stage, libdir, staged_path(stage, vulkan_manifest), "libvulkan_panfrost.so")
-    check_manifest(stage, libdir, staged_path(stage, egl_manifest), "libEGL_mesa.so.0")
+    if egl_manifest is not None:
+        check_manifest(stage, libdir, staged_path(stage, egl_manifest), "libEGL_mesa.so.0")
     for path in libraries:
         check_library(stage, staged_path(stage, path))
 

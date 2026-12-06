@@ -22,16 +22,25 @@ def install_fixture(build, stage):
     icd_dir = options["vulkan-icd-dir"]
     vulkan = stage / icd_dir.lstrip("/") if icd_dir else datadir / "vulkan/icd.d"
     egl = datadir / "glvnd/egl_vendor.d"
-    for directory in (libdir / "gbm", vulkan, egl):
+    for directory in (libdir / "gbm", vulkan):
         directory.mkdir(parents=True)
 
     arm64 = b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack("<HH", 3, 183)
-    for name in ("libvulkan_panfrost.so", "libEGL_mesa.so.0.0.0", "libgbm.so.1",
+    for name in ("libvulkan_panfrost.so", "libgbm.so.1",
                  "gbm/dri_gbm.so", "libgallium-27.0.0-devel.so"):
         (libdir / name).write_bytes(arm64)
-    (libdir / "libEGL_mesa.so.0").symlink_to("libEGL_mesa.so.0.0.0")
+    glvnd = options.get("glvnd") != "disabled"
+    if glvnd:
+        (libdir / "libEGL_mesa.so.0.0.0").write_bytes(arm64)
+        (libdir / "libEGL_mesa.so.0").symlink_to("libEGL_mesa.so.0.0.0")
+        egl.mkdir(parents=True)
+        (egl / "50_mesa.json").write_text(json.dumps({"ICD": {"library_path": "libEGL_mesa.so.0"}}))
+    else:
+        (libdir / f'libEGL{options.get("egl-lib-suffix", "")}.so.1').write_bytes(arm64)
+        if options.get("gles2", "enabled") != "disabled":
+            (libdir / f'libGLESv2{options.get("gles-lib-suffix", "")}.so.2').write_bytes(arm64)
     if options.get("glx") == "dri":
-        (libdir / "libGLX_mesa.so.0").write_bytes(arm64)
+        (libdir / ("libGLX_mesa.so.0" if glvnd else "libGL.so.1")).write_bytes(arm64)
         dri_dir = stage / options["dri-drivers-path"].lstrip("/")
         dri_dir.mkdir(parents=True)
         (dri_dir / "panfrost_dri.so").write_bytes(arm64)
@@ -43,13 +52,14 @@ def install_fixture(build, stage):
         manifest = "panfrost_icd.aarch64.json"
         library = "/" + str((libdir / library).relative_to(stage))
     (vulkan / manifest).write_text(json.dumps({"ICD": {"library_path": library}}))
-    (egl / "50_mesa.json").write_text(json.dumps({"ICD": {"library_path": "libEGL_mesa.so.0"}}))
 
     failure = (build / "failure").read_text() if (build / "failure").exists() else ""
     if failure == "missing-gbm":
         (libdir / "gbm/dri_gbm.so").unlink()
     if failure == "missing-dri":
         (dri_dir / "zink_dri.so").unlink()
+    if failure == "missing-gles2":
+        (libdir / f'libGLESv2{options.get("gles-lib-suffix", "")}.so.2').unlink()
     if failure == "wrong-elf":
         x86_64 = arm64[:-2] + struct.pack("<H", 62)
         (libdir / "libvulkan_panfrost.so").write_bytes(x86_64)
@@ -139,6 +149,22 @@ class StageMesaTest(unittest.TestCase):
     def test_rejects_build_without_gbm(self):
         self.configure(gbm="disabled")
         self.check_failure("configure Mesa with -Dgbm=enabled")
+
+    def test_standalone_egl_and_glx(self):
+        self.configure(glvnd="disabled", glx="dri", gles2="enabled", **{
+            "dri-drivers-path": "/usr/lib/dri",
+            "egl-lib-suffix": "_custom",
+            "gles-lib-suffix": "_custom",
+        })
+        result = self.run_stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.dest / "usr/lib/libEGL_custom.so.1").is_file())
+        self.assertTrue((self.dest / "usr/lib/libGLESv2_custom.so.2").is_file())
+        self.assertTrue((self.dest / "usr/lib/libGL.so.1").is_file())
+        self.assertFalse((self.dest / "usr/share/glvnd").exists())
+        self.dest = self.root / "missing-gles2"
+        (self.build / "failure").write_text("missing-gles2")
+        self.check_failure("missing staged file: usr/lib/libGLESv2_custom.so.2")
 
     def test_x11_drivers_in_custom_directory(self):
         self.configure("lib64", glx="dri", **{"dri-drivers-path": "/opt/t70mesa/dri"})

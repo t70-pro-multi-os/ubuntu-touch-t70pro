@@ -26,6 +26,18 @@ preserve the install destinations configured in Meson.
 The staged tree contains Mesa's own install targets. Package its dependencies
 separately if you build any of them as Meson subprojects.
 
+For a target that ships standalone EGL, configure with
+`-Degl=enabled -Dglvnd=disabled`. When X11 is unavailable, use
+`-Dplatforms=wayland -Dglx=disabled`. The staging tool checks the standalone
+EGL and GLES libraries in the chosen library directory. If GLX is enabled,
+it also checks the standalone desktop OpenGL library.
+
+Panfrost, Zink and PanVK can be built without an LLVM runtime dependency.
+For that build, use `-Dllvm=disabled -Ddraw-use-llvm=false` and provide
+`mesa_clc`, `vtn_bindgen2` and `panfrost_compile` from the same Mesa revision
+as build-machine tools with `-Dmesa-clc=system -Dprecomp-compiler=system`.
+The output still needs the target's libc and shared libraries.
+
 For a package that replaces the distribution's Mesa, preserve the package
 split and dependency metadata used by that distribution. For example, Fedora's
 Mesa packages own files under `/usr/lib64/dri`, `/usr/lib64/gbm`, and
@@ -69,6 +81,9 @@ session's loader settings available to other programs.
   vulkaninfo --summary
 )
 ```
+
+For a standalone EGL build, select `libEGL.so.1` through the application's
+library search path. Keep the Vulkan manifest selection shown above.
 
 After installing the native package over a compatible Panfrost-enabled kernel,
 check EGL/GBM with the T70's `gpu-panfrost-test` and check Vulkan using
