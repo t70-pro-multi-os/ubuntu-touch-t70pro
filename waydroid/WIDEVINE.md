@@ -94,7 +94,11 @@ linker namespace in the guest.
 - Waydroid's default is L3. An L1 trial needs
   `persist.waydroid.widevine_l1=true` and
   `persist.waydroid.protected_overlay=true` with the appropriate host
-  display path. Run `check-protected-video.sh` before and during an
+  display path. Set the overlay preference before restarting the Android
+  session. HWC keeps those sessions on its regular multi-window layer path
+  and SurfaceFlinger skips the task capture worker. Task capture uses
+  unprotected buffers and would substitute black for the protected pixels.
+  Run `check-protected-video.sh` before and during an
   authorized protected stream. Look for an active `HW_SECURE_ALL`
   Widevine session, a secure decoder and a protected layer. In KMS mode,
   confirm both captures have the same boot ID, compare the live

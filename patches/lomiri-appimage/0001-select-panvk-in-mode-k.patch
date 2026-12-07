@@ -3,7 +3,14 @@ Subject: [PATCH] Select PanVK for Chromium AppImages in mode K
 
 --- a/debian/changelog
 +++ b/debian/changelog
-@@ -1,3 +1,10 @@
+@@ -1,3 +1,17 @@
++lomiri-appimage (0.7+t70pro2) unstable; urgency=medium
++
++  * Initialize the PanVK opt-in and private Mesa search path for automatic
++    Chromium launches outside the desktop's graphics environment.
++
++ -- Codex <codex@localhost>  Mon, 07 Dec 2026 02:48:00 +0000
++
 +lomiri-appimage (0.7+t70pro1) unstable; urgency=medium
 +
 +  * Select ANGLE on Vulkan in K mode when the PanVK manifest is available.
@@ -42,7 +49,7 @@ Subject: [PATCH] Select PanVK for Chromium AppImages in mode K
  #
  # Qt: an AppImage brings its own Qt, without Ubuntu Touch's Suru style, the
  # Lomiri platform theme or the Maliit input plugin, while Lomiri hands every
-@@ -56,15 +55,33 @@
+@@ -56,15 +55,38 @@
      gpu=default
      for f in "${XDG_CONFIG_HOME:-$HOME/.config}/lomiri-appimage/chromium-gpu" /etc/lomiri-appimage/chromium-gpu; do
          if [ -r "$f" ]; then
@@ -70,6 +77,11 @@ Subject: [PATCH] Select PanVK for Chromium AppImages in mode K
 +        gpu=angle-vulkan
 +        if [ -z "${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}${VK_ADD_DRIVER_FILES:-}" ]; then
 +            export VK_DRIVER_FILES="$manifest" VK_ICD_FILENAMES="$manifest"
++            # A launch without Lomiri's environment still needs the G57 opt-in.
++            export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER="${PAN_I_WANT_A_BROKEN_VULKAN_DRIVER-1}"
++            if mesa_lib=$(/usr/libexec/t70pro/mesa-runtime libdir); then
++                export LD_LIBRARY_PATH="$mesa_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
++            fi
 +        fi
 +    fi
      if [ "$gpu" = angle-vulkan ]; then
