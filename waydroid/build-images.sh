@@ -640,10 +640,15 @@ build|prepare)
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-validate-reported-p010.patch
     grep -qF "ro.waydroid.protected_display_ready" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-display-default.patch
+    mesa_patch_subjects=$(git -C external/mesa3d log --format=%s "$mesa_rev..HEAD")
     for mesa_import_patch in "$patches"/mesa-android-rgb-egl-import.patch \
         "$patches"/mesa-android-egl-single-layer-layout.patch \
-        "$patches"/mesa-android-verify-gralloc-dmabuf-fds.patch; do
-        if ! git -C external/mesa3d apply --reverse --check "$mesa_import_patch" 2>/dev/null; then
+        "$patches"/mesa-android-verify-gralloc-dmabuf-fds.patch \
+        "$patches"/mesa-android-validate-linear-yuv-planes.patch; do
+        mesa_patch_subject=$(sed -nE 's/^Subject: (\[PATCH[^]]*\] )?//p' "$mesa_import_patch")
+        # Later patches modify earlier hunks, so a reverse apply alone cannot detect them.
+        if ! grep -Fxq -- "$mesa_patch_subject" <<<"$mesa_patch_subjects" &&
+            ! git -C external/mesa3d apply --reverse --check "$mesa_import_patch" 2>/dev/null; then
             git -C external/mesa3d apply --check "$mesa_import_patch"
             git -C external/mesa3d am -q "$mesa_import_patch"
         fi
