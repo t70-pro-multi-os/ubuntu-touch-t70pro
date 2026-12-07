@@ -86,6 +86,11 @@ case "$mode" in
         fi
         if [ -x /usr/libexec/t70pro/kms-planes ]; then
             /usr/libexec/t70pro/kms-planes check && echo "Installed Mir atomic-KMS underlay: available"
+            if /usr/libexec/t70pro/kms-planes blitter-ready; then
+                echo "Protected blitter capability: available"
+            else
+                echo "Protected blitter capability: unavailable"
+            fi
         else
             echo "Installed Mir atomic-KMS underlay: check unavailable"
         fi
@@ -99,6 +104,7 @@ property init.svc.vendor.gralloc-v2 getprop
 drm_state
 
 echo "== 1. guest protected playback switches and graphics"
+property ro.waydroid.protected_display_ready w getprop
 property persist.waydroid.widevine_l1 w getprop
 property persist.waydroid.protected_overlay w getprop
 property ro.hardware.egl w getprop

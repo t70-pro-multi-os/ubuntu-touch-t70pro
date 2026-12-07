@@ -1,27 +1,8 @@
-From d62b20eb4e56f253a3d8c08b14153e80fd293262 Mon Sep 17 00:00:00 2001
-From: lexia lim <limlexia@gmail.com>
-Date: Mon, 30 Nov 2026 00:12:50 +0900
-Subject: [PATCH] libmediadrm: Waydroid: ask Widevine for level 3 by default
-
-Waydroid can reach the host Widevine HAL (hostaidls.conf and a generated
-VINTF fragment), which offers level 1 on hosts with a working TEE. Level 1
-decrypts into protected buffers and needs a secure decoder and a display
-path that never reads them. The container SurfaceFlinger composites every
-layer with the GPU and the host compositor does again, so protected layers
-come out black: the video is decoded but never seen.
-
-Select level 3 (software decryption) on each new Widevine plugin, before
-any session opens, as apps that force L3 do with the "securityLevel"
-property. Apps then see L3 and pick the normal decoders. Setting
-persist.waydroid.widevine_l1=true keeps the HAL default.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
----
- drm/libmediadrm/DrmHalAidl.cpp | 17 +++++++++++++++++
- 1 file changed, 17 insertions(+)
+From: Codex <codex@localhost>
+Subject: [PATCH] libmediadrm: keep the Widevine HAL default on a protected display route
 
 diff --git a/drm/libmediadrm/DrmHalAidl.cpp b/drm/libmediadrm/DrmHalAidl.cpp
-index 650a589..58c6843 100644
+index 650a589..7307ab9 100644
 --- a/drm/libmediadrm/DrmHalAidl.cpp
 +++ b/drm/libmediadrm/DrmHalAidl.cpp
 @@ -22,6 +22,8 @@
@@ -33,28 +14,29 @@ index 650a589..58c6843 100644
  #include <media/PluginMetricsReporting.h>
  #include <media/stagefright/foundation/ADebug.h>
  #include <media/stagefright/foundation/AString.h>
-@@ -505,6 +507,21 @@ DrmStatus DrmHalAidl::createPlugin(const uint8_t uuid[16], const String8& appPac
+@@ -505,6 +507,25 @@ DrmStatus DrmHalAidl::createPlugin(const uint8_t uuid[16], const String8& appPac
          }
      }
  
-+    // Waydroid: Widevine level 1 decrypts into protected buffers, which the
-+    // container's SurfaceFlinger and the host compositor can only show as
-+    // black. Ask for level 3 (software decryption) before any session opens,
-+    // as apps that force L3 do, unless persist.waydroid.widevine_l1 is set.
++    // The host's actual protected display route can permit the HAL default.
++    // An explicit override can still opt in for a host-composer test
++    // with both persistent properties. The HAL decides the session's level.
 +    static const uint8_t kWidevineUuid[16] = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
-+                                              0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed};
-+    if (mInitCheck == OK && memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid)) == 0 &&
-+        !property_get_bool("persist.waydroid.widevine_l1", false)) {
-+        ::ndk::ScopedAStatus status = mPlugin->setPropertyString("securityLevel", "L3");
-+        if (!status.isOk()) {
-+            ALOGW("Waydroid: could not select Widevine L3: ex %d svc err %d",
-+                  status.getExceptionCode(), status.getServiceSpecificError());
++                                              0xa3, 0xc8, 0x27, 0xdc, 0x1d, 0x21, 0xed};
++    if (mInitCheck == OK && memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid)) == 0) {
++        const bool protectedDisplay = property_get_bool("ro.waydroid.protected_display_ready", false);
++        const bool allowL1 = property_get_bool("persist.waydroid.widevine_l1", protectedDisplay);
++        const bool allowOverlay =
++                property_get_bool("persist.waydroid.protected_overlay", protectedDisplay);
++        if (!allowL1 || !allowOverlay) {
++            ::ndk::ScopedAStatus status = mPlugin->setPropertyString("securityLevel", "L3");
++            if (!status.isOk()) {
++                ALOGW("Waydroid: could not select Widevine L3: ex %d svc err %d",
++                      status.getExceptionCode(), status.getServiceSpecificError());
++            }
 +        }
 +    }
 +
      return DrmStatus(mInitCheck);
  }
  
--- 
-2.53.0
-

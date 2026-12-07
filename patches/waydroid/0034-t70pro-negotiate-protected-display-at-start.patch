@@ -1,0 +1,99 @@
+Description: Check the T70 Mesa secure display route for each Waydroid session
+
+diff --git a/tools/helpers/images.py b/tools/helpers/images.py
+index f3175f2..e5637f2 100644
+--- a/tools/helpers/images.py
++++ b/tools/helpers/images.py
+@@ -9,6 +9,7 @@ import tempfile
+ import os
+ import tools.config
+ import tools.helpers.gpu
++import tools.helpers.protected_display
+ from contextlib import suppress
+ from functools import lru_cache
+ from xml.etree import ElementTree
+@@ -212,6 +213,13 @@ def make_prop(args, cfg, full_props_path):
+     props.append("waydroid.xdg_runtime_dir=" + tools.config.defaults["container_xdg_runtime_dir"])
+     props.append("waydroid.pulse_runtime_path=" + tools.config.defaults["container_pulse_runtime_path"])
+     props.append("waydroid.wayland_display=" + tools.config.defaults["container_wayland_display"])
++    # Replace any value inherited from the user properties. The default is
++    # recomputed for this specific Mesa session and its actual compositor.
++    key = "ro.waydroid.protected_display_ready="
++    props = [prop for prop in props if not prop.startswith(key)]
++    protected_ready = (tools.helpers.gpu.graphics(args) == "mesa"
++                       and tools.helpers.protected_display.ready(cfg, tools.config.defaults["rootfs"]))
++    props.append(key + ("true" if protected_ready else "false"))
+     if which("waydroid-sensord") is None:
+         props.append("waydroid.stub_sensors_hal=1")
+     dpi = cfg["lcd_density"]
+diff --git a/tools/helpers/protected_display.py b/tools/helpers/protected_display.py
+new file mode 100644
+index 0000000..0d19fa2
+--- /dev/null
++++ b/tools/helpers/protected_display.py
+@@ -0,0 +1,65 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++import os
++from pathlib import Path
++import re
++import socket
++import struct
++import subprocess
++
++
++KMS_PLANES = "/usr/libexec/t70pro/kms-planes"
++CONVERTER = "/usr/lib/aarch64-linux-gnu/secure-video-blit/secure-video-blit-mir.so"
++KMS_ENV = frozenset((
++    b"MIR_SERVER_PLATFORM_DISPLAY_LIBS=mir:atomic-kms",
++    b"MIR_CLIENT_BUFFER_PASSTHROUGH=1",
++    b"MIR_PROTECTED_BUFFER_CONVERTER=" + CONVERTER.encode(),
++))
++PEER_CREDENTIALS = struct.Struct("=iII")
++
++
++def kms_lomiri_peer(address, uid):
++    if not address.is_socket():
++        return False
++    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
++        connection.settimeout(0.25)
++        connection.connect(str(address))
++        pid, peer_uid, _ = PEER_CREDENTIALS.unpack(
++            connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, PEER_CREDENTIALS.size))
++        if pid <= 0 or peer_uid != uid:
++            return False
++        proc = Path("/proc") / str(pid)
++        if os.readlink(proc / "exe") != "/usr/bin/lomiri":
++            return False
++        if not KMS_ENV.issubset((proc / "environ").read_bytes().split(b"\0")):
++            return False
++        with (proc / "maps").open(encoding="utf-8", errors="replace") as maps:
++            return any(re.search(r" /usr/lib/\S+/graphics-atomic-kms\.so\.\S+$", entry) for entry in maps)
++
++
++def ready(session, rootfs):
++    """Check the current T70 Wayland peer and the host's protected blitter."""
++    try:
++        uid = int(session["user_id"])
++        runtime = Path("/run/user") / str(uid)
++        display = session["wayland_display"]
++        # Only check the standard local socket for this authenticated session.
++        if uid <= 0 or session["xdg_runtime_dir"] != str(runtime):
++            return False
++        address = runtime / display
++        if address.parent != runtime or not re.fullmatch(r"wayland-[0-9]+", address.name):
++            return False
++        # Old paired vendor builds ignore the generated default. Check the
++        # actual mounted composer before changing Android-level negotiation.
++        hwc = Path(rootfs) / "vendor/lib64/hw/hwcomposer.waydroid.so"
++        if b"ro.waydroid.protected_display_ready\0" not in hwc.read_bytes():
++            return False
++        if not os.access(CONVERTER, os.R_OK) or not kms_lomiri_peer(address, uid):
++            return False
++        return subprocess.run(
++            [KMS_PLANES, "blitter-ready"],
++            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
++            stderr=subprocess.DEVNULL, timeout=5, check=False,
++        ).returncode == 0
++    except (KeyError, OSError, ValueError, subprocess.TimeoutExpired):
++        return False

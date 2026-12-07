@@ -1,0 +1,68 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: verify explicitly reported P010 dma-bufs
+
+A P010 FourCC identifies the samples but does not prove that the buffer
+uses a linear layout. Require a known linear modifier and the two P010
+planes whether the mapper reports the FourCC or the composer infers it.
+
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -354,31 +354,34 @@
+             break;
+     }
+ 
+-    if (fourcc_status != android::OK || !fourcc) {
+-        if (metadata.format == HAL_PIXEL_FORMAT_YCBCR_P010) {
+-            // Infer the FourCC only for standard Android P010 with an explicit
+-            // linear modifier and complete plane metadata. Packed vendor 10-bit
+-            // formats are handled separately above.
+-            const int64_t width = metadata.width, height = metadata.height;
+-            const auto fits_plane = [](const auto &plane, int64_t samples, int64_t rows,
+-                                       int64_t bytes_per_sample) {
+-                return plane.sampleIncrementInBits == bytes_per_sample * 8 &&
+-                       plane.widthInSamples >= samples && plane.heightInSamples >= rows &&
+-                       plane.strideInBytes >= samples * bytes_per_sample &&
+-                       plane.strideInBytes % 2 == 0 && plane.offsetInBytes % 2 == 0;
+-            };
+-            if (modifier_status == android::OK && modifier == DRM_FORMAT_MOD_LINEAR &&
+-                layouts_status == android::OK && layouts.size() == 2 && width > 0 && height > 0 &&
+-                fits_plane(layouts[0], width, height, 2) &&
+-                fits_plane(layouts[1], (width + 1) / 2, (height + 1) / 2, 4)) {
+-                fourcc = DRM_FORMAT_P010;
+-            } else {
+-                text << "; missing verified linear P010 plane layout";
+-                fourcc = 0;
+-            }
++    const bool mapper_has_fourcc = fourcc_status == android::OK && fourcc;
++    const bool requires_verified_linear_p010 = metadata.format == HAL_PIXEL_FORMAT_YCBCR_P010 ||
++            (mapper_has_fourcc && fourcc == DRM_FORMAT_P010);
++    if (requires_verified_linear_p010) {
++        // A FourCC describes the sample format. Validate the modifier and
++        // plane geometry even when the mapper supplies the P010 FourCC.
++        const int64_t width = metadata.width, height = metadata.height;
++        const auto fits_plane = [](const auto &plane, int64_t samples, int64_t rows,
++                                   int64_t bytes_per_sample) {
++            return plane.sampleIncrementInBits == bytes_per_sample * 8 &&
++                   plane.widthInSamples >= samples && plane.heightInSamples >= rows &&
++                   plane.strideInBytes >= samples * bytes_per_sample &&
++                   plane.strideInBytes % 2 == 0 && plane.offsetInBytes % 2 == 0;
++        };
++        if (mapper_has_fourcc && fourcc != DRM_FORMAT_P010) {
++            text << "; conflicting FourCC for Android P010";
++            ok = false;
++        } else if (modifier_status == android::OK && modifier == DRM_FORMAT_MOD_LINEAR &&
++                   layouts_status == android::OK && layouts.size() == 2 && width > 0 && height > 0 &&
++                   fits_plane(layouts[0], width, height, 2) &&
++                   fits_plane(layouts[1], (width + 1) / 2, (height + 1) / 2, 4)) {
++            fourcc = DRM_FORMAT_P010;
+         } else {
+-            fourcc = fourcc_of_hal_format(metadata.format);
+-        }
++            text << "; missing verified linear P010 plane layout";
++            ok = false;
++        }
++    } else if (!mapper_has_fourcc) {
++        fourcc = fourcc_of_hal_format(metadata.format);
+     }
+     if (!fourcc) {
+         text << "; unknown format";

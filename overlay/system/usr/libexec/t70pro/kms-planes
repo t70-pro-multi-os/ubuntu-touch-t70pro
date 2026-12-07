@@ -26,9 +26,12 @@
 #                         the container's property service is there (waits
 #                         up to 120 seconds); fails, and takes the start
 #                         back, unless the service stays running and offers
-#                         protected buffers to an allowed compositor user
-#                         (when svb-tool is installed)
+#                         protected buffers to every configured compositor
+#                         user
 #   kms-planes stop       as root: stops that service
+#   kms-planes blitter-ready
+#                         as root: checks the running service's protected
+#                         capability without changing its state
 #
 # /run/t70pro/kms-planes.env is read when Lomiri starts: by
 # lomiri-full-greeter.service (EnvironmentFile, after the user manager's
@@ -99,23 +102,49 @@ properties_up() {
 # The blitter service as the container's init sees it: init.svc.<name> is
 # "running" from the moment init forks it, "restarting" while init waits to
 # fork it again after it exited, and unset when the service is unavailable.
-# Check the process is the same when its debug PID is available. A caller
-# denied by the blitter gets a successful capabilities reply with no flags,
-# so also require the protected capability in a reply to a compositor UID.
-service_ready() {
-    next_pid=$(getprop init.svc_debug_pid.securevideoblitd 2> /dev/null)
-    case "$2" in
-        ''|0|*[!0-9]*) same_pid= ;;
-        *) [ "$next_pid" = "$2" ] || return 1; same_pid=1 ;;
+service_still_running() {
+    state=$(getprop init.svc.securevideoblitd 2> /dev/null)
+    [ "$state" = running ] || return 1
+    case "$1" in
+        ''|0|*[!0-9]*) return 0 ;;
+        *) [ "$(getprop init.svc_debug_pid.securevideoblitd 2> /dev/null)" = "$1" ] ;;
     esac
+}
 
-    [ -x "$blitter_probe" ] || { [ -n "$same_pid" ]; return; }
-    n=$(( n - probe_timeout * 5 ))
-    caps=$(LC_ALL=C timeout "$probe_timeout" runuser -u "$1" -- "$blitter_probe" caps 2> /dev/null) &&
-        printf '%s\n' "$caps" | grep -Eq '^protocol [0-9]+, flags 0x[0-9a-f]+ \(protected([[:space:]]|\))' &&
-        return 0
-    probe_failed=1
+probe_available() {
+    [ -x "$blitter_probe" ] && return 0
+    echo "kms-planes: missing executable $blitter_probe for protected capabilities" >&2
     return 1
+}
+
+compositor_users() {
+    uids=
+    users=
+    for user in phablet lightdm; do
+        uid=$(id -u "$user" 2> /dev/null) || continue
+        uids=${uids:+$uids,}$uid
+        users=${users:+$users }$user
+    done
+    [ -n "$users" ] && return 0
+    echo "kms-planes: neither phablet nor lightdm is a user" >&2
+    return 1
+}
+
+# A caller denied by the blitter can receive a successful reply without any
+# capabilities. Check the actual protected flag as each configured user.
+probe_compositor_users() {
+    probe_failed=
+    for user do
+        caps=$(LC_ALL=C timeout "$probe_timeout" runuser -u "$user" -- "$blitter_probe" caps 2> /dev/null) &&
+            printf '%s\n' "$caps" | grep -Eq '^protocol [0-9]+, flags 0x[0-9a-f]+ \(protected([[:space:]]|\))' &&
+            continue
+        probe_failed=$user
+        return 1
+    done
+}
+
+probe_failure() {
+    echo "kms-planes: securevideoblitd did not offer protected buffers to $probe_failed" >&2
 }
 
 service_running() {
@@ -128,8 +157,10 @@ service_running() {
             pid=$(getprop init.svc_debug_pid.securevideoblitd 2> /dev/null)
             sleep "$service_settle"
             n=$(( n - service_settle * 5 ))
-            state=$(getprop init.svc.securevideoblitd 2> /dev/null)
-            [ "$state" = running ] && service_ready "$1" "$pid" && return 0
+            if service_still_running "$pid"; then
+                n=$(( n - probe_timeout * $# * 5 ))
+                probe_compositor_users "$@" && service_still_running "$pid" && return 0
+            fi
             exited=1
         fi
         [ "$n" -gt 0 ] || break
@@ -137,7 +168,7 @@ service_running() {
         sleep 0.2
     done
     if [ -n "$probe_failed" ]; then
-        echo "kms-planes: securevideoblitd did not offer protected buffers to $1" >&2
+        probe_failure
     elif [ -n "$exited" ]; then
         echo "kms-planes: the container's securevideoblitd does not stay up" \
             "(the container's log has its reason); protected video stays black" >&2
@@ -165,32 +196,36 @@ publish)
 env)
     [ -r "$published" ] && grep -Ev '^[[:space:]]*(#|$)' "$published"
     exit 0 ;;
+blitter-ready)
+    wanted && [ -r "$published" ] && check && probe_available && compositor_users || exit 1
+    pid=$(getprop init.svc_debug_pid.securevideoblitd 2> /dev/null)
+    service_still_running "$pid" || exit 1
+    if ! probe_compositor_users $users; then
+        probe_failure
+        exit 1
+    fi
+    service_still_running "$pid"
+    exit ;;
 start)
+    probe_available && compositor_users || exit 1
     properties_up "${2:-120}" || {
         echo "kms-planes: no Android property service ($properties)" >&2
         exit 1
     }
     # The service serves no caller until it has this list (comma separated
     # uids): the users whose Mir server loads the converter module.
-    uids=
-    probe_user=
-    for user in phablet lightdm; do
-        uid=$(id -u "$user" 2> /dev/null) || continue
-        uids=${uids:+$uids,}$uid
-        probe_user=${probe_user:-$user}
-    done
-    [ -n "$uids" ] || { echo "kms-planes: neither phablet nor lightdm is a user" >&2; exit 1; }
     setprop sys.securevideoblit.allow_uids "$uids" &&
         setprop sys.securevideoblit.enable 1 &&
-        service_running "$probe_user" && exit 0
+        service_running $users && exit 0
     # A start that failed is taken back: left asked for, init would fork a
     # service that exits again every few seconds, under a failed unit.
+    # The Mesa session does not depend on this service.
     setprop sys.securevideoblit.enable 0
     exit 1 ;;
 stop)
     [ -e "$properties" ] || exit 0
     setprop sys.securevideoblit.enable 0 ;;
 *)
-    echo "usage: kms-planes check | publish | env | start [seconds] | stop" >&2
+    echo "usage: kms-planes check | publish | env | blitter-ready | start [seconds] | stop" >&2
     exit 2 ;;
 esac

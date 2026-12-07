@@ -41,10 +41,11 @@
   every host AIDL `IDrmFactory` instance except ClearKey, from the host VINTF
   and from the host servicemanager's list (the Widevine declaration sits in
   the vendor APEX, which the host VINTF scan does not read).
-- Image: `frameworks-av-waydroid-widevine-l3.patch` sets the Widevine
-  plugin's `securityLevel` property to `L3` when `DrmHalAidl` creates it
-  (before any session opens), as apps that force L3 do. See the limits for
-  why. `persist.waydroid.widevine_l1=true` keeps the HAL default.
+- Image: `frameworks-av-waydroid-widevine-l3.patch` leaves the host HAL's
+  security policy in place when protected overlays and protected Widevine
+  playback are both enabled. Otherwise `DrmHalAidl` requests software
+  security before opening a session. The HAL and the license decide the
+  actual playback level.
 - Video in general (waydroid-packaging `0015`, from UBports'
   `personal/notkit/host-codec2`): the host AIDL Codec2 stores are declared
   and `media.c2.hal.selection=aidl` is set. The container's codec XML search
@@ -91,13 +92,20 @@ linker namespace in the guest.
   port supplies `ged_ge` to run that allocator with Panfrost and selects
   Mir's atomic KMS platform when KMS planes are enabled. The MediaTek DRM
   driver and the secure blitter handle the protected buffers.
-- Waydroid's default is L3. An L1 trial needs
-  `persist.waydroid.widevine_l1=true` and
-  `persist.waydroid.protected_overlay=true` with the appropriate host
-  display path. Set the overlay preference before restarting the Android
-  session. HWC keeps those sessions on its regular multi-window layer path
-  and SurfaceFlinger skips the task capture worker. Task capture uses
-  unprotected buffers and would substitute black for the protected pixels.
+- In Mesa mode, the Waydroid host package computes
+  `ro.waydroid.protected_display_ready` for each container start. It checks
+  the mounted Android composer, the active Lomiri Wayland peer with the
+  atomic KMS module and protected-plane configuration, and the blitter's
+  protected capability. The Mesa trial requires these components and their
+  updated Waydroid system and vendor images. The property describes route
+  readiness. MediaDrm still reports the actual session level.
+- The two `persist.waydroid.widevine_l1` and
+  `persist.waydroid.protected_overlay` settings override their respective
+  defaults. The blob path can use both settings for a host-composer trial
+  with device composition. Restart the Android session after changing
+  them. HWC uses the normal multi-window layer path and SurfaceFlinger
+  skips the task capture worker to keep the protected buffers separate
+  from unprotected capture targets.
   Run `check-protected-video.sh` before and during an
   authorized protected stream. Look for an active `HW_SECURE_ALL`
   Widevine session, a secure decoder and a protected layer. In KMS mode,
@@ -105,6 +113,9 @@ linker namespace in the guest.
   `mediatek_drm_v1` and `mtk_disp_sec` build IDs to the paired build
   artifacts, and compare completed secure frames and errors. Check the
   tablet panel for video in both modes.
+- Use `waydroid/mesa-trial-check.sh` during ordinary video playback to check
+  the live Panfrost renderer and a currently allocated MediaTek hardware
+  decoder before assessing protected playback.
 - `waydroid/check-widevine.sh` reports service availability, boot state
   and whether TEE storage is present. Its optional `--query` asks the
   host HAL for its advertised levels. To check the level of an Android

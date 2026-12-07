@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 PATCHES = Path(__file__).resolve().parents[1] / 'patches'
 FD_PATCH = 'hardware-waydroid-hwcomposer-validate-plane-fds.patch'
 P010_PATCH = 'hardware-waydroid-hwcomposer-linear-p010.patch'
+P010_VALIDATION_PATCH = 'hardware-waydroid-hwcomposer-validate-reported-p010.patch'
 
 FIXTURE = r'''
 #include <algorithm>
@@ -72,6 +73,8 @@ int main() {
     const auto describe = [&](buffer_metadata metadata) {
         return describe_gralloc_buffer(&handle, metadata, &description, &report);
     };
+    const buffer_metadata implementation_defined{
+            1080, 1920, 1920, HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED};
 
     mapper.layouts = p010_layout;
     if (!describe(standard)) return 1;
@@ -101,6 +104,26 @@ int main() {
     mapper.layouts = p010_layout;
     mapper.format = DRM_FORMAT_P010;
     assert(describe(standard));
+    assert(describe(implementation_defined));
+    mapper.modifier_status = -1;
+    if (describe(standard)) return 2;
+    assert(!describe(implementation_defined));
+    mapper.modifier_status = android::OK;
+    mapper.modifier = DRM_FORMAT_MOD_INVALID;
+    assert(!describe(standard));
+    mapper.modifier = kModifierMtk16L32S;
+    assert(!describe(standard));
+    mapper.modifier = DRM_FORMAT_MOD_LINEAR;
+    mapper.layouts[1].sampleIncrementInBits = 16;
+    assert(!describe(standard));
+    assert(!describe(implementation_defined));
+    mapper.layouts = p010_layout;
+    mapper.layouts.pop_back();
+    assert(!describe(standard));
+    mapper.layouts = p010_layout;
+    mapper.format = DRM_FORMAT_NV12;
+    assert(!describe(standard));
+    mapper.format = DRM_FORMAT_P010;
     for (uint32_t format : {kMtkFormatUfo, kMtkFormatUfo10BitH, kMtkFormatUfo10BitV,
                            kMtkFormatNv12Blk10BitH, kMtkFormatNv12Blk10BitV}) {
         assert(!describe({1080, 1920, 1920, format}));
@@ -114,7 +137,7 @@ int main() {
 '''
 
 
-def compile_and_run(directory, android, handler, fd_header, fixed):
+def compile_and_run(directory, android, handler, fd_header, expected_status):
     planes = fd_header[fd_header.index('struct dmabuf_plane {'):fd_header.index('inline std::optional')]
     layout = fd_header[fd_header.index('template <typename Layout>'):]
     description = handler[handler.index('namespace {\n/* MediaTek'):handler.index('/* Each kind of buffer once')]
@@ -124,7 +147,7 @@ def compile_and_run(directory, android, handler, fd_header, fixed):
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                     '-I', android / 'external/libdrm/include/drm',
                     '-I', android / 'system/core/libsystem/include', source, '-o', binary], check=True)
-    assert subprocess.run([binary]).returncode == (0 if fixed else 1)
+    assert subprocess.run([binary]).returncode == expected_status
 
 
 def main():
@@ -142,10 +165,12 @@ def main():
                 fd_header.write_bytes((hwc / fd_header.name).read_bytes())
             else:
                 subprocess.run(['git', 'apply', '-p2', PATCHES / FD_PATCH], cwd=directory, check=True)
-            compile_and_run(directory, inputs.android, source.read_text(), fd_header.read_text(), fixed=False)
+            compile_and_run(directory, inputs.android, source.read_text(), fd_header.read_text(), 1)
             subprocess.run(['git', 'apply', '-p2', PATCHES / P010_PATCH], cwd=directory, check=True)
-            compile_and_run(directory, inputs.android, source.read_text(), fd_header.read_text(), fixed=True)
-            print(f'PASS {hwc}: the original rejected linear P010 and the repaired importer accepts only matching metadata')
+            compile_and_run(directory, inputs.android, source.read_text(), fd_header.read_text(), 2)
+            subprocess.run(['git', 'apply', '-p2', PATCHES / P010_VALIDATION_PATCH], cwd=directory, check=True)
+            compile_and_run(directory, inputs.android, source.read_text(), fd_header.read_text(), 0)
+            print(f'PASS {hwc}: inferred and reported P010 require the same layout metadata')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,101 @@
+Subject: [PATCH] dmabuf: expose the imported frame color to Qt renderers
+
+diff --git a/src/lib/MediaHub/dmabuf_video_sink.cpp b/src/lib/MediaHub/dmabuf_video_sink.cpp
+index b0ddc84..3489417 100644
+--- a/src/lib/MediaHub/dmabuf_video_sink.cpp
++++ b/src/lib/MediaHub/dmabuf_video_sink.cpp
+@@ -205,6 +205,9 @@ public:
+     Frame m_pending;
+     bool m_havePending = false;
+ 
++    enum class HdrSource { None, Bt2020Pq, Bt2020Hlg };
++    std::atomic<HdrSource> m_hdrSource{HdrSource::None};
++
+     // The rendering thread's.
+     EGLDisplay m_display = EGL_NO_DISPLAY;
+     EGLImageKHR m_image = EGL_NO_IMAGE_KHR;
+@@ -580,6 +583,7 @@ bool DmabufVideoSinkPrivate::setupEgl(EGLDisplay display)
+     if (m_image != EGL_NO_IMAGE_KHR && m_destroyImage)
+         m_destroyImage(m_display, m_image);
+     m_image = EGL_NO_IMAGE_KHR;
++    m_hdrSource.store(HdrSource::None, std::memory_order_relaxed);
+     m_display = display;
+     m_createImage = nullptr;
+ 
+@@ -794,6 +798,21 @@ VideoSinkFactory DmabufVideoSink::createFactory(PlayerKey playerKey)
+     };
+ }
+ 
++QByteArray DmabufVideoSink::hdrSource() const
++{
++    Q_D(const DmabufVideoSink);
++    using HdrSource = DmabufVideoSinkPrivate::HdrSource;
++    switch (d->m_hdrSource.load(std::memory_order_relaxed)) {
++    case HdrSource::Bt2020Pq:
++        return QByteArrayLiteral("bt2020-pq");
++    case HdrSource::Bt2020Hlg:
++        return QByteArrayLiteral("bt2020-hlg");
++    case HdrSource::None:
++        return {};
++    }
++    return {};
++}
++
+ bool DmabufVideoSink::swapBuffers()
+ {
+     Q_D(DmabufVideoSink);
+@@ -820,10 +839,21 @@ bool DmabufVideoSink::swapBuffers()
+     }
+ 
+     if (haveFrame) {
+-        if (d->setupEgl(display) && d->importFrame(frame))
++        if (d->setupEgl(display) && d->importFrame(frame)) {
++            using HdrSource = DmabufVideoSinkPrivate::HdrSource;
++            auto hdr = HdrSource::None;
++            if (mh_dmabuf_color_primaries(&frame.meta) == MH_DMABUF_PRIMARIES_BT2020) {
++                const auto transfer = mh_dmabuf_color_transfer(&frame.meta);
++                if (transfer == MH_DMABUF_TRANSFER_PQ)
++                    hdr = HdrSource::Bt2020Pq;
++                else if (transfer == MH_DMABUF_TRANSFER_HLG)
++                    hdr = HdrSource::Bt2020Hlg;
++            }
++            d->m_hdrSource.store(hdr, std::memory_order_relaxed);
+             ++d->m_framesShown;
+-        else
++        } else {
+             ++d->m_framesFailed;
++        }
+         // EGL has its own reference to the buffers of an imported frame.
+         frame.closeFds();
+         // Also for a frame that was not imported: the service must not wait
+diff --git a/src/lib/MediaHub/dmabuf_video_sink.h b/src/lib/MediaHub/dmabuf_video_sink.h
+index ae35d61..1635747 100644
+--- a/src/lib/MediaHub/dmabuf_video_sink.h
++++ b/src/lib/MediaHub/dmabuf_video_sink.h
+@@ -20,6 +20,8 @@
+ #include "player.h"
+ #include "video_sink_p.h"
+ 
++#include <QByteArray>
++
+ namespace lomiri {
+ namespace MediaHub {
+ 
+@@ -40,6 +42,7 @@ class DmabufVideoSinkPrivate;
+ class DmabufVideoSink: public VideoSink
+ {
+     Q_OBJECT
++    Q_PROPERTY(QByteArray t70HdrSource READ hdrSource)
+ 
+ public:
+     static VideoSinkFactory createFactory(PlayerKey playerKey);
+@@ -48,6 +51,9 @@ public:
+     /** With the GL context current that draws the texture. */
+     bool swapBuffers() override;
+ 
++    // Color of the currently imported texture, for Qt video rendering.
++    QByteArray hdrSource() const;
++
+     /**
+      * The player was asked for this sink again: it takes the player's frames
+      * from now on, as a new sink does.

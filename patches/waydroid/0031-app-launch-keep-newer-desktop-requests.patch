@@ -1,0 +1,176 @@
+Description: Keep an older full UI request from replacing a newer desktop app launch
+ Begin tracking the app's window only after Android acknowledges the launch.
+Author: lexia lim <limlexia@gmail.com>
+Forwarded: not-needed
+
+--- a/tools/actions/app_manager.py
++++ b/tools/actions/app_manager.py
+@@ -1,5 +1,7 @@
+ # Copyright 2021 Erfan Abdi
+ # SPDX-License-Identifier: GPL-3.0-or-later
++from contextlib import contextmanager
++import fcntl
+ import logging
+ import os
+ import shutil
+@@ -67,6 +69,24 @@
+                     "XDG_DATA_HOME", "XDG_SESSION_TYPE", "PULSE_SERVER"]
+ SESSION_UNIT = "waydroid-session"
+ 
++@contextmanager
++def appLaunchOrder():
++    """Share desktop launch ordering between processes in this user session."""
++    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
++    if not os.path.isabs(runtime_dir):
++        yield None
++        return
++    path = os.path.join(runtime_dir, "waydroid-app-launch.lock")
++    try:
++        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
++    except OSError as error:
++        logging.debug("Could not open Waydroid launch ordering file: %s", error)
++        yield None
++        return
++    with os.fdopen(fd, "r+b", buffering=0) as order:
++        fcntl.flock(order, fcntl.LOCK_EX)
++        yield order
++
+ def startSessionUnit():
+     """Start the session in a transient systemd user unit of its own.
+ 
+@@ -122,9 +142,9 @@
+         tools.helpers.ipc.DBusContainerService().Unfreeze()
+     except Exception:
+         logging.error("Failed to unfreeze container. Trying to launch anyways...")
+-    launchNow()
++    return launchNow()
+ 
+-def waitForAppWindow(args, package, open_timeout=90, poll=1.0):
++def waitForAppWindow(platformService, package, open_timeout=90, poll=1.0):
+     """Block while the app's window is open.
+ 
+     The Waydroid composer keeps waydroid.open.<package> at 1 while a window of
+@@ -135,9 +155,6 @@
+     closes the app when the window goes, instead of dropping the app the
+     moment "waydroid app launch" returned."""
+     key = "waydroid.open." + package
+-    platformService = IPlatform.get_service(args)
+-    if not platformService:
+-        return
+     deadline = time.monotonic() + open_timeout
+     opened = False
+     while True:
+@@ -156,24 +173,29 @@
+         time.sleep(poll)
+ 
+ def launch(args):
++    wait = getattr(args, "wait", False)
++    if wait:
++        with appLaunchOrder() as order:
++            if order is not None:
++                order.write(os.urandom(16))
++
+     def justLaunch():
+         platformService = IPlatform.get_service(args)
+-        if platformService:
+-            platformService.setprop("waydroid.active_apps", args.PACKAGE)
+-            platformService.launchApp(args.PACKAGE)
+-            multiwin = platformService.getprop(
+-                "persist.waydroid.multi_windows", "false")
+-            if multiwin == "false":
+-                platformService.settingsPutString(
+-                    2, "policy_control", "immersive.status=*")
+-            else:
+-                platformService.settingsPutString(
+-                    2, "policy_control", "immersive.full=*")
+-        else:
++        if not platformService:
+             logging.error("Failed to access IPlatform service")
+-    maybeLaunchLater(args, justLaunch)
+-    if getattr(args, "wait", False):
+-        waitForAppWindow(args, args.PACKAGE)
++            return None
++        platformService.setprop("waydroid.active_apps", args.PACKAGE)
++        if not platformService.launchApp(args.PACKAGE):
++            return None
++        multiwin = platformService.getprop(
++            "persist.waydroid.multi_windows", "false")
++        policy = "immersive.status=*" if multiwin == "false" else "immersive.full=*"
++        platformService.settingsPutString(2, "policy_control", policy)
++        return platformService
++
++    platformService = maybeLaunchLater(args, justLaunch)
++    if wait and platformService is not None:
++        waitForAppWindow(platformService, args.PACKAGE)
+ 
+ def list(args):
+     try:
+@@ -202,19 +224,29 @@
+         logging.error("WayDroid session is stopped")
+ 
+ def showFullUI(args):
++    with appLaunchOrder() as order:
++        desktop_launch = order.read(16) if order is not None else None
++
+     def justShow():
+         platformService = IPlatform.get_service(args)
+-        if platformService:
++        if not platformService:
++            logging.error("Failed to access IPlatform service")
++            return
++        # Recheck after boot and keep registration serialized with the mode change.
++        with appLaunchOrder() as order:
++            if (order is not None and desktop_launch is not None
++                    and order.read(16) != desktop_launch):
++                logging.debug("A later desktop app launch superseded the pending full UI")
++                return
+             platformService.setprop("waydroid.active_apps", "Waydroid")
+             platformService.settingsPutString(2, "policy_control", "null*")
+-            # HACK: Refresh display contents
+-            statusBarService = IStatusBarService.get_service(args)
+-            if statusBarService:
+-                statusBarService.expand()
+-                time.sleep(0.5)
+-                statusBarService.collapse()
+-        else:
+-            logging.error("Failed to access IPlatform service")
++        # HACK: Refresh display contents
++        statusBarService = IStatusBarService.get_service(args)
++        if statusBarService:
++            statusBarService.expand()
++            time.sleep(0.5)
++            statusBarService.collapse()
++
+     maybeLaunchLater(args, justShow)
+ 
+ def intent(args):
+--- a/tools/interfaces/IPlatform.py
++++ b/tools/interfaces/IPlatform.py
+@@ -177,13 +177,21 @@
+         reply, status = self.client.transact_sync_reply(
+             TRANSACTION_launchApp, request)
+ 
+-        if status:
++        if status or reply is None:
+             logging.error("Sending reply failed")
+-        else:
+-            reader = reply.init_reader()
+-            status, exception = reader.read_int32()
+-            if exception != 0:
+-                logging.error("Failed with code: {}".format(exception))
++            return False
++        reader = reply.init_reader()
++        if reader is None:
++            logging.error("No reply to app launch")
++            return False
++        read, exception = reader.read_int32()
++        if not read:
++            logging.error("Invalid reply to app launch")
++            return False
++        if exception != 0:
++            logging.error("Failed with code: {}".format(exception))
++            return False
++        return True
+ 
+     def launchIntent(self, arg1, arg2):
+         request = self.client.new_request()

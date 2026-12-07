@@ -6,13 +6,14 @@ normal multi-window composition and avoids unused task capture.
 
 --- a/services/surfaceflinger/WaydroidTaskStreams.cpp
 +++ b/services/surfaceflinger/WaydroidTaskStreams.cpp
-@@ -240,7 +240,9 @@
+@@ -240,7 +240,10 @@
  }
  
  bool WaydroidTaskStreams::enabledByProp() {
 -    return base::GetBoolProperty(std::string("persist.waydroid.task_streams"), false);
 +    // Match the HWC choice and avoid capturing into unprotected task buffers.
-+    return !base::GetBoolProperty(std::string("persist.waydroid.protected_overlay"), false) &&
++    const bool protectedDisplay = base::GetBoolProperty("ro.waydroid.protected_display_ready", false);
++    return !base::GetBoolProperty("persist.waydroid.protected_overlay", protectedDisplay) &&
 +            base::GetBoolProperty(std::string("persist.waydroid.task_streams"), false);
  }
  

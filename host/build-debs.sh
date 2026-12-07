@@ -164,6 +164,7 @@
 #                  (usr/share/t70pro/gfx-mode-kms-video.env); mode H keeps
 #                  its hybris backend. Its AppArmor profile lets
 #                  the service open V4L2 decoders for writing
+#   qtvideo-node   UBports Qt 5 video plugin with PQ and HLG tone mapping.
 #   gst-plugins-good1.0
 #                  Ubuntu's pinned source plus the MediaTek V4L2 fixes for
 #                  coded dimensions and contiguous tiled NV12 capture (M21S)
@@ -209,7 +210,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub gst-plugins-good1.0 flatpak secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub qtvideo-node gst-plugins-good1.0 flatpak secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 # The private sources' mirror and commit, read before any work: a mirror
 # without the pinned commit stops the run here, and the last line it prints
@@ -350,6 +351,8 @@ openstore_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qt6-base
 # not depend on how fast the build machine draws).
 media_hub_url=https://github.com/t70-pro-multi-os/media-hub.git
 media_hub_rev=09983520981a1003899eefc9675db0456d758b6d
+qtvideo_node_url=https://gitlab.com/ubports/development/core/qtvideo-node.git
+qtvideo_node_rev=85d6bd07b0dfe4570a2245a4fbc3fd92d9cc0af2
 # The pinned .dsc records the source archive checksums. Keep the version in
 # host/build-rootfs.sh in sync with this source baseline and port revision.
 gst_good_version=1.28.2-2ubuntu0.6
@@ -610,9 +613,14 @@ for p in "${packages[@]}"; do
             build qtmir nocheck ;;
         media-hub)
             fetch media-hub "$media_hub_url" "$media_hub_rev" "$work/media-hub"
+            git -C "$work/media-hub" apply "$here"/patches/media-hub/*.patch
             # Without the API documentation (libmedia-hub-doc: doxygen and
             # graphviz), which the image does not have.
             build media-hub nodoc nodoc ;;
+        qtvideo-node)
+            fetch qtvideo-node "$qtvideo_node_url" "$qtvideo_node_rev" "$work/qtvideo-node"
+            git -C "$work/qtvideo-node" apply "$here"/patches/qtvideo-node/*.patch
+            build qtvideo-node ;;
         gst-plugins-good1.0)
             gst_downloads="$work/gst-plugins-good1.0-dl"
             gst_source="$work/gst-plugins-good1.0"
@@ -677,7 +685,25 @@ for p in "${packages[@]}"; do
             fetch waydroid-packaging "$waydroid_packaging_url" "$waydroid_packaging_rev" "$work/waydroid-packaging"
             rm -rf "$work/waydroid/debian"
             cp -a "$work/waydroid-packaging/debian" "$work/waydroid/"
+            for waydroid_patch in "$here"/patches/waydroid/*.patch; do
+                cp "$waydroid_patch" "$work/waydroid/debian/patches/"
+                basename "$waydroid_patch" >> "$work/waydroid/debian/patches/series"
+            done
             (cd "$work/waydroid" && QUILT_PATCHES=debian/patches quilt push -a -q)
+            changelog="$work/waydroid/debian/changelog"
+            {
+                cat <<'CHANGELOG'
+waydroid (1.6.3-0ubports1+t70pro28) unstable; urgency=medium
+
+  * Reuse the matching Waydroid vendor image and retain overlays on no-op updates.
+  * Check the running Mesa compositor before selecting protected playback defaults.
+
+ -- T70 Mesa integration <t70-mesa@localhost>  Mon, 07 Dec 2026 14:00:00 +0900
+
+CHANGELOG
+                cat "$changelog"
+            } > "$changelog.new"
+            mv "$changelog.new" "$changelog"
             build waydroid ;;
         widevine-arm64)
             fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" widevine-arm64 "$work/widevine-arm64"

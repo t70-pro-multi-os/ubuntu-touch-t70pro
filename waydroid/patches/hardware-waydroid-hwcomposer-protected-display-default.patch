@@ -1,0 +1,17 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: follow the verified host protected display default
+
+diff --git a/hwcomposer/gralloc_handler.cpp b/hwcomposer/gralloc_handler.cpp
+index e431f17..ea7b45f 100644
+--- a/hwcomposer/gralloc_handler.cpp
++++ b/hwcomposer/gralloc_handler.cpp
+@@ -681,7 +681,8 @@ std::unique_ptr<buffer> create_buffer_missing_android_wlegl(wl_conn *conn __unus
+  * path aborts (mapper.pixel get_crop_rect). Output layout is the BGRA bytes
+  * WL_SHM_FORMAT_ARGB8888 expects. */
+ bool protected_overlay_enabled() {
+-    static const bool enabled = property_get_bool("persist.waydroid.protected_overlay", false);
++    static const bool enabled = property_get_bool("persist.waydroid.protected_overlay",
++            property_get_bool("ro.waydroid.protected_display_ready", false));
+     return enabled;
+ }
+ 

@@ -4,8 +4,8 @@
 # below Lomiri's frame, may serve the session's and the login screen's
 # users, and runs. Nothing in mode H or without the setting
 # (/run/t70pro/kms-planes.env is not there then). Startup checks that the
-# container keeps the service running and that it offers protected buffers
-# to a compositor user when svb-tool is installed.
+# container keeps the service running and that svb-tool can query protected
+# capabilities as each configured compositor user.
 [Unit]
 Description=T70 Pro: the secure video blitter for Lomiri (graphics mode K)
 Documentation=file:///usr/libexec/t70pro/kms-planes

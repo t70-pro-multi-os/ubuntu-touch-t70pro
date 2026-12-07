@@ -83,10 +83,10 @@ way Mesa does: DRM format, modifier and every plane's offset and stride
   (0x0b00000000000001), which panfrost samples (external only). A mapper that
   reports it as linear, or not at all, gets that modifier from a table, and
   planes from the stride if it gives none.
-- For standard Android `YCBCR_P010`, a mapper that omits the DRM FourCC can
-  still be used if it reports an explicit linear modifier and both planes
-  with P010 sample geometry. The compositor must advertise the resulting
-  format and modifier. [Android P010 format](https://android.googlesource.com/platform/hardware/interfaces/%2B/062d1ecc16eec85827934acb70ff585f831b87b4/graphics/common/aidl/android/hardware/graphics/common/PixelFormat.aidl)
+- Android `YCBCR_P010` and mapper-reported `DRM_FORMAT_P010` require an
+  explicit linear modifier and both planes with P010 sample geometry, even
+  when the mapper already reports the FourCC. The compositor must advertise
+  the resulting format and modifier. [Android P010 format](https://android.googlesource.com/platform/hardware/interfaces/%2B/062d1ecc16eec85827934acb70ff585f831b87b4/graphics/common/aidl/android/hardware/graphics/common/PixelFormat.aidl)
 - The port still rejects private UFO and packed 10-bit tiles. These use
   device-specific compressed or packed layouts and require a matching
   import or conversion path. [Linux MediaTek tiled format layouts](https://kernel.org/doc/html/v6.15/userspace-api/media/v4l/pixfmt-yuv-planar.html)

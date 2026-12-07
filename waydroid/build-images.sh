@@ -89,9 +89,8 @@
 #                  gets it back when Android turns it off or Waydroid stops
 #                  (waydroid-bluetooth off refuses it; waydroid/BLUETOOTH.md)
 #   frameworks-av-waydroid-widevine-l3.patch
-#                  MediaDrm asks Widevine for level 3: level 1 decrypts into
-#                  protected buffers that the container's GPU composition can
-#                  only show as black (persist.waydroid.widevine_l1 keeps L1)
+#                  MediaDrm keeps the HAL default with a protected display
+#                  route. Without one, it asks for software security.
 #   vendor-extra-gnss-host-location.patch
 #                  android.hardware.gnss-service.waydroid: the emulator's GNSS
 #                  HAL reading the host's fixes from a socket instead of a QEMU
@@ -144,6 +143,10 @@
 #   hardware-waydroid-hwcomposer-linear-p010.patch
 #                  use the verified linear layout for standard Android P010
 #                  when the allocator omits its DRM FourCC
+#   hardware-waydroid-hwcomposer-protected-display-default.patch
+#                  use the host capability for the protected-overlay default
+#   hardware-waydroid-hwcomposer-validate-reported-p010.patch
+#                  require the same layout evidence for reported P010 FourCCs
 #   vendor-extra-init-mesa-on-android-vendor-hosts.patch
 #                  waydroid-init takes a host for Halium only with the host's
 #                  vendor bound over /vendor_extra (the bare directory is in
@@ -483,8 +486,8 @@ build)
     git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-tablet-axes.patch
     git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-protected-overlay-mode.patch
     # Widevine: the host's HAL (TrustKernel TEE, the device's keybox) through
-    # the host binder, at level 3 so that apps decrypt into buffers the
-    # container can show. vendor/extra is not reset by the sync above.
+    # the host binder. Select the HAL default only with the protected path
+    # enabled. vendor/extra is not reset by the sync above.
     git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-widevine-l3.patch
     grep -q "IDrmFactory/widevine" vendor/extra/hostaidls.conf \
         || git -C vendor/extra am -q "$patches"/vendor-extra-hostaidls-widevine.patch
@@ -544,6 +547,10 @@ build)
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-overlay-mode.patch
     grep -qF 'missing verified linear P010 plane layout' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-linear-p010.patch
+    grep -qF 'requires_verified_linear_p010' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-validate-reported-p010.patch
+    grep -qF "ro.waydroid.protected_display_ready" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-display-default.patch
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it

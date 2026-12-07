@@ -36,26 +36,31 @@ def sf_decision(source):
     return match[0]
 
 
-def verify(directory, hwc, sf, should_pass):
+def verify(directory, hwc, gralloc, sf, should_pass):
     source = directory / 'verify.cpp'
     source.write_text(r'''
 #include <string>
 
 static int task = -1;
 static int overlay = -1;
+static bool hostReady;
 bool property_get_bool(const std::string& key, bool fallback) {
+    if (key == "ro.waydroid.protected_display_ready")
+        return hostReady;
     int value = key == "persist.waydroid.task_streams" ? task : overlay;
     return value < 0 ? fallback : value != 0;
 }
 namespace base { constexpr auto GetBoolProperty = property_get_bool; }
 struct Device { bool task_streams; };
 struct WaydroidTaskStreams { static bool enabledByProp(); };
-bool protected_overlay_enabled() { return property_get_bool("persist.waydroid.protected_overlay", false); }
-''' + hwc + '\n' + sf + r'''
-int main() {
+''' + gralloc.replace("static const bool", "const bool") + '\n' + hwc + '\n' + sf + r'''
+int main(int argc, char**) {
+    // HWC caches its startup result. Test each feature-value combination
+    // without the cache because the fixture simulates distinct processes.
+    hostReady = argc > 1;
     for (task = -1; task <= 1; ++task) {
         for (overlay = -1; overlay <= 1; ++overlay) {
-            bool expected = task == 1 && overlay != 1;
+            bool expected = task == 1 && !(overlay == 1 || (overlay == -1 && hostReady));
             if (hwcEnabled() != expected || WaydroidTaskStreams::enabledByProp() != expected)
                 return 1;
         }
@@ -65,6 +70,7 @@ int main() {
     executable = directory / 'verify'
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror', source, '-o', executable], check=True)
     assert subprocess.run([executable]).returncode == (0 if should_pass else 1)
+    assert subprocess.run([executable, 'ready']).returncode == (0 if should_pass else 1)
 
 
 def main():
@@ -81,9 +87,20 @@ def main():
             original = original_hwc.read_text()
             hwc = apply_to_copy(directory, HWC_FILE, original,
                                 'hardware-waydroid-hwcomposer-protected-overlay-mode.patch', '-p2')
-            verify(directory, hwc_decision(original), sf_decision(original_sf), should_pass=False)
-            verify(directory, hwc_decision(hwc), sf_decision(sf), should_pass=True)
-            print(f'PASS {original_hwc.parent} startup selection for all nine property combinations')
+            gralloc_path = Path('gralloc_handler.cpp')
+            original_gralloc = original_hwc.with_name(gralloc_path.name).read_text()
+            gralloc = apply_to_copy(directory, gralloc_path, original_gralloc,
+                                    'hardware-waydroid-hwcomposer-protected-display-default.patch', '-p2')
+            overlay_function = r'^bool protected_overlay_enabled\(\) \{.*?^\}'
+
+            def overlay_decision(source):
+                return re.search(overlay_function, source, re.MULTILINE | re.DOTALL)[0]
+
+            verify(directory, hwc_decision(original), overlay_decision(original_gralloc),
+                   sf_decision(original_sf), should_pass=False)
+            verify(directory, hwc_decision(hwc), overlay_decision(gralloc),
+                   sf_decision(sf), should_pass=True)
+            print(f'PASS {original_hwc.parent} startup selection for all 18 property combinations')
 
 
 if __name__ == '__main__':

@@ -203,6 +203,33 @@ start_case() {
     expect "start, $what: properties" "$written" "$(calls)"
 }
 boot panfrost lomiri on
+start_case "running without the capability probe installed" 1 \
+    "kms-planes: missing executable $t/svb-tool for protected capabilities" "" "running 4000"
+
+cat > /usr/sbin/runuser <<'EOF'
+#!/bin/sh
+[ "$1" = -u ] && [ "$3" = -- ] || exit 1
+case "$2" in phablet|lightdm) ;; *) exit 1 ;; esac
+export MOCK_SVB_USER="$2"
+shift 3
+exec "$@"
+EOF
+cat > "$t/svb-tool" <<'EOF'
+#!/bin/sh
+[ "$1" = caps ] || exit 1
+case "$(cat "/run/blitter-caps-$MOCK_SVB_USER")" in
+denied) printf '%s\n' 'protocol 2, flags 0x0 ()' ;;
+clear-only) printf '%s\n' 'protocol 2, flags 0x2 (scaling )' ;;
+protected) printf '%s\n' 'protocol 2, flags 0x3 (protected scaling )' ;;
+*)
+    printf '%s\n' 'protocol 2, flags 0x3 (protected scaling )'
+    exit 1 ;;
+esac
+EOF
+chmod +x /usr/sbin/runuser "$t/svb-tool"
+echo protected > /run/blitter-caps-phablet
+echo protected > /run/blitter-caps-lightdm
+
 start_case "service running" 0 "" "$asked" "running 4000"
 start_case "service running after a moment" 0 "" "$asked" "stopped" "stopped" "running 4000"
 start_case "container image without the service" 1 \
@@ -213,34 +240,30 @@ gone="kms-planes: the container's securevideoblitd does not stay up (the contain
 start_case "service running, then restarting" 1 "$gone" "$back" "running 4000" "restarting 4000"
 start_case "service running as another process each time" 1 "$gone" "$back" "running #"
 start_case "service exits once, then stays" 0 "" "$asked" "running 4000" "restarting 4000" "running 4001"
-start_case "running without PID or Binder proof" 1 "$gone" "$back" "running"
-
-cat > /usr/sbin/runuser <<'EOF'
-#!/bin/sh
-[ "$1" = -u ] && [ "$2" = phablet ] && [ "$3" = -- ] || exit 1
-shift 3
-exec "$@"
-EOF
-cat > "$t/svb-tool" <<'EOF'
-#!/bin/sh
-[ "$1" = caps ] || exit 1
-case "$(cat /run/blitter-caps)" in
-denied) printf '%s\n' 'protocol 2, flags 0x0 ()' ;;
-clear-only) printf '%s\n' 'protocol 2, flags 0x2 (scaling )' ;;
-*)
-    printf '%s\n' 'protocol 2, flags 0x3 (protected scaling )'
-    [ "$(cat /run/blitter-caps)" = protected ] ;;
-esac
-EOF
-chmod +x /usr/sbin/runuser "$t/svb-tool"
-no_protected="kms-planes: securevideoblitd did not offer protected buffers to phablet"
-for caps in denied clear-only transport-error; do
-    echo "$caps" > /run/blitter-caps
-    start_case "running, $caps" 1 "$no_protected" "$back" "running 4000"
+start_case "PID changes during the capability probes" 1 "$gone" "$back" \
+    "running 4000" "running 4000" "running 4001"
+for user in phablet lightdm; do
+    no_protected="kms-planes: securevideoblitd did not offer protected buffers to $user"
+    for caps in denied clear-only transport-error; do
+        echo "$caps" > "/run/blitter-caps-$user"
+        start_case "running, $user gets $caps" 1 "$no_protected" "$back" "running 4000"
+    done
+    echo protected > "/run/blitter-caps-$user"
 done
-echo protected > /run/blitter-caps
 start_case "running with protected Binder capability" 0 "" "$asked" "running 4000"
 start_case "running with protected Binder capability and no debug PID" 0 "" "$asked" "running"
+
+blitter "running 4000"
+rm -f /run/calls
+/usr/libexec/t70pro/kms-planes blitter-ready
+expect "readiness query: both compositor users have protected capabilities" 0 $?
+echo denied > /run/blitter-caps-lightdm
+/usr/libexec/t70pro/kms-planes blitter-ready 2> /dev/null
+expect "readiness query: one compositor user is denied" 1 $?
+echo protected > /run/blitter-caps-lightdm
+expect "readiness query: no property written" "" "$(calls)"
+expect "a protected service failure leaves the Mesa renderer selected" mir:gbm-kms \
+    "$(session MIR_SERVER_PLATFORM_RENDERING_LIBS)"
 
 blitter "running 4000"
 rm -f /run/calls
@@ -257,6 +280,9 @@ container up
 
 # The tool, in a running system.
 boot panfrost lomiri off
+blitter "running 4000"
+/usr/libexec/t70pro/kms-planes blitter-ready 2> /dev/null
+expect "readiness query: disabled setting overrules a running blitter" 1 $?
 /usr/sbin/t70pro-gpu-mode kms-planes on > /dev/null
 expect "tool on, mode K: exit status" 0 $?
 expect "tool on, mode K: setting" on "$(cat /etc/writable/t70pro/kms-planes)"
