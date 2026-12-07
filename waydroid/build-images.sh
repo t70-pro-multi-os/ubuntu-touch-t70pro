@@ -197,6 +197,7 @@ wd_hardware_rev=2341e5769885920412526c0fb4d9885912842308
 wd_device_rev=3d278f51c57b7369dd273c4908538c2fce4a0305
 wd_vndk_rev=abe57d2399e143ca59692d2ca47f1e26d6e9802d
 wd_rust_rev=a0fe673b5f877fb0caff27afc014ed89a010cb0d
+wd_ffmpeg_rev=c5b53ceda3390c614bc10095d31f7be6b29337eb
 # t70-pro-multi-os/mesa, branch panvk-v9-android
 mesa_rev=09eebfba61ce6880bbe365851e4c82e15a4ceb9d
 mesa_tools="mesa_clc vtn_bindgen2 panfrost_compile"
@@ -341,12 +342,12 @@ sync)
     # The Halium manifest has no TvSettings to remove. Pin the projects
     # carrying our patches and take Mesa from the T70 fork.
     python3 - "$tmp" "$lm" "$wd_rev" "$mesa_rev" "$wd_hardware_rev" "$wd_device_rev" \
-        "$wd_vndk_rev" "$wd_rust_rev" "${T70_WAYDROID_SOURCE_MIRROR:-}" <<'PY'
+        "$wd_vndk_rev" "$wd_rust_rev" "$wd_ffmpeg_rev" "${T70_WAYDROID_SOURCE_MIRROR:-}" <<'PY'
 import sys, re
 from pathlib import Path
 from xml.etree import ElementTree as ET
 d, out = map(Path, sys.argv[1:3])
-rev, mesa_rev, hw_rev, device_rev, vndk_rev, rust_rev, source_mirror = sys.argv[3:]
+rev, mesa_rev, hw_rev, device_rev, vndk_rev, rust_rev, ffmpeg_rev, source_mirror = sys.argv[3:]
 body = []
 for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
     t = (d / f).read_text()
@@ -379,6 +380,7 @@ for name, branch, revision in (
     ("waydroid/android_device_waydroid_waydroid", "dev/lineage-23.2", device_rev),
     ("waydroid/android_prebuilts_vndk_v34", "dev/lineage-23.2", vndk_rev),
     ("WayDroid-ATV/android_external_rust_android-crates-io", "android16-qpr2-release", rust_rev),
+    ("waydroid/android_external_ffmpeg", "dev/lineage-23.2", ffmpeg_rev),
 ):
     project = get_project(name, branch)
     project.set("remote", source_remote(name))
@@ -698,6 +700,21 @@ build|prepare)
     unstash_host
     if grep -qE '^\s+Conflicts\s+\S+\.patch' "$state/waydroid16-patches.log"; then
         echo "Waydroid patches conflict:"; grep -E '^\s+Conflicts\s+\S+\.patch' "$state/waydroid16-patches.log"; exit 1
+    fi
+    # This FFmpeg revision builds no AV1 hardware acceleration, dav1d or
+    # libaom for AArch64. Its native AV1 backend needs hardware acceleration,
+    # so the FFmpeg Codec2 AV1 declaration is unusable on the T70.
+    if [ "$(git -C external/ffmpeg rev-parse HEAD)" = c5b53ceda3390c614bc10095d31f7be6b29337eb ] &&
+        git -C external/ffmpeg diff --quiet HEAD -- android/include libavcodec/av1dec.c; then
+        av1_policy=configs/media_codecs_waydroid_av1_limits.xml
+        av1_policy_path=device/waydroid/waydroid/$av1_policy
+        disabled_av1_policy=$(python3 "$here/disable-unusable-ffmpeg-av1.py" \
+            device/waydroid/waydroid/configs \
+            --ffmpeg-codec-list external/stagefright-plugins/codec2/media_codecs_ffmpeg_c2.xml)
+        if ! cmp -s "$av1_policy_path" <(printf '%s\n' "$disabled_av1_policy"); then
+            printf '%s\n' "$disabled_av1_policy" > "$av1_policy_path"
+            git -C device/waydroid/waydroid commit -q -m 'Hide the unusable T70 FFmpeg AV1 decoder' -- "$av1_policy"
+        fi
     fi
     if [ "$action" = build ]; then
         build_images
