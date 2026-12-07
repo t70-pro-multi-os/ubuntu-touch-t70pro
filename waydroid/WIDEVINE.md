@@ -128,10 +128,12 @@ target-files package with the project's approved release keys before
 extracting its system image. [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds)
 
 With the Waydroid product checkout prepared by `build-images.sh`, build its
-target-files and matching OTA tools in the Linux build environment:
+target-files and matching OTA tools using Android's `user` build variant.
+[Android build variants](https://source.android.com/docs/setup/build/building)
 
 ```sh
-T70_WAYDROID_GRAPHICS=host waydroid/build-images.sh m target-files-package otatools-package dist
+T70_WAYDROID_BUILD_VARIANT=user T70_WAYDROID_GRAPHICS=host \
+  waydroid/build-images.sh m target-files-package otatools-package dist
 ```
 
 If you also build a Mesa vendor image, keep the host target-files before

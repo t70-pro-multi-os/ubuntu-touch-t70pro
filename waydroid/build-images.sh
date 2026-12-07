@@ -168,6 +168,8 @@
 # T70_WAYDROID_VENDOR_ONLY=1 leaves system.img as it is (host and both then
 # build vendor.img alone): for a change in the vendor image only, such as the
 # hwcomposer.
+# T70_WAYDROID_BUILD_VARIANT=user selects the production Android variant.
+# The development variant is userdebug.
 # Mesa is t70-pro-multi-os/mesa (mesa_rev below): upstream main with PanVK
 # for Mali-G57 (branch panvk-v9) and the Android build commits of Waydroid's
 # Mesa (WayDroid-ATV/android_external_mesa3d). On an arm64 build host its
@@ -179,7 +181,9 @@ tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
 state="${T70_WAYDROID_STATE:-$HOME}"
 graphics="${T70_WAYDROID_GRAPHICS:-host}"
 vendor_only="${T70_WAYDROID_VENDOR_ONLY:-0}"
+variant="${T70_WAYDROID_BUILD_VARIANT:-userdebug}"
 case "$graphics" in host|mesa|both) ;; *) echo "T70_WAYDROID_GRAPHICS: host, mesa or both" >&2; exit 1 ;; esac
+case "$variant" in user|userdebug) ;; *) echo "T70_WAYDROID_BUILD_VARIANT: user or userdebug" >&2; exit 1 ;; esac
 wd_rev=3258696f1c06ad9d304220ad977f6f4331d65cfa
 # t70-pro-multi-os/mesa, branch panvk-v9-android
 mesa_rev=09eebfba61ce6880bbe365851e4c82e15a4ceb9d
@@ -238,7 +242,7 @@ build_env() {
     else
         unset WAYDROID_MESA_GALLIUM_DRIVERS WAYDROID_MESA_VULKAN_DRIVERS WAYDROID_MESA_MESON_ARGS
     fi
-    lunch lineage_$product-bp4a-userdebug
+    lunch "lineage_$product-bp4a-$variant"
     set -u
 }
 # Mesa's build-time compilers. Waydroid's patch links the x86-64 ones of
