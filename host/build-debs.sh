@@ -560,6 +560,7 @@ for p in "${packages[@]}"; do
             build maliit-framework nocheck ;;
         lomiri-app-launch)
             fetch lomiri-app-launch "$lal_url" "$lal_rev" "$work/lomiri-app-launch"
+            git -C "$work/lomiri-app-launch" apply "$here"/patches/lomiri-app-launch/*.patch
             # nocheck: upstream (3981d49) does not pass helper-test,
             # liblal-cpp-test, list-apps and desktop-hook-test in a 26.04
             # chroot, with or without the patch (click manifests, app lists);

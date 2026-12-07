@@ -1,0 +1,8 @@
+  # Root-owned libraries and driver metadata from the T70 Mesa package.
+  /opt/t70-mesa-integration4/lib/aarch64-linux-gnu/ r,
+  /opt/t70-mesa-integration4/lib/aarch64-linux-gnu/**/ r,
+  /opt/t70-mesa-integration4/lib/aarch64-linux-gnu/**.so{,.*} mr,
+  /opt/t70-mesa-integration4/share/glvnd/egl_vendor.d/50_mesa.json r,
+  /opt/t70-mesa-integration4/share/vulkan/icd.d/panfrost_icd.aarch64.json r,
+  /opt/t70-mesa-integration4/share/drirc.d/ r,
+  /opt/t70-mesa-integration4/share/drirc.d/*.conf r,

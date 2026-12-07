@@ -1,0 +1,105 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] Select the device Mesa runtime for Click apps in K mode
+
+--- a/liblomiri-app-launch/application-impl-click.cpp
++++ b/liblomiri-app-launch/application-impl-click.cpp
+@@ -24,6 +24,8 @@
+ #include <glib.h>
+
+ #include <algorithm>
++#include <memory>
++#include <sys/stat.h>
+
+ namespace lomiri
+ {
+@@ -31,6 +33,69 @@
+ {
+ namespace app_impls
+ {
++
++namespace
++{
++std::string readT70Selector(const char* selector, const char* argument = nullptr)
++{
++    gchar* argv[] = {const_cast<gchar*>(selector), const_cast<gchar*>(argument), nullptr};
++    gchar trustedPath[] = "PATH=/usr/bin:/bin";
++    gchar* environment[] = {trustedPath, nullptr};
++    gchar* output = nullptr;
++    gint status = 0;
++
++    const auto started = g_spawn_sync(nullptr, argv, environment, G_SPAWN_STDERR_TO_DEV_NULL,
++                                      nullptr, nullptr, &output, nullptr, &status, nullptr);
++    std::unique_ptr<gchar, decltype(&g_free)> result{output, g_free};
++    if (!started || !result || !g_spawn_check_wait_status(status, nullptr))
++        return {};
++
++    return result.get();
++}
++
++bool approvedT70MesaLibdir(const std::string& path)
++{
++    constexpr char prefix[] = "/opt/t70-mesa";
++    constexpr auto prefixLength = sizeof(prefix) - 1;
++    if (path.compare(0, prefixLength, prefix) != 0 ||
++        (path[prefixLength] != '-' && path[prefixLength] != '/') ||
++        path.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./+-") != std::string::npos)
++        return false;
++
++    // The loader directory and every ancestor must be a real directory that
++    // only root can change. Reject symlinks and search-list separators.
++    for (std::string::size_type start = 1; start < path.size();)
++    {
++        const auto end = path.find('/', start);
++        const auto component = path.substr(start, end - start);
++        struct stat entry{};
++        if (component.empty() || component == "." || component == ".." ||
++            lstat(path.substr(0, end).c_str(), &entry) != 0 ||
++            !S_ISDIR(entry.st_mode) || entry.st_uid != 0 || (entry.st_mode & (S_IWGRP | S_IWOTH)))
++            return false;
++        if (end == std::string::npos)
++            return true;
++        start = end + 1;
++    }
++
++    return false;
++}
++
++std::string clickLibraryPath(const std::string& clickDir, const char* architecture)
++{
++    auto path = clickDir + "/lib/" + architecture + ":" + clickDir + "/lib";
++    if (readT70Selector("/usr/libexec/t70pro/gfx-mode") != "kms\n")
++        return path;
++
++    auto mesa = readT70Selector("/usr/libexec/t70pro/mesa-runtime", "libdir");
++    if (!mesa.empty() && mesa.back() == '\n')
++        mesa.pop_back();
++    if (approvedT70MesaLibdir(mesa))
++        path += ":" + mesa;
++
++    return path;
++}
++}  // namespace
+
+ std::pair<std::shared_ptr<GKeyFile>, std::string> manifestAppDesktop(const std::shared_ptr<JsonObject>& manifest,
+                                                                      const std::string& package,
+@@ -156,7 +221,7 @@
+     retval.emplace_back(std::make_pair("APP_DESKTOP_FILE_PATH", desktopPath_));
+
+     retval.emplace_back(std::make_pair("QML2_IMPORT_PATH", _clickDir + "/lib/" + LOMIRI_APP_LAUNCH_ARCH + ":" + _clickDir + "/lib/" + LOMIRI_APP_LAUNCH_ARCH + "/qml"));
+-    retval.emplace_back(std::make_pair("LD_LIBRARY_PATH", _clickDir + "/lib/" + LOMIRI_APP_LAUNCH_ARCH + ":" + _clickDir + "/lib"));
++    retval.emplace_back(std::make_pair("LD_LIBRARY_PATH", clickLibraryPath(_clickDir, LOMIRI_APP_LAUNCH_ARCH)));
+     retval.emplace_back(std::make_pair("PATH", _clickDir + "/lib/" + LOMIRI_APP_LAUNCH_ARCH + "/bin:" + _clickDir + ":" + g_getenv("PATH")));
+
+     info();
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,9 @@
++lomiri-app-launch (0.2.0+0~20261117041400.106+ubports26.04.1~1.gbp3981d4+t70pro2) resolute; urgency=medium
++
++  * Add the approved Mesa library directory to Click launches in K mode.
++
++ -- T70 Mesa integration <t70-mesa@localhost>  Mon, 07 Dec 2026 00:45:00 +0000
++
+ lomiri-app-launch (0.2.0+0~20261117041400.106+ubports26.04.1~1.gbp3981d4+t70pro1) resolute; urgency=medium
+
+   * hasPid: a process that left the instance cgroup but is the unit main
