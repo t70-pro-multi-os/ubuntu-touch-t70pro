@@ -1,0 +1,1425 @@
+Subject: Restore the tested host Binder transport and Wayland diagnostic
+
+Base: secure-video-blit 47c013e5157c3bb48677fff1fe84c5a514a7a35d.
+Source: the tested 0.1.0+t70pro5 Debian source snapshot.
+
+diff --git a/README.md b/README.md
+index f5336b0..67604d5 100644
+--- a/README.md
++++ b/README.md
+@@ -136,6 +136,19 @@ dpkg-buildpackage -b -us -uc          # 패키지 넷
+ 
+ 필요한 것: meson, libglib2.0-dev, libgbinder-dev, libdrm-dev(`svb-tool --show` 용, 없어도 됨).
+ 
++K 모드 Lomiri의 보호 버퍼 전달을 시험하려면 `libwayland-dev`와
++`wayland-protocols`를 설치하고 Meson 구성에 `-Dwayland-show=enabled`를 추가합니다.
++보호 평면을 켠 K 세션에서 화면 사용자로 다음 명령을 실행합니다.
++
++```sh
++svb-tool pattern --protected --show-wayland 5
++```
++
++도구는 보호 버퍼에 만든 색 막대를 Wayland로 제출합니다. 프레임 콜백, 분리 확인,
++합성기의 버퍼 해제 여부를 각각 표시합니다.
++보호 평면 출력을 확인하려면 패널에 보이는 색 막대와 KMS 보호 프레임 카운터가 필요합니다.
++Widevine L1의 세션 등급과 영상 출력은 승인된 콘텐츠 재생에서 따로 확인합니다.
++
+ | 시험 | 보는 것 |
+ |---|---|
+ | `core` | 인자 검사(피치·평면 크기·자르기), 보호 정책, 버퍼 풀, 세션 소유(pid 가 같은 두 호출자, 손잡이 추측, 다른 uid), 만료, 토큰이 사라졌을 때, uid 별 자리·메모리 몫, 호출자 목록(빈 목록은 닫힘, 실행 중 교체) |
+@@ -143,6 +156,7 @@ dpkg-buildpackage -b -us -uc          # 패키지 넷
+ | `client` | 모의 서비스와: 직렬화, 버퍼 재사용·반납, 비동기 완료, 서비스 재시작 뒤 다시 열기, 거절, 죽은 클라이언트의 세션(토큰 있을 때·없을 때) |
+ | `binder-link` | 바인더 장치 없이: 바인더 전송이 GLib 기본 메인 컨텍스트를 다루는 방식(루프 없음, 다른 스레드가 루프를 돎, 루프 주인이 이 호출을 기다림, 조회가 걸린 채 닫힘) |
+ | `mir-module` | Mir 가 싣는 방식 그대로 모듈을 실어: 형식 고르기, 풀, 크기 바뀜, 자르기·뒤집기·회전이 블리터에 전달되는 값, 색 정보, 그대로 통과, 거절 |
++| `wayland-pattern` | Wayland 시험 서버로 보호 패턴 제출 절차, 가져오기 거부, 조기 및 지연 해제와 펜스 오류를 시험 |
+ 
+ 모의 서비스는 유닉스 소켓으로 같은 파셀 바이트를 주고받습니다(fd 만 SCM_RIGHTS, 토큰은
+ 연결 자체가 대신함). 바인더 전송(`svb_transport_gbinder.c`)은 **트랜잭션을 한 번도 실행해
+diff --git a/client/src/svb_client.c b/client/src/svb_client.c
+index 6addd0a..73abba6 100644
+--- a/client/src/svb_client.c
++++ b/client/src/svb_client.c
+@@ -538,6 +538,8 @@ static gpointer client_thread(gpointer data)
+ 
+ static void run_and_wait(svb_client *client, struct job *job)
+ {
++    if (client->transport->prepare_sync && job->type != JOB_QUIT && job->type != JOB_CLOSE)
++        client->transport->prepare_sync(client->transport);
+     job->wait = TRUE;
+     job->finished = FALSE;
+     g_mutex_init(&job->lock);
+diff --git a/client/src/svb_transport.h b/client/src/svb_transport.h
+index c2b0845..955277c 100644
+--- a/client/src/svb_transport.h
++++ b/client/src/svb_transport.h
+@@ -52,6 +52,8 @@ struct svb_transport {
+     int (*call)(struct svb_transport *transport, uint32_t code, const struct svb_field *request,
+                 unsigned request_count, struct svb_field *reply, unsigned reply_count);
+     void (*destroy)(struct svb_transport *transport);
++    /* Optional work to do on the caller before it waits for the client thread. */
++    void (*prepare_sync)(struct svb_transport *transport);
+ };
+ 
+ /* Binder (libgbinder). `device` and `service_name` may be NULL for the defaults. */
+diff --git a/client/src/svb_transport_gbinder.c b/client/src/svb_transport_gbinder.c
+index 3188588..c7bba61 100644
+--- a/client/src/svb_transport_gbinder.c
++++ b/client/src/svb_transport_gbinder.c
+@@ -12,10 +12,10 @@
+  * the client library's own thread. So everything of that kind (creating the
+  * service manager and the liveness token, looking the service up and taking
+  * a reference of our own, dropping any of them) is done while holding the
+- * default main context: on this thread when no other thread runs that
+- * context (tools, tests), otherwise by the thread that does (a compositor's
+- * main loop), for which this thread waits a bounded time. Transactions are
+- * plain ioctls on the calling thread and need no main loop.
++ * default main context. A synchronous caller that already owns the context
++ * looks up the service before queuing work. Otherwise the worker can use
++ * the context itself when free, or wait a bounded time for its owner.
++ * Transactions are plain ioctls on the worker and need no main loop.
+  */
+ #define G_LOG_DOMAIN "secure-video-blit"
+ 
+@@ -50,6 +50,8 @@ struct binder_link {
+     /* Under the lock: */
+     gboolean looking;            /* a lookup is queued or running */
+     guint lookups;               /* finished lookups */
++    gboolean have_result;        /* a finished lookup has yet to be consumed */
++    gboolean connected;          /* the worker has a client */
+     GBinderRemoteObject *remote; /* the last lookup's result: a reference of ours, or NULL */
+     GBinderLocalObject *token;   /* our sign of life; made once, never replaced */
+     gboolean closed;             /* the transport is gone */
+@@ -105,38 +107,33 @@ static gboolean link_lookup(gpointer data)
+     GBinderRemoteObject *remote = NULL;
+     GBinderRemoteObject *previous;
+     GBinderLocalObject *token = NULL;
+-    gboolean closed, need_token;
++    gboolean need_token;
+     int status = 0;
+ 
+     g_mutex_lock(&link->lock);
+-    closed = link->closed;
++    if (!link->looking || link->closed) {
++        g_mutex_unlock(&link->lock);
++        return G_SOURCE_REMOVE;
++    }
+     need_token = link->with_token && !link->token;
+     g_mutex_unlock(&link->lock);
+ 
+-    if (!closed) {
+-        if (!link->manager)
+-            link->manager = gbinder_servicemanager_new(link->device);
+-        if (link->manager) {
+-            /*
+-             * Asked each time: a restarted service has a new handle. The
+-             * object belongs to the service manager, which lets go of it
+-             * from an idle callback on this context: our reference has to
+-             * be taken before the context is given up.
+-             */
+-            remote = gbinder_servicemanager_get_service_sync(link->manager, link->service_name,
+-                                                             &status);
+-            if (remote)
+-                gbinder_remote_object_ref(remote);
+-            else
+-                g_debug("%s is not registered on %s (%d)", link->service_name, link->device,
+-                        status);
+-            if (need_token)
+-                token = gbinder_servicemanager_new_local_object(link->manager,
+-                                                                SVB_CLIENT_TOKEN_DESCRIPTOR,
+-                                                                NULL, NULL);
+-        } else {
+-            g_debug("no service manager on %s", link->device);
+-        }
++    if (!link->manager)
++        link->manager = gbinder_servicemanager_new(link->device);
++    if (link->manager) {
++        /* Take our reference before the service manager's idle callback. */
++        remote = gbinder_servicemanager_get_service_sync(link->manager, link->service_name,
++                                                         &status);
++        if (remote)
++            gbinder_remote_object_ref(remote);
++        else
++            g_debug("%s is not registered on %s (%d)", link->service_name, link->device, status);
++        if (need_token)
++            token = gbinder_servicemanager_new_local_object(link->manager,
++                                                            SVB_CLIENT_TOKEN_DESCRIPTOR,
++                                                            NULL, NULL);
++    } else {
++        g_debug("no service manager on %s", link->device);
+     }
+ 
+     g_mutex_lock(&link->lock);
+@@ -145,6 +142,7 @@ static gboolean link_lookup(gpointer data)
+     if (token)
+         link->token = token;
+     link->looking = FALSE;
++    link->have_result = TRUE;
+     link->lookups++;
+     g_cond_broadcast(&link->cond);
+     g_mutex_unlock(&link->lock);
+@@ -153,6 +151,24 @@ static gboolean link_lookup(gpointer data)
+     return G_SOURCE_REMOVE;
+ }
+ 
++static void gbinder_transport_prepare_sync(struct svb_transport *transport)
++{
++    struct gbinder_transport *self = (struct gbinder_transport *)transport;
++    struct binder_link *link = self->link;
++    gboolean lookup;
++
++    /* The worker cannot dispatch a lookup on a context owned by its waiter. */
++    if (!g_main_context_is_owner(g_main_context_default()))
++        return;
++    g_mutex_lock(&link->lock);
++    lookup = !link->connected && !link->have_result && !link->closed;
++    if (lookup)
++        link->looking = TRUE;
++    g_mutex_unlock(&link->lock);
++    if (lookup)
++        link_lookup(link);
++}
++
+ /* Holding the default main context: the end of the link's libgbinder objects. */
+ static gboolean link_dispose(gpointer data)
+ {
+@@ -192,22 +208,23 @@ static GBinderRemoteObject *link_find_service(struct binder_link *link, gboolean
+     *waited = FALSE;
+     g_mutex_lock(&link->lock);
+     /* What a lookup that outlived an earlier call's wait has left. */
+-    remote = link->remote;
+-    link->remote = NULL;
+     lookups = link->lookups;
+-    if (!remote && !link->looking) {
++    if (link->have_result) {
++        remote = link->remote;
++        link->remote = NULL;
++        link->have_result = FALSE;
++        g_mutex_unlock(&link->lock);
++        return remote;
++    }
++    if (!link->looking) {
+         link->looking = TRUE;
+         start = TRUE;
+     }
+     g_mutex_unlock(&link->lock);
+-    if (remote)
+-        return remote;
+-
+     if (start) {
+         on_main_context(link_lookup, link_ref(link), link_unref);
+     } else if (g_main_context_acquire(context)) {
+-        /* Queued on a loop that has not come round to it, and the context
+-         * is free now: done here. (The queued one will only repeat it.) */
++        /* Complete the queued lookup here now that the context is free. */
+         link_lookup(link);
+         g_main_context_release(context);
+     }
+@@ -222,6 +239,7 @@ static GBinderRemoteObject *link_find_service(struct binder_link *link, gboolean
+         *waited = TRUE;
+     remote = link->remote;
+     link->remote = NULL;
++    link->have_result = FALSE;
+     g_mutex_unlock(&link->lock);
+     return remote;
+ }
+@@ -231,6 +249,9 @@ static void disconnect(struct gbinder_transport *self)
+     if (self->client) {
+         gbinder_client_unref(self->client); /* not the object's last reference: */
+         self->client = NULL;
++        g_mutex_lock(&self->link->lock);
++        self->link->connected = FALSE;
++        g_mutex_unlock(&self->link->lock);
+     }
+     if (self->remote) {
+         on_main_context(unref_remote, self->remote, NULL); /* that one is */
+@@ -259,6 +280,9 @@ static int connect_service(struct gbinder_transport *self)
+         disconnect(self);
+         return SVB_ERR_NOT_AVAILABLE;
+     }
++    g_mutex_lock(&self->link->lock);
++    self->link->connected = TRUE;
++    g_mutex_unlock(&self->link->lock);
+     return SVB_OK;
+ }
+ 
+@@ -497,6 +521,7 @@ struct svb_transport *svb_transport_gbinder_new(const char *device, const char *
+     link->with_token = !g_getenv(SVB_ENV_NO_CLIENT_TOKEN);
+     self->base.call = gbinder_transport_call;
+     self->base.destroy = gbinder_transport_destroy;
++    self->base.prepare_sync = gbinder_transport_prepare_sync;
+     self->link = link;
+     return &self->base;
+ }
+diff --git a/debian/changelog b/debian/changelog
+index 1c5ac8d..2a54ca7 100644
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,18 @@
++secure-video-blit (0.1.0+t70pro5) resolute; urgency=medium
++
++  * Report the Wayland test's frame callback, detach and buffer release
++    separately, and wait for release even when the frame callback times out.
++
++ -- lexia lim <limlexia@gmail.com>  Sun, 06 Dec 2026 20:11:00 +0900
++
++secure-video-blit (0.1.0+t70pro4) resolute; urgency=medium
++
++  * Complete Binder service lookup on synchronous callers that own the GLib
++    main context before submitting work to the client thread.
++  * Package the protected Wayland pattern diagnostic for KMS Lomiri.
++
++ -- lexia lim <limlexia@gmail.com>  Sun, 06 Dec 2026 15:15:13 +0900
++
+ secure-video-blit (0.1.0+t70pro3) resolute; urgency=medium
+ 
+   * Service: the caller's "protected" flag on a frame asks for the picture to
+diff --git a/debian/control b/debian/control
+index 4d9c582..2ba90f7 100644
+--- a/debian/control
++++ b/debian/control
+@@ -8,6 +8,8 @@ Build-Depends: debhelper-compat (= 13),
+                libglib2.0-dev,
+                libgbinder-dev (>= 1.1.20),
+                libdrm-dev,
++               libwayland-dev,
++               wayland-protocols,
+ Standards-Version: 4.7.0
+ Rules-Requires-Root: no
+ 
+diff --git a/debian/rules b/debian/rules
+index 74cc648..4d78f2a 100755
+--- a/debian/rules
++++ b/debian/rules
+@@ -3,3 +3,6 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+ 
+ %:
+ 	dh $@ --buildsystem=meson
++
++override_dh_auto_configure:
++	dh_auto_configure -- -Dwayland-show=enabled
+diff --git a/meson.build b/meson.build
+index f232463..11ef901 100644
+--- a/meson.build
++++ b/meson.build
+@@ -65,11 +65,41 @@ mir_module = shared_module('secure-video-blit-mir',
+ # --- Tools ---------------------------------------------------------------------
+ tool_args = []
+ tool_deps = [client_dep]
++tool_sources = ['tools/svb-tool.c']
+ if libdrm.found()
+   tool_args += '-DHAVE_LIBDRM'
+   tool_deps += libdrm
+ endif
+-executable('svb-tool', 'tools/svb-tool.c',
++if not get_option('wayland-show').disabled()
++  wayland_client = dependency('wayland-client', required: get_option('wayland-show'))
++  wayland_protocols = dependency('wayland-protocols', required: get_option('wayland-show'))
++  wayland_scanner = find_program('wayland-scanner', required: get_option('wayland-show'))
++  if wayland_client.found() and wayland_protocols.found() and wayland_scanner.found()
++    wayland_xml_dir = wayland_protocols.get_variable(pkgconfig: 'pkgdatadir')
++    wayland_headers = []
++    wayland_server_headers = []
++    wayland_code = []
++    foreach protocol : ['xdg-shell', 'linux-dmabuf']
++      xml = wayland_xml_dir / 'stable' / protocol / (protocol + '-v1.xml')
++      if protocol == 'xdg-shell'
++        xml = wayland_xml_dir / 'stable/xdg-shell/xdg-shell.xml'
++      endif
++      wayland_headers += custom_target(protocol + ' client header',
++        input: xml, output: protocol + '-client-protocol.h',
++        command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
++      wayland_server_headers += custom_target(protocol + ' server header',
++        input: xml, output: protocol + '-server-protocol.h',
++        command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
++      wayland_code += custom_target(protocol + ' code',
++        input: xml, output: protocol + '-protocol.c',
++        command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
++    endforeach
++    tool_args += '-DHAVE_WAYLAND_SHOW'
++    tool_deps += wayland_client
++    tool_sources += ['tools/svb-wayland.c'] + wayland_headers + wayland_code
++  endif
++endif
++executable('svb-tool', tool_sources,
+   c_args: tool_args,
+   dependencies: tool_deps,
+   install: true)
+@@ -124,4 +154,16 @@ if get_option('tests')
+     args: [mock.full_path(), mir_module.full_path()],
+     depends: [mir_module],
+     timeout: 60)
++
++  if '-DHAVE_WAYLAND_SHOW' in tool_args
++    wayland_server = dependency('wayland-server', required: false)
++    if wayland_server.found()
++      test('wayland-pattern', executable('test_wayland',
++        ['tests/test_wayland.c', 'tools/svb-wayland.c', wayland_headers, wayland_server_headers, wayland_code],
++        include_directories: [include_directories('tools'), public_inc],
++        dependencies: [wayland_client, wayland_server, threads],
++        link_args: ['-Wl,--wrap=ioctl', '-Wl,--wrap=connect']),
++        timeout: 15)
++    endif
++  endif
+ endif
+diff --git a/meson_options.txt b/meson_options.txt
+index cf0884b..0b2ccd4 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -1,2 +1,3 @@
+ option('tests', type: 'boolean', value: true, description: 'Build and run the tests')
+ option('show', type: 'feature', value: 'auto', description: 'svb-tool --show (libdrm)')
++option('wayland-show', type: 'feature', value: 'disabled', description: 'Protected pattern diagnostic using a KMS Lomiri Wayland surface')
+diff --git a/tests/test_binder_link.c b/tests/test_binder_link.c
+index 719de1e..1ada8e0 100644
+--- a/tests/test_binder_link.c
++++ b/tests/test_binder_link.c
+@@ -7,9 +7,10 @@
+  *
+  *  - nobody runs the default main context (a tool): done on the calling side;
+  *  - another thread runs it (a compositor's main loop): done by that thread;
+- *  - its owner does not come round to it (it is itself waiting for the
+- *    call): the call gives up after a bounded time instead of hanging, and
+- *    the queued work is done, or thrown away, when the loop runs again.
++ *  - its owner makes a synchronous call: it looks up the service before
++ *    waiting for the worker;
++ *  - a different caller cannot run the context: the wait is bounded and
++ *    any pending lookup is completed or discarded later.
+  *
+  * What libgbinder does with a real binder device only a device can tell.
+  */
+@@ -43,6 +44,20 @@ static gint64 timed_call(svb_client *client, int *status)
+     return (g_get_monotonic_time() - start) / 1000;
+ }
+ 
++struct caller {
++    svb_client *client;
++    int status;
++    gint64 took;
++};
++
++static gpointer call_off_context(gpointer data)
++{
++    struct caller *caller = data;
++
++    caller->took = timed_call(caller->client, &caller->status);
++    return NULL;
++}
++
+ int main(void)
+ {
+     struct svb_client_options options = { NO_DEVICE, NULL };
+@@ -86,22 +101,26 @@ int main(void)
+     g_thread_join(thread);
+     g_main_loop_unref(loop);
+ 
+-    /*
+-     * The context's owner is busy (here: this thread holds the context and
+-     * makes the call, as a compositor that renders on its main thread
+-     * would). The call must come back.
+-     */
++    /* The compositor's context owner must not wait for its own lookup. */
+     CHECK(g_main_context_acquire(context));
+     client = svb_client_new(&options);
+     took = timed_call(client, &status);
+     CHECK_EQ(status, SVB_ERR_NOT_AVAILABLE);
+-    CHECK(took >= 400 && took < 5000);
+-    /* The lookup is still queued; a second call waits for it again. */
++    CHECK(took < 400);
++    CHECK(svb_session_open(client, &config, &status) == NULL);
++    CHECK_EQ(status, SVB_ERR_NOT_AVAILABLE);
++
++    /* Another caller times out while this thread holds the context. */
++    struct caller blocked = { .client = client };
++    thread = g_thread_new("test-off-context", call_off_context, &blocked);
++    g_thread_join(thread);
++    CHECK_EQ(blocked.status, SVB_ERR_NOT_AVAILABLE);
++    CHECK(blocked.took >= 400 && blocked.took < 5000);
++
++    /* The owner can service an already queued lookup itself. */
+     took = timed_call(client, &status);
+     CHECK_EQ(status, SVB_ERR_NOT_AVAILABLE);
+-    CHECK(took >= 400 && took < 5000);
+-    /* The loop comes round: the queued lookup runs, later calls are prompt
+-     * again (the context is free). */
++    CHECK(took < 400);
+     while (g_main_context_iteration(context, FALSE))
+         ;
+     g_main_context_release(context);
+@@ -113,8 +132,10 @@ int main(void)
+     /* The client goes while its lookup is still queued. */
+     CHECK(g_main_context_acquire(context));
+     client = svb_client_new(&options);
+-    took = timed_call(client, &status);
+-    CHECK_EQ(status, SVB_ERR_NOT_AVAILABLE);
++    blocked.client = client;
++    thread = g_thread_new("test-off-context", call_off_context, &blocked);
++    g_thread_join(thread);
++    CHECK_EQ(blocked.status, SVB_ERR_NOT_AVAILABLE);
+     svb_client_destroy(client);
+     while (g_main_context_iteration(context, FALSE))
+         ;
+diff --git a/tests/test_wayland.c b/tests/test_wayland.c
+new file mode 100644
+index 0000000..350e125
+--- /dev/null
++++ b/tests/test_wayland.c
+@@ -0,0 +1,367 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++#define _GNU_SOURCE
++#include "check.h"
++#include "svb-wayland.h"
++#include "linux-dmabuf-server-protocol.h"
++#include "xdg-shell-server-protocol.h"
++
++#include <errno.h>
++#include <linux/sync_file.h>
++#include <pthread.h>
++#include <stdarg.h>
++#include <stdatomic.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <time.h>
++#include <unistd.h>
++#include <wayland-client-core.h>
++#include <wayland-server.h>
++
++enum scenario {
++    RELEASE_AFTER_DETACH, REJECT_BUFFER, EARLY_RELEASE, CLOSE_BEFORE_RELEASE, NO_RELEASE, NO_FRAME_CALLBACK
++};
++
++struct peer {
++    struct wl_display *display;
++    struct wl_resource *xdg_surface, *toplevel, *buffer, *frame;
++    struct stat pattern_file;
++    struct timespec attached_at;
++    enum scenario scenario;
++    atomic_bool stop;
++    bool configured, acked, correct_plane, correct_descriptor, attached, detached, released;
++    long duration_ms;
++};
++
++static void destroy(struct wl_client *client, struct wl_resource *resource)
++{
++    (void)client;
++    wl_resource_destroy(resource);
++}
++
++static void attach(struct wl_client *client, struct wl_resource *resource,
++                   struct wl_resource *buffer, int32_t x, int32_t y)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    (void)client;
++    if (buffer) {
++        peer->attached = peer->acked && buffer == peer->buffer && x == 0 && y == 0;
++        clock_gettime(CLOCK_MONOTONIC, &peer->attached_at);
++    } else {
++        peer->detached = true;
++    }
++}
++
++static void damage(struct wl_client *client, struct wl_resource *resource,
++                   int32_t x, int32_t y, int32_t width, int32_t height)
++{
++    (void)client; (void)resource; (void)x; (void)y; (void)width; (void)height;
++}
++
++static void frame(struct wl_client *client, struct wl_resource *resource, uint32_t id)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    peer->frame = wl_resource_create(client, &wl_callback_interface, 1, id);
++}
++
++static void commit(struct wl_client *client, struct wl_resource *resource)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    (void)client;
++    if (!peer->configured) {
++        xdg_surface_send_configure(peer->xdg_surface, 7);
++        peer->configured = true;
++    } else if (peer->detached) {
++        struct timespec now;
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        peer->duration_ms = (now.tv_sec - peer->attached_at.tv_sec) * 1000L +
++                            (now.tv_nsec - peer->attached_at.tv_nsec) / 1000000L;
++        if (peer->scenario == CLOSE_BEFORE_RELEASE) {
++            xdg_toplevel_send_close(peer->toplevel);
++        } else if (!peer->released && peer->scenario != NO_RELEASE) {
++            wl_buffer_send_release(peer->buffer);
++            peer->released = true;
++        }
++    } else if (peer->frame && peer->scenario != NO_FRAME_CALLBACK) {
++        wl_callback_send_done(peer->frame, 1);
++        wl_resource_destroy(peer->frame);
++        peer->frame = NULL;
++        if (peer->scenario == EARLY_RELEASE) {
++            wl_buffer_send_release(peer->buffer);
++            peer->released = true;
++        }
++    }
++}
++
++static const struct wl_surface_interface surface_implementation = {
++    .destroy = destroy, .attach = attach, .damage = damage, .frame = frame, .commit = commit
++};
++
++static void create_surface(struct wl_client *client, struct wl_resource *resource, uint32_t id)
++{
++    struct wl_resource *surface = wl_resource_create(client, &wl_surface_interface, 1, id);
++    wl_resource_set_implementation(surface, &surface_implementation,
++                                   wl_resource_get_user_data(resource), NULL);
++}
++
++static const struct wl_compositor_interface compositor_implementation = {
++    .create_surface = create_surface
++};
++
++static void set_title(struct wl_client *client, struct wl_resource *resource, const char *title)
++{
++    (void)client; (void)resource; (void)title;
++}
++
++static const struct xdg_toplevel_interface toplevel_implementation = {
++    .destroy = destroy, .set_title = set_title
++};
++
++static void get_toplevel(struct wl_client *client, struct wl_resource *resource, uint32_t id)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    peer->toplevel = wl_resource_create(client, &xdg_toplevel_interface, 1, id);
++    wl_resource_set_implementation(peer->toplevel, &toplevel_implementation, peer, NULL);
++}
++
++static void ack(struct wl_client *client, struct wl_resource *resource, uint32_t serial)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    (void)client;
++    peer->acked = serial == 7;
++}
++
++static const struct xdg_surface_interface xdg_surface_implementation = {
++    .destroy = destroy, .get_toplevel = get_toplevel, .ack_configure = ack
++};
++
++static void get_xdg_surface(struct wl_client *client, struct wl_resource *resource, uint32_t id,
++                            struct wl_resource *surface)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    (void)surface;
++    peer->xdg_surface = wl_resource_create(client, &xdg_surface_interface, 1, id);
++    wl_resource_set_implementation(peer->xdg_surface, &xdg_surface_implementation, peer, NULL);
++}
++
++static const struct xdg_wm_base_interface shell_implementation = {
++    .destroy = destroy, .get_xdg_surface = get_xdg_surface
++};
++
++static void add_plane(struct wl_client *client, struct wl_resource *resource, int32_t fd,
++                      uint32_t plane, uint32_t offset, uint32_t stride, uint32_t hi, uint32_t lo)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    struct stat received;
++    (void)client;
++    peer->correct_descriptor = fstat(fd, &received) == 0 && received.st_ino == peer->pattern_file.st_ino &&
++                               received.st_dev == peer->pattern_file.st_dev;
++    peer->correct_plane = plane == 0 && offset == 0 && stride == 256 && hi == 0 && lo == 0;
++    close(fd);
++}
++
++static const struct wl_buffer_interface buffer_implementation = {.destroy = destroy};
++
++static void create_buffer(struct wl_client *client, struct wl_resource *resource,
++                          int32_t width, int32_t height, uint32_t format, uint32_t flags)
++{
++    struct peer *peer = wl_resource_get_user_data(resource);
++    if (peer->scenario == REJECT_BUFFER || !peer->correct_plane || !peer->correct_descriptor ||
++        width != 64 || height != 32 || format != SVB_FORMAT_XBGR8888 || flags != 0) {
++        zwp_linux_buffer_params_v1_send_failed(resource);
++        return;
++    }
++    peer->buffer = wl_resource_create(client, &wl_buffer_interface, 1, 0);
++    wl_resource_set_implementation(peer->buffer, &buffer_implementation, peer, NULL);
++    zwp_linux_buffer_params_v1_send_created(resource, peer->buffer);
++}
++
++static const struct zwp_linux_buffer_params_v1_interface params_implementation = {
++    .destroy = destroy, .add = add_plane, .create = create_buffer
++};
++
++static void create_params(struct wl_client *client, struct wl_resource *resource, uint32_t id)
++{
++    struct wl_resource *params = wl_resource_create(client, &zwp_linux_buffer_params_v1_interface, 3, id);
++    wl_resource_set_implementation(params, &params_implementation, wl_resource_get_user_data(resource), NULL);
++}
++
++static const struct zwp_linux_dmabuf_v1_interface dmabuf_implementation = {
++    .destroy = destroy, .create_params = create_params
++};
++
++static void bind_compositor(struct wl_client *client, void *data, uint32_t version, uint32_t id)
++{
++    wl_resource_set_implementation(wl_resource_create(client, &wl_compositor_interface, version, id),
++                                   &compositor_implementation, data, NULL);
++}
++
++static void bind_shell(struct wl_client *client, void *data, uint32_t version, uint32_t id)
++{
++    wl_resource_set_implementation(wl_resource_create(client, &xdg_wm_base_interface, version, id),
++                                   &shell_implementation, data, NULL);
++}
++
++static void bind_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32_t id)
++{
++    wl_resource_set_implementation(wl_resource_create(client, &zwp_linux_dmabuf_v1_interface, version, id),
++                                   &dmabuf_implementation, data, NULL);
++}
++
++static void *serve(void *data)
++{
++    struct peer *peer = data;
++    while (!atomic_load(&peer->stop)) {
++        wl_event_loop_dispatch(wl_display_get_event_loop(peer->display), 10);
++        wl_display_flush_clients(peer->display);
++    }
++    return NULL;
++}
++
++static void test_presentation(enum scenario scenario)
++{
++    int transport[2], pattern[2];
++    pthread_t server;
++    struct peer peer = {.scenario = scenario, .display = wl_display_create()};
++    CHECK(peer.display != NULL);
++    CHECK_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, transport), 0);
++    CHECK_EQ(pipe(pattern), 0);
++    CHECK_EQ(fstat(pattern[0], &peer.pattern_file), 0);
++    CHECK(wl_global_create(peer.display, &wl_compositor_interface, 1, &peer, bind_compositor));
++    CHECK(wl_global_create(peer.display, &xdg_wm_base_interface, 1, &peer, bind_shell));
++    CHECK(wl_global_create(peer.display, &zwp_linux_dmabuf_v1_interface, 3, &peer, bind_dmabuf));
++    CHECK(wl_client_create(peer.display, transport[0]));
++    CHECK_EQ(pthread_create(&server, NULL, serve, &peer), 0);
++    struct wl_display *client = wl_display_connect_to_fd(transport[1]);
++
++    /* Synthetic protocol fixture. The command checks the real kernel heap
++     * before calling the presenter. The stub never imports or maps this FD. */
++    struct svb_buffer buffer = {.fd = pattern[0], .width = 64, .height = 32,
++        .format = SVB_FORMAT_XBGR8888, .stride = 256, .size = 8192};
++    CHECK(!svb_wayland_submit_pattern(client, &buffer, 1).imported);
++    buffer.is_protected = true;
++    buffer.stride = 255;
++    CHECK(!svb_wayland_submit_pattern(client, &buffer, 1).imported);
++    buffer.stride = 256;
++    const bool frame_expected = scenario != REJECT_BUFFER && scenario != NO_FRAME_CALLBACK;
++    const bool release_expected = scenario == RELEASE_AFTER_DETACH ||
++                                  scenario == EARLY_RELEASE || scenario == NO_FRAME_CALLBACK;
++    const struct svb_wayland_evidence evidence = svb_wayland_submit_pattern(client, &buffer, 1);
++    CHECK_EQ(evidence.imported, scenario != REJECT_BUFFER);
++    CHECK_EQ(evidence.frame_callback, frame_expected);
++    CHECK_EQ(evidence.observation_complete, frame_expected);
++    CHECK_EQ(evidence.detach_acknowledged,
++             scenario != REJECT_BUFFER && scenario != CLOSE_BEFORE_RELEASE);
++    CHECK_EQ(evidence.buffer_released, release_expected);
++    wl_display_disconnect(client);
++    atomic_store(&peer.stop, true);
++    CHECK_EQ(pthread_join(server, NULL), 0);
++    CHECK(peer.acked && peer.correct_plane && peer.correct_descriptor);
++    CHECK_EQ(peer.attached, scenario != REJECT_BUFFER);
++    if (scenario != REJECT_BUFFER) {
++        CHECK(peer.detached);
++        CHECK(peer.duration_ms >= 950);
++    }
++    CHECK_EQ(peer.released, release_expected);
++    close(pattern[0]);
++    close(pattern[1]);
++    wl_display_destroy_clients(peer.display);
++    wl_display_destroy(peer.display);
++}
++
++static int fence_status;
++static bool fence_ioctl_fails;
++
++int __wrap_ioctl(int fd, unsigned long request, ...)
++{
++    va_list args;
++    (void)fd;
++    if (fence_ioctl_fails || request != SYNC_IOC_FILE_INFO) {
++        errno = ENOTTY;
++        return -1;
++    }
++    va_start(args, request);
++    struct sync_file_info *info = va_arg(args, struct sync_file_info *);
++    info->status = fence_status;
++    va_end(args);
++    return 0;
++}
++
++static char attempted_socket[sizeof(((struct sockaddr_un *)0)->sun_path)];
++
++int __wrap_connect(int fd, const struct sockaddr *address, socklen_t address_size)
++{
++    const struct sockaddr_un *local = (const struct sockaddr_un *)address;
++    (void)fd;
++    CHECK_EQ(address_size, sizeof *local);
++    CHECK_EQ(local->sun_family, AF_UNIX);
++    snprintf(attempted_socket, sizeof attempted_socket, "%s", local->sun_path);
++    errno = ENOENT;
++    return -1;
++}
++
++static void check_wayland_socket(const char *name)
++{
++    char error[256], path[sizeof attempted_socket];
++    snprintf(path, sizeof path, "/run/user/%lu/%s", (unsigned long)getuid(), name);
++    attempted_socket[0] = '\0';
++    CHECK(!svb_connect_to_kms_lomiri(error, sizeof error));
++    CHECK(strcmp(attempted_socket, path) == 0);
++    CHECK(strstr(error, path) != NULL);
++}
++
++static void test_wayland_socket_names(void)
++{
++    char error[256];
++    CHECK_EQ(unsetenv("WAYLAND_DISPLAY"), 0);
++    check_wayland_socket("wayland-0");
++    CHECK_EQ(setenv("WAYLAND_DISPLAY", "", 1), 0);
++    check_wayland_socket("wayland-0");
++    CHECK_EQ(setenv("WAYLAND_DISPLAY", "wayland-2", 1), 0);
++    check_wayland_socket("wayland-2");
++    CHECK_EQ(setenv("WAYLAND_DISPLAY", "/tmp/wayland-0", 1), 0);
++    attempted_socket[0] = '\0';
++    CHECK(!svb_connect_to_kms_lomiri(error, sizeof error));
++    CHECK(!*attempted_socket);
++    CHECK(strstr(error, "WAYLAND_DISPLAY must be a socket name") != NULL);
++    CHECK_EQ(unsetenv("WAYLAND_DISPLAY"), 0);
++}
++
++static void test_fences(void)
++{
++    int ready[2];
++    CHECK_EQ(pipe(ready), 0);
++    CHECK_EQ(write(ready[1], "1", 1), 1);
++    CHECK(svb_wayland_fence_ready(-1));
++    CHECK(!svb_wayland_fence_ready(-2));
++    fence_status = 1;
++    CHECK(svb_wayland_fence_ready(ready[0]));
++    fence_status = 0;
++    CHECK(!svb_wayland_fence_ready(ready[0]));
++    fence_status = -EIO;
++    CHECK(!svb_wayland_fence_ready(ready[0]));
++    fence_status = 1;
++    fence_ioctl_fails = true;
++    CHECK(!svb_wayland_fence_ready(ready[0]));
++    fence_ioctl_fails = false;
++    close(ready[1]);
++    fence_status = 1;
++    CHECK(!svb_wayland_fence_ready(ready[0]));
++    close(ready[0]);
++}
++
++int main(void)
++{
++    test_presentation(RELEASE_AFTER_DETACH);
++    test_presentation(REJECT_BUFFER);
++    test_presentation(EARLY_RELEASE);
++    test_presentation(CLOSE_BEFORE_RELEASE);
++    test_presentation(NO_RELEASE);
++    test_presentation(NO_FRAME_CALLBACK);
++    test_wayland_socket_names();
++    test_fences();
++    return TEST_RESULT();
++}
+diff --git a/tools/svb-tool.c b/tools/svb-tool.c
+index 4daa2bd..d148d2b 100644
+--- a/tools/svb-tool.c
++++ b/tools/svb-tool.c
+@@ -32,6 +32,11 @@
+ #include <secure-video-blit/svb.h>
+ #include <secure-video-blit/svb_heaps.h>
+ 
++#ifdef HAVE_WAYLAND_SHOW
++#include "svb-wayland.h"
++#include <wayland-client.h>
++#endif
++
+ #ifdef HAVE_LIBDRM
+ #include <xf86drm.h>
+ #include <xf86drmMode.h>
+@@ -101,7 +106,8 @@ static int allocate(const char *heap, size_t size)
+  * in tiles of 16x32 pixels, chroma in tiles of 16x16 bytes (8x16 pairs),
+  * tiles in raster order, each tile row by row.
+  */
+-static int make_source(const char *heap, int width, int height, int tiled, struct svb_frame *frame)
++static int make_source(const char *heap, int width, int height, int tiled,
++                       bool require_normal, struct svb_frame *frame)
+ {
+     const int stride = align_up(width, 16);
+     const int rows = tiled ? align_up(height, 32) : height;
+@@ -114,8 +120,9 @@ static int make_source(const char *heap, int width, int height, int tiled, struc
+     fd = allocate(heap, size);
+     if (fd < 0)
+         return -1;
+-    if (svb_fd_heap_class(fd) == SVB_HEAP_PROTECTED) {
+-        fprintf(stderr, "the source heap is a protected one; this tool does not write there\n");
++    const enum svb_heap_class heap_class = svb_fd_heap_class(fd);
++    if (heap_class == SVB_HEAP_PROTECTED || (require_normal && heap_class != SVB_HEAP_NORMAL)) {
++        fprintf(stderr, "cannot use the source heap as ordinary writable memory\n");
+         close(fd);
+         return -1;
+     }
+@@ -382,6 +389,9 @@ static void usage(void)
+             "  --count N           blit N times and print the times\n"
+             "  --check             read a normal destination back and compare\n"
+             "  --show SECONDS      put the destination on the display (DRM master needed)\n"
++#ifdef HAVE_WAYLAND_SHOW
++            "  --show-wayland SECONDS  submit one protected pattern to a verified KMS Lomiri\n"
++#endif
+             "  --card PATH         DRM device for --show (default /dev/dri/card0)\n"
+             "  --sec-ioctl         --show: use the vendor driver's secure import call\n"
+             "  --no-token          open the session without the client's sign of life\n"
+@@ -400,6 +410,9 @@ int main(int argc, char **argv)
+         { "rotation", required_argument, NULL, 'r' }, { "heap", required_argument, NULL, 'H' },
+         { "count", required_argument, NULL, 'n' },   { "check", no_argument, NULL, 'c' },
+         { "show", required_argument, NULL, 'w' },    { "card", required_argument, NULL, 'C' },
++#ifdef HAVE_WAYLAND_SHOW
++        { "show-wayland", required_argument, NULL, 'W' },
++#endif
+         { "sec-ioctl", no_argument, NULL, 'i' },     { "help", no_argument, NULL, 'h' },
+         { "no-token", no_argument, NULL, 'T' },      { "abandon", no_argument, NULL, 'A' },
+         { NULL, 0, NULL, 0 },
+@@ -415,6 +428,10 @@ int main(int argc, char **argv)
+     svb_session *session;
+     int source_width = 1280, source_height = 720;
+     int tiled = 0, check = 0, show_seconds = 0, sec_ioctl = 0, count = 1, rotation = 0;
++    int wayland_seconds = 0;
++#ifdef HAVE_WAYLAND_SHOW
++    struct wl_display *wayland = NULL;
++#endif
+     int abandon = 0;
+     int status = 0, failures = 0, source, i;
+ 
+@@ -441,6 +458,18 @@ int main(int argc, char **argv)
+         case 'n': count = atoi(optarg); break;
+         case 'c': check = 1; break;
+         case 'w': show_seconds = atoi(optarg); break;
++#ifdef HAVE_WAYLAND_SHOW
++        case 'W': {
++            char *end;
++            long seconds = strtol(optarg, &end, 10);
++            if (*end || seconds < 1 || seconds > 60) {
++                fprintf(stderr, "show-wayland: supply a duration in whole seconds from 1 to 60\n");
++                return 2;
++            }
++            wayland_seconds = (int)seconds;
++            break;
++        }
++#endif
+         case 'C': card = optarg; break;
+         case 'i': sec_ioctl = 1; break;
+         case 'T': setenv("SECURE_VIDEO_BLIT_NO_CLIENT_TOKEN", "1", 1); break;
+@@ -449,6 +478,30 @@ int main(int argc, char **argv)
+         }
+     }
+ 
++#ifdef HAVE_WAYLAND_SHOW
++    if (wayland_seconds) {
++        const char *device = client_options.device ? client_options.device : getenv("SECURE_VIDEO_BLIT_DEVICE");
++        if (strcmp(command, "pattern") || !(config.flags & SVB_SESSION_PROTECTED) ||
++            config.format != SVB_FORMAT_XBGR8888 || check || show_seconds || sec_ioctl ||
++            count != 1 || abandon || strcmp(heap, "system") || optind != argc ||
++            getenv("SECURE_VIDEO_BLIT_NO_CLIENT_TOKEN") || (device && !strncmp(device, "unix:", 5))) {
++            fprintf(stderr, "show-wayland needs one protected XB24 pattern from the system heap, with no other output mode\n");
++            return 2;
++        }
++        if (source_width <= 0 || source_height <= 0 || source_width > 8192 || source_height > 8192 ||
++            config.width <= 0 || config.height <= 0) {
++            fprintf(stderr, "show-wayland: invalid protected pattern dimensions\n");
++            return 2;
++        }
++        char connection_error[256];
++        wayland = svb_connect_to_kms_lomiri(connection_error, sizeof connection_error);
++        if (!wayland) {
++            fprintf(stderr, "show-wayland: %s\n", connection_error);
++            return 1;
++        }
++    }
++#endif
++
+     client = svb_client_new(&client_options);
+     if (!strcmp(command, "caps")) {
+         status = print_caps(client);
+@@ -460,7 +513,7 @@ int main(int argc, char **argv)
+         return 2;
+     }
+ 
+-    source = make_source(heap, source_width, source_height, tiled, &frame);
++    source = make_source(heap, source_width, source_height, tiled, wayland_seconds != 0, &frame);
+     if (source < 0)
+         return 1;
+     frame.transform = rotation == 90 ? SVB_TRANSFORM_ROT_90
+@@ -494,7 +547,13 @@ int main(int argc, char **argv)
+                     result.detail);
+             return 1;
+         }
+-        if (wait_fence(result.fence_fd, 2000) < 0) {
++#ifdef HAVE_WAYLAND_SHOW
++        if (wayland && !svb_wayland_fence_ready(result.fence_fd)) {
++            fprintf(stderr, "show-wayland: protected pattern fence did not complete successfully\n");
++            return 1;
++        }
++#endif
++        if (!wayland_seconds && wait_fence(result.fence_fd, 2000) < 0) {
+             fprintf(stderr, "blit: the fence did not signal within 2 s\n");
+             return 1;
+         }
+@@ -525,12 +584,34 @@ int main(int argc, char **argv)
+         failures++;
+ #endif
+     }
++#ifdef HAVE_WAYLAND_SHOW
++    if (wayland) {
++        if (svb_fd_heap_class(result.buffer->fd) != SVB_HEAP_PROTECTED) {
++            fprintf(stderr, "show-wayland: the pattern is not backed by a verified protected heap\n");
++            failures++;
++        } else {
++            const struct svb_wayland_evidence evidence =
++                svb_wayland_submit_pattern(wayland, result.buffer, wayland_seconds);
++            printf("show-wayland: imported=%d frame_callback=%d observation_complete=%d "
++                   "detach_acknowledged=%d buffer_released=%d secure_scanout=unverified\n",
++                   evidence.imported, evidence.frame_callback, evidence.observation_complete,
++                   evidence.detach_acknowledged, evidence.buffer_released);
++            if (!evidence.observation_complete || !evidence.detach_acknowledged ||
++                !evidence.buffer_released)
++                failures++;
++        }
++        wl_display_disconnect(wayland);
++    }
++#endif
+     if (abandon) {
+         printf("exiting with the session open\n");
+         fflush(stdout);
+         _exit(failures ? 1 : 0);
+     }
+-    svb_session_release(session, result.buffer);
++    /* If the compositor did not release it, discard the entire SVB session.
++     * In particular, do not return that slot to its pool for another blit. */
++    if (!wayland_seconds || !failures)
++        svb_session_release(session, result.buffer);
+     svb_session_close(session);
+     svb_client_destroy(client);
+     close(source);
+diff --git a/tools/svb-wayland.c b/tools/svb-wayland.c
+new file mode 100644
+index 0000000..9d8b339
+--- /dev/null
++++ b/tools/svb-wayland.c
+@@ -0,0 +1,374 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++#define _GNU_SOURCE
++#include "svb-wayland.h"
++
++#include "linux-dmabuf-client-protocol.h"
++#include "xdg-shell-client-protocol.h"
++#include <errno.h>
++#include <linux/sync_file.h>
++#include <poll.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <time.h>
++#include <unistd.h>
++#include <wayland-client.h>
++
++static int64_t monotonic_ms(void)
++{
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
++}
++
++static bool is_kms_lomiri(pid_t pid)
++{
++    char path[64], executable[128], *line = NULL;
++    size_t capacity = 0;
++    ssize_t length;
++    bool atomic_kms = false, passthrough = false, converter = false, loaded = false;
++
++    snprintf(path, sizeof path, "/proc/%ld/exe", (long)pid);
++    length = readlink(path, executable, sizeof executable - 1);
++    if (length < 0)
++        return false;
++    executable[length] = '\0';
++    if (strcmp(executable, "/usr/bin/lomiri") != 0)
++        return false;
++
++    snprintf(path, sizeof path, "/proc/%ld/environ", (long)pid);
++    FILE *environment = fopen(path, "re");
++    if (!environment)
++        return false;
++    while (getdelim(&line, &capacity, '\0', environment) >= 0) {
++        atomic_kms |= strcmp(line, "MIR_SERVER_PLATFORM_DISPLAY_LIBS=mir:atomic-kms") == 0;
++        passthrough |= strcmp(line, "MIR_CLIENT_BUFFER_PASSTHROUGH=1") == 0;
++        converter |= strcmp(line, "MIR_PROTECTED_BUFFER_CONVERTER="
++            "/usr/lib/aarch64-linux-gnu/secure-video-blit/secure-video-blit-mir.so") == 0;
++    }
++    fclose(environment);
++    snprintf(path, sizeof path, "/proc/%ld/maps", (long)pid);
++    FILE *maps = fopen(path, "re");
++    if (maps) {
++        while (getline(&line, &capacity, maps) >= 0) {
++            if (strstr(line, " /usr/lib/") && strstr(line, "/graphics-atomic-kms.so.") &&
++                !strstr(line, " (deleted)")) {
++                loaded = true;
++                break;
++            }
++        }
++        fclose(maps);
++    }
++    free(line);
++    return atomic_kms && passthrough && converter && loaded;
++}
++
++struct wl_display *svb_connect_to_kms_lomiri(char *error, size_t error_size)
++{
++    struct sockaddr_un address = { .sun_family = AF_UNIX };
++    struct ucred peer;
++    socklen_t peer_size = sizeof peer;
++    const char *socket_name = getenv("WAYLAND_DISPLAY");
++    const uid_t uid = getuid();
++    int fd, length;
++
++    if (!socket_name || !*socket_name)
++        socket_name = "wayland-0";
++    if (uid != geteuid()) {
++        snprintf(error, error_size, "real and effective user IDs must match");
++        return NULL;
++    }
++    if (strncmp(socket_name, "wayland-", 8) || !socket_name[8] ||
++        strspn(socket_name + 8, "0123456789") != strlen(socket_name + 8)) {
++        snprintf(error, error_size, "WAYLAND_DISPLAY must be a socket name such as wayland-0");
++        return NULL;
++    }
++    length = snprintf(address.sun_path, sizeof address.sun_path,
++                      "/run/user/%lu/%s", (unsigned long)uid, socket_name);
++    if (length < 0 || (size_t)length >= sizeof address.sun_path) {
++        snprintf(error, error_size, "WAYLAND_DISPLAY socket path is too long");
++        return NULL;
++    }
++    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++    if (fd < 0) {
++        snprintf(error, error_size, "could not open a Wayland socket (%s)", strerror(errno));
++        return NULL;
++    }
++    if (connect(fd, (const struct sockaddr *)&address, sizeof address) < 0) {
++        snprintf(error, error_size, "could not connect to %s (%s)", address.sun_path, strerror(errno));
++        goto close_socket;
++    }
++    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &peer_size) < 0 ||
++        peer_size != sizeof peer || peer.uid != uid || peer.pid <= 0) {
++        snprintf(error, error_size, "could not verify the Wayland peer credentials on %s", address.sun_path);
++        goto close_socket;
++    }
++    if (!is_kms_lomiri(peer.pid)) {
++        snprintf(error, error_size, "could not verify the peer on %s as KMS Lomiri with protected planes",
++                 address.sun_path);
++        goto close_socket;
++    }
++
++    struct wl_display *display = wl_display_connect_to_fd(fd);
++    if (!display)
++        snprintf(error, error_size, "could not start the verified Wayland connection (%s)", strerror(errno));
++    return display;
++
++close_socket:
++    close(fd);
++    return NULL;
++}
++
++bool svb_wayland_fence_ready(int fd)
++{
++    struct sync_file_info info = {0};
++    struct pollfd fence = {fd, POLLIN, 0};
++    const int64_t deadline = monotonic_ms() + 2000;
++    int ready;
++
++    /* svb_result explicitly uses -1 for a synchronously completed blit. */
++    if (fd == -1)
++        return true;
++    if (fd < 0)
++        return false;
++    do {
++        const int64_t remaining = deadline - monotonic_ms();
++        if (remaining <= 0)
++            return false;
++        ready = poll(&fence, 1, (int)remaining);
++    } while (ready < 0 && errno == EINTR);
++    return ready == 1 && fence.revents == POLLIN &&
++           ioctl(fd, SYNC_IOC_FILE_INFO, &info) == 0 && info.status == 1;
++}
++
++struct presentation {
++    struct wl_display *display;
++    struct wl_compositor *compositor;
++    struct xdg_wm_base *shell;
++    struct zwp_linux_dmabuf_v1 *dmabuf;
++    struct wl_buffer *buffer;
++    bool discovered, configured, buffer_ready, drawn, detached, released, closed;
++};
++
++/* Return 1 for the requested event, 0 for timeout, -1 for a failed peer. */
++static int dispatch_until(struct presentation *state, bool *event, int64_t deadline)
++{
++    struct wl_display *display = state->display;
++    while (true) {
++        if (wl_display_dispatch_pending(display) < 0 || state->closed)
++            return -1;
++        if (event && *event)
++            return 1;
++        int64_t remaining = deadline - monotonic_ms();
++        if (remaining <= 0)
++            return 0;
++        if (wl_display_prepare_read(display) != 0)
++            continue;
++        struct pollfd wait = {wl_display_get_fd(display), POLLIN, 0};
++        if (wl_display_flush(display) < 0) {
++            if (errno != EAGAIN) {
++                wl_display_cancel_read(display);
++                return -1;
++            }
++            wait.events |= POLLOUT;
++        }
++        const int ready = poll(&wait, 1, (int)remaining);
++        if (ready > 0 && (wait.revents & POLLIN) &&
++            !(wait.revents & (POLLERR | POLLHUP | POLLNVAL))) {
++            if (wl_display_read_events(display) < 0)
++                return -1;
++        } else {
++            const int poll_error = errno;
++            wl_display_cancel_read(display);
++            if ((ready < 0 && poll_error != EINTR) ||
++                (wait.revents & (POLLERR | POLLHUP | POLLNVAL)))
++                return -1;
++        }
++    }
++}
++
++static void advertised(void *data, struct wl_registry *registry, uint32_t name,
++                       const char *interface, uint32_t version)
++{
++    struct presentation *state = data;
++    if (!state->compositor && strcmp(interface, "wl_compositor") == 0)
++        state->compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 1);
++    if (!state->shell && strcmp(interface, "xdg_wm_base") == 0)
++        state->shell = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
++    if (!state->dmabuf && strcmp(interface, "zwp_linux_dmabuf_v1") == 0 && version >= 3)
++        state->dmabuf = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 3);
++}
++
++static void removed(void *data, struct wl_registry *registry, uint32_t name)
++{
++    (void)data; (void)registry; (void)name;
++}
++
++static void dmabuf_format(void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format)
++{
++    (void)data; (void)dmabuf; (void)format;
++}
++
++static void dmabuf_modifier(void *data, struct zwp_linux_dmabuf_v1 *dmabuf,
++                            uint32_t format, uint32_t hi, uint32_t lo)
++{
++    (void)data; (void)dmabuf; (void)format; (void)hi; (void)lo;
++}
++
++static void ping(void *data, struct xdg_wm_base *shell, uint32_t serial)
++{
++    (void)data;
++    xdg_wm_base_pong(shell, serial);
++}
++
++static void configured(void *data, struct xdg_surface *surface, uint32_t serial)
++{
++    struct presentation *state = data;
++    xdg_surface_ack_configure(surface, serial);
++    state->configured = true;
++}
++
++static void resized(void *data, struct xdg_toplevel *toplevel, int32_t width,
++                    int32_t height, struct wl_array *states)
++{
++    (void)data; (void)toplevel; (void)width; (void)height; (void)states;
++}
++
++static void closed(void *data, struct xdg_toplevel *toplevel)
++{
++    struct presentation *state = data;
++    (void)toplevel;
++    state->closed = true;
++}
++
++static void set_event(void *data, struct wl_callback *callback, uint32_t serial)
++{
++    (void)callback; (void)serial;
++    *(bool *)data = true;
++}
++
++static void created(void *data, struct zwp_linux_buffer_params_v1 *params,
++                    struct wl_buffer *buffer)
++{
++    struct presentation *state = data;
++    (void)params;
++    state->buffer = buffer;
++    state->buffer_ready = true;
++}
++
++static void rejected(void *data, struct zwp_linux_buffer_params_v1 *params)
++{
++    struct presentation *state = data;
++    (void)params;
++    state->buffer_ready = true;
++}
++
++static void released(void *data, struct wl_buffer *buffer)
++{
++    struct presentation *state = data;
++    (void)buffer;
++    state->released = true;
++}
++
++struct svb_wayland_evidence svb_wayland_submit_pattern(
++    struct wl_display *display, const struct svb_buffer *buffer, int seconds)
++{
++    static const struct wl_registry_listener registry_events = {advertised, removed};
++    static const struct zwp_linux_dmabuf_v1_listener dmabuf_events = {dmabuf_format, dmabuf_modifier};
++    static const struct xdg_wm_base_listener shell_events = {ping};
++    static const struct xdg_surface_listener surface_events = {configured};
++    static const struct xdg_toplevel_listener toplevel_events = {.configure = resized, .close = closed};
++    static const struct wl_callback_listener callback_events = {set_event};
++    static const struct zwp_linux_buffer_params_v1_listener params_events = {created, rejected};
++    static const struct wl_buffer_listener buffer_events = {released};
++    struct presentation state = {.display = display};
++    struct wl_registry *registry = NULL;
++    struct wl_callback *discovery = NULL, *frame = NULL, *detach_sync = NULL;
++    struct wl_surface *surface = NULL;
++    struct xdg_surface *xdg_surface = NULL;
++    struct xdg_toplevel *toplevel = NULL;
++    struct zwp_linux_buffer_params_v1 *params = NULL;
++    struct svb_wayland_evidence evidence = {0};
++
++    if (!display || !buffer || buffer->fd < 0 || !buffer->is_protected ||
++        buffer->format != SVB_FORMAT_XBGR8888 || seconds < 0 || seconds > 60 ||
++        buffer->width <= 0 || buffer->height <= 0 || buffer->stride <= 0 || buffer->size <= 0 ||
++        (int64_t)buffer->stride < (int64_t)buffer->width * 4 ||
++        (int64_t)buffer->stride * buffer->height > buffer->size)
++        return evidence;
++
++    registry = wl_display_get_registry(display);
++    discovery = wl_display_sync(display);
++    if (!registry || !discovery || wl_registry_add_listener(registry, &registry_events, &state) < 0 ||
++        wl_callback_add_listener(discovery, &callback_events, &state.discovered) < 0 ||
++        dispatch_until(&state, &state.discovered, monotonic_ms() + 3000) != 1 ||
++        !state.compositor || !state.shell || !state.dmabuf ||
++        zwp_linux_dmabuf_v1_add_listener(state.dmabuf, &dmabuf_events, &state) < 0 ||
++        xdg_wm_base_add_listener(state.shell, &shell_events, &state) < 0)
++        goto cleanup;
++
++    surface = wl_compositor_create_surface(state.compositor);
++    if (!surface)
++        goto cleanup;
++    xdg_surface = xdg_wm_base_get_xdg_surface(state.shell, surface);
++    if (!xdg_surface || xdg_surface_add_listener(xdg_surface, &surface_events, &state) < 0)
++        goto cleanup;
++    toplevel = xdg_surface_get_toplevel(xdg_surface);
++    if (!toplevel || xdg_toplevel_add_listener(toplevel, &toplevel_events, &state) < 0)
++        goto cleanup;
++    xdg_toplevel_set_title(toplevel, "T70 protected display pattern");
++    wl_surface_commit(surface);
++    if (dispatch_until(&state, &state.configured, monotonic_ms() + 3000) != 1)
++        goto cleanup;
++
++    params = zwp_linux_dmabuf_v1_create_params(state.dmabuf);
++    if (!params || zwp_linux_buffer_params_v1_add_listener(params, &params_events, &state) < 0)
++        goto cleanup;
++    /* SVB's XBGR8888 destination is one linear plane at offset zero. */
++    zwp_linux_buffer_params_v1_add(params, buffer->fd, 0, 0, buffer->stride, 0, 0);
++    zwp_linux_buffer_params_v1_create(params, buffer->width, buffer->height, buffer->format, 0);
++    if (dispatch_until(&state, &state.buffer_ready, monotonic_ms() + 3000) != 1 || !state.buffer ||
++        wl_buffer_add_listener(state.buffer, &buffer_events, &state) < 0)
++        goto cleanup;
++    evidence.imported = true;
++
++    frame = wl_surface_frame(surface);
++    if (!frame || wl_callback_add_listener(frame, &callback_events, &state.drawn) < 0)
++        goto cleanup;
++    wl_surface_attach(surface, state.buffer, 0, 0);
++    wl_surface_damage(surface, 0, 0, buffer->width, buffer->height);
++    wl_surface_commit(surface);
++    evidence.frame_callback = dispatch_until(&state, &state.drawn, monotonic_ms() + 3000) == 1;
++    if (evidence.frame_callback)
++        evidence.observation_complete = dispatch_until(&state, NULL, monotonic_ms() + seconds * 1000) == 0;
++
++    /* A missed frame callback still leaves the compositor holding the buffer. */
++    wl_surface_attach(surface, NULL, 0, 0);
++    wl_surface_commit(surface);
++    detach_sync = wl_display_sync(display);
++    const int64_t release_deadline = monotonic_ms() + 3000;
++    evidence.detach_acknowledged = detach_sync &&
++        wl_callback_add_listener(detach_sync, &callback_events, &state.detached) == 0 &&
++        dispatch_until(&state, &state.detached, release_deadline) == 1;
++    if (evidence.detach_acknowledged)
++        evidence.buffer_released = dispatch_until(&state, &state.released, release_deadline) == 1;
++
++cleanup:
++    if (state.buffer) wl_buffer_destroy(state.buffer);
++    if (params) zwp_linux_buffer_params_v1_destroy(params);
++    if (detach_sync) wl_callback_destroy(detach_sync);
++    if (frame) wl_callback_destroy(frame);
++    if (toplevel) xdg_toplevel_destroy(toplevel);
++    if (xdg_surface) xdg_surface_destroy(xdg_surface);
++    if (surface) wl_surface_destroy(surface);
++    if (state.dmabuf) zwp_linux_dmabuf_v1_destroy(state.dmabuf);
++    if (state.shell) xdg_wm_base_destroy(state.shell);
++    if (state.compositor) wl_compositor_destroy(state.compositor);
++    if (discovery) wl_callback_destroy(discovery);
++    if (registry) wl_registry_destroy(registry);
++    wl_display_flush(display);
++    return evidence;
++}
+diff --git a/tools/svb-wayland.h b/tools/svb-wayland.h
+new file mode 100644
+index 0000000..fa7dc7d
+--- /dev/null
++++ b/tools/svb-wayland.h
+@@ -0,0 +1,27 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++#ifndef SVB_WAYLAND_H
++#define SVB_WAYLAND_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <secure-video-blit/svb.h>
++
++struct wl_display;
++
++struct wl_display *svb_connect_to_kms_lomiri(char *error, size_t error_size);
++bool svb_wayland_fence_ready(int fd);
++
++struct svb_wayland_evidence {
++    bool imported;
++    bool frame_callback;
++    bool observation_complete;
++    bool detach_acknowledged;
++    bool buffer_released;
++};
++
++/* The caller verifies the protected allocation and retains the SVB slot.
++ * These Wayland events give no scanout or KMS fence information. */
++struct svb_wayland_evidence svb_wayland_submit_pattern(
++    struct wl_display *display, const struct svb_buffer *buffer, int seconds);
++
++#endif

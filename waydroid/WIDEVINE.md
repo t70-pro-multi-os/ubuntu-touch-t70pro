@@ -116,6 +116,11 @@ linker namespace in the guest.
 - Use `waydroid/mesa-trial-check.sh` during ordinary video playback to check
   the live Panfrost renderer and a currently allocated MediaTek hardware
   decoder before assessing protected playback.
+- For Netflix, `waydroid/capture-netflix-widevine.sh` reads one timed start
+  of the app over an existing SSH connection, USB ADB, or from the tablet's
+  own terminal. It prints only the levels and DRM error codes attributable
+  to Netflix. An actual `opened=5` needs to coincide with the secure
+  decoder, completed secure KMS frames and visible playback.
 - `waydroid/check-widevine.sh` reports service availability, boot state
   and whether TEE storage is present. Its optional `--query` asks the
   host HAL for its advertised levels. To check the level of an Android

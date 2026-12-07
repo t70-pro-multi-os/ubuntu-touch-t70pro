@@ -104,6 +104,7 @@ out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
 gst_good_version=1.28.2-2ubuntu0.6+t70pro2
+secure_video_blit_version=0.1.0+t70pro5
 gst_good_deb="$debs/gstreamer1.0-plugins-good_${gst_good_version}_arm64.deb"
 if [ ! -f "$gst_good_deb" ] ||
     [ "$(dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}' "$gst_good_deb")" != "gstreamer1.0-plugins-good $gst_good_version arm64" ]; then
@@ -138,7 +139,9 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     libgles1 "$mesa_package"
     strace wayland-utils
     gstreamer1.0-tools v4l-utils gstreamer1.0-gl "gstreamer1.0-plugins-good=$gst_good_version"
-    secure-video-blit-mir secure-video-blit-tools
+    "libsecure-video-blit0=$secure_video_blit_version"
+    "secure-video-blit-mir=$secure_video_blit_version"
+    "secure-video-blit-tools=$secure_video_blit_version"
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"
     -t "local_apt_repo:$debs" -t "extra_packages:${extra_packages[*]}" "$@"
