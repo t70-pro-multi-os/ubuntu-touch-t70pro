@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Subject: [PATCH 3/3] v4l2videodec: Check that the driver kept the negotiated
+ CAPTURE format
+
+When the format acquired after the source change event is not accepted
+downstream, negotiate() sets the format chosen with downstream with
+VIDIOC_S_FMT and only checks the pixel format that call returns. Some
+drivers, such as MediaTek's mtk-vcodec-dec, fix the CAPTURE format when
+they parse the stream header and afterwards accept VIDIOC_S_FMT with
+another pixel format without using it, while VIDIOC_G_FMT keeps
+reporting the format fixed at the header. Buffers would then be
+allocated and mapped with the layout of a format the driver does not
+write.
+
+Read the pixel format back with VIDIOC_G_FMT after setting it, and fail
+negotiation with an error when the driver reports another one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sys/v4l2/gstv4l2object.c   | 41 ++++++++++++++++++++++++++++++++++++++
+ sys/v4l2/gstv4l2object.h   |  2 ++
+ sys/v4l2/gstv4l2videodec.c | 18 +++++++++++++++++
+ 3 files changed, 61 insertions(+)
+
+diff --git a/sys/v4l2/gstv4l2object.c b/sys/v4l2/gstv4l2object.c
+index fbffb4e..7773f41 100644
+--- a/sys/v4l2/gstv4l2object.c
++++ b/sys/v4l2/gstv4l2object.c
+@@ -5225,6 +5225,47 @@ gst_v4l2_object_select_supported_format (GstV4l2Object * v4l2object,
+   return ret;
+ }
+ 
++/**
++ * gst_v4l2_object_pixelformat_is_kept:
++ * @v4l2object: the object
++ * @fourcc: (out) (optional): the pixel format the driver reports, or 0 when
++ *   it could not be queried
++ *
++ * Checks with VIDIOC_G_FMT that the driver still reports the pixel format
++ * last set with gst_v4l2_object_set_format(). Some decoders fix the CAPTURE
++ * format when they parse the stream header and afterwards accept
++ * VIDIOC_S_FMT with another pixel format without using it.
++ *
++ * Returns: %FALSE if the driver reports another pixel format, %TRUE
++ * otherwise, also when the format cannot be queried.
++ */
++gboolean
++gst_v4l2_object_pixelformat_is_kept (GstV4l2Object * v4l2object,
++    guint32 * fourcc)
++{
++  struct v4l2_format fmt;
++
++  if (fourcc)
++    *fourcc = 0;
++
++  if (!v4l2object->fmtdesc)
++    return TRUE;
++
++  memset (&fmt, 0x00, sizeof (struct v4l2_format));
++  fmt.type = v4l2object->type;
++  if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_G_FMT, &fmt) < 0) {
++    GST_DEBUG_OBJECT (v4l2object->dbg_obj, "Failed to get format: %s",
++        g_strerror (errno));
++    return TRUE;
++  }
++
++  if (fourcc)
++    *fourcc = fmt.fmt.pix.pixelformat;
++
++  /* No need to care about mplane, the four first params are the same */
++  return fmt.fmt.pix.pixelformat == GST_V4L2_PIXELFORMAT (v4l2object);
++}
++
+ /**
+  * gst_v4l2_object_set_compose:
+  * @obj: the object
+diff --git a/sys/v4l2/gstv4l2object.h b/sys/v4l2/gstv4l2object.h
+index b32e421..3a81fbd 100644
+--- a/sys/v4l2/gstv4l2object.h
++++ b/sys/v4l2/gstv4l2object.h
+@@ -324,6 +324,8 @@ gboolean     gst_v4l2_object_current_format_is_unsupported (GstV4l2Object * v4l2
+ 
+ gboolean     gst_v4l2_object_select_supported_format (GstV4l2Object * v4l2object, GstCaps * allowed, guint32 * fourcc);
+ 
++gboolean     gst_v4l2_object_pixelformat_is_kept (GstV4l2Object * v4l2object, guint32 * fourcc);
++
+ gboolean     gst_v4l2_object_setup_padding (GstV4l2Object * obj);
+ 
+ gboolean     gst_v4l2_object_decide_allocation (GstV4l2Object * v4l2object, GstQuery * query);
+diff --git a/sys/v4l2/gstv4l2videodec.c b/sys/v4l2/gstv4l2videodec.c
+index 8152881..9e9ee6f 100644
+--- a/sys/v4l2/gstv4l2videodec.c
++++ b/sys/v4l2/gstv4l2videodec.c
+@@ -563,6 +563,24 @@ gst_v4l2_video_dec_negotiate (GstVideoDecoder * decoder)
+ 
+   /* Try to set negotiated format, on success replace acquired format */
+   if (gst_v4l2_object_set_format (self->v4l2capture, caps, &error)) {
++    guint32 kept;
++
++    /* A driver that fixed the format when it parsed the stream header may
++     * accept another one without using it, and buffers would then be mapped
++     * with the layout of a format the driver does not write */
++    if (!gst_v4l2_object_pixelformat_is_kept (self->v4l2capture, &kept)) {
++      GST_ELEMENT_ERROR (self, RESOURCE, SETTINGS,
++          (_("Device '%s' cannot capture in the specified format"),
++              self->v4l2capture->videodev),
++          ("Tried to capture in %" GST_FOURCC_FORMAT
++              ", but the driver kept format %" GST_FOURCC_FORMAT,
++              GST_FOURCC_ARGS (GST_V4L2_PIXELFORMAT (self->v4l2capture)),
++              GST_FOURCC_ARGS (kept)));
++      gst_caps_unref (caps);
++      gst_clear_caps (&acquired_caps);
++      goto not_negotiated;
++    }
++
+     gst_caps_replace (&acquired_caps, caps);
+     info = self->v4l2capture->info;
+   } else

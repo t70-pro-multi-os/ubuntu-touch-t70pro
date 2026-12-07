@@ -1,0 +1,114 @@
+Description: Keep the active framebuffer when every atomic KMS commit fails
+ Retire the previous framebuffer after the replacement reaches the CRTC.
+Origin: local
+Forwarded: no
+
+--- a/src/platforms/atomic-kms/server/kms/display_buffer.cpp
++++ b/src/platforms/atomic-kms/server/kms/display_buffer.cpp
+@@ -218,13 +218,13 @@
+     if (needs_set_crtc)
+     {
+         committed = set_crtc(*scheduled_fb);
+-        // SetCrtc is immediate, so the FB is now visible and we have nothing pending
+-
+         needs_set_crtc = false;
+     }
+ 
+-    visible_fb = std::move(scheduled_fb);
+-    scheduled_fb = nullptr;
++    // A rejected commit leaves the previous framebuffer on the CRTC.
++    if (committed)
++        visible_fb = std::move(scheduled_fb);
++    scheduled_fb.reset();
+ 
+     if (passthrough_offered)
+         buffer_below_shown(below, committed);
+--- a/tests/unit-tests/platforms/atomic-kms/kms/test_display_sink_passthrough.cpp
++++ b/tests/unit-tests/platforms/atomic-kms/kms/test_display_sink_passthrough.cpp
+@@ -56,10 +56,17 @@
+ class StubFramebuffer : public mg::FBHandle
+ {
+ public:
+-    StubFramebuffer(uint32_t fb_id, geom::Size size)
++    StubFramebuffer(uint32_t fb_id, geom::Size size, std::function<void(uint32_t)> on_destroy = {})
+         : fb_id{fb_id},
+-          size_{size}
+-    {
++          size_{size},
++          on_destroy{std::move(on_destroy)}
++    {
++    }
++
++    ~StubFramebuffer() override
++    {
++        if (on_destroy)
++            on_destroy(fb_id);
+     }
+ 
+     operator uint32_t() const override
+@@ -75,6 +82,7 @@
+ private:
+     uint32_t const fb_id;
+     geom::Size const size_;
++    std::function<void(uint32_t)> const on_destroy;
+ };
+ 
+ /* A client's protected buffer, as linux-dmabuf makes them */
+@@ -564,6 +572,57 @@
+     Mock::VerifyAndClearExpectations(output.get());
+ }
+ 
++TEST_F(AtomicDisplaySinkPassthrough, rejected_commits_keep_both_active_framebuffers_until_a_plain_flip_succeeds)
++{
++    FakeConverterModule module;
++    use_converter(module);
++    std::vector<uint32_t> destroyed;
++    auto const [sink, passthrough] = make_passthrough_sink();
++    auto const decoded = make_decoder_buffer();
++    auto const post_tracked = [&](uint32_t id)
++    {
++        sink->set_next_image(std::make_unique<StubFramebuffer>(
++            id, screen.size, [&](uint32_t released) { destroyed.push_back(released); }));
++        sink->post();
++    };
++
++    ASSERT_TRUE(passthrough->place_below(element(decoded, place), placed()));
++    EXPECT_CALL(*output, page_flip_with_underlay(IsFramebuffer(2), IsUnderlayOf(55)))
++        .WillOnce(Return(true));
++    post_tracked(2);
++    ASSERT_TRUE(passthrough->place_below(element(decoded, place), placed()));
++
++    {
++        InSequence sequence;
++        EXPECT_CALL(*output, page_flip_with_underlay(IsFramebuffer(3), IsUnderlayOf(55)))
++            .WillOnce(Return(false));
++        EXPECT_CALL(*output, page_flip(IsFramebuffer(3))).WillOnce(Return(false));
++        EXPECT_CALL(*output, set_crtc(IsFramebuffer(3))).WillOnce(Return(false));
++    }
++    EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55)).Times(0);
++    post_tracked(3);
++    EXPECT_THAT(destroyed, ElementsAre(3u));
++    EXPECT_THAT(module.released, IsEmpty());
++    Mock::VerifyAndClearExpectations(&mock_drm);
++
++    ASSERT_TRUE(passthrough->pass_below({}));
++    {
++        InSequence sequence;
++        EXPECT_CALL(*output, page_flip(IsFramebuffer(4))).WillOnce([&](auto const&)
++        {
++            EXPECT_THAT(destroyed, ElementsAre(3u));
++            EXPECT_THAT(module.released, IsEmpty());
++            return true;
++        });
++        EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55));
++        EXPECT_CALL(*output, page_flip(IsFramebuffer(5))).WillOnce(Return(true));
++    }
++    post_frame(*sink, 4);
++    EXPECT_THAT(destroyed, ElementsAre(3u, 2u));
++    EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
++    post_frame(*sink, 5);
++}
++
+ TEST_F(AtomicDisplaySinkPassthrough, the_buffer_on_screen_passed_again_needs_no_new_framebuffer_or_test)
+ {
+     auto const [sink, passthrough] = make_passthrough_sink();

@@ -164,6 +164,9 @@
 #                  (usr/share/t70pro/gfx-mode-kms-video.env); mode H keeps
 #                  its hybris backend. Its AppArmor profile lets
 #                  the service open V4L2 decoders for writing
+#   gst-plugins-good1.0
+#                  Ubuntu's pinned source plus the MediaTek V4L2 fixes for
+#                  coded dimensions and contiguous tiled NV12 capture (M21S)
 #   secure-video-blit
 #                  lexia/secure-video-blit (private; host/private-sources.sh
 #                  names the commit and the mirror it is read from): the
@@ -204,7 +207,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub gst-plugins-good1.0 secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 # The private sources' mirror and commit, read before any work: a mirror
 # without the pinned commit stops the run here, and the last line it prints
@@ -345,6 +348,12 @@ openstore_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qt6-base
 # not depend on how fast the build machine draws).
 media_hub_url=https://github.com/t70-pro-multi-os/media-hub.git
 media_hub_rev=09983520981a1003899eefc9675db0456d758b6d
+# The pinned .dsc records the source archive checksums. Keep the version in
+# host/build-rootfs.sh in sync with this source baseline and port revision.
+gst_good_version=1.28.2-2ubuntu0.6
+gst_good_t70pro=2
+gst_good_dsc_sha256=13e9caae229165361646a21850d8edb24ae0ec8e54630aef4047b9f599d6b405
+gst_good_url=https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/gst-plugins-good1.0/$gst_good_version
 
 in_chroot() { sudo chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
@@ -528,6 +537,18 @@ build_click() {
 }
 
 setup_chroot
+for p in "${packages[@]}"; do
+    if [ "$p" = gst-plugins-good1.0 ]; then
+        # A newer archive release must be rebased before the local package
+        # can take precedence in the target rootfs.
+        candidate=$(in_chroot apt-cache policy gstreamer1.0-plugins-good | sed -n 's/^  Candidate: //p')
+        if [[ -z $candidate || $candidate == '(none)' ]] || dpkg --compare-versions "$candidate" gt "$gst_good_version"; then
+            printf 'gst-plugins-good1.0: archive candidate %s, pinned source %s\n' "$candidate" "$gst_good_version" >&2
+            exit 1
+        fi
+    fi
+done
+
 work="$chroot/build"
 sudo rm -rf "$work"
 sudo install -d -o "$(id -u)" -g "$(id -g)" "$work"
@@ -552,6 +573,11 @@ for p in "${packages[@]}"; do
             # Upstream's own debian/ is replaced by UBports' packaging.
             rm -rf "$work/mir/debian"
             cp -a "$work/mir-packaging/debian" "$work/mir/"
+            git -C "$work/mir" apply "$here/patches/mir/changelog.patch"
+            for mir_patch in "$here"/patches/mir/40*.patch; do
+                cp "$mir_patch" "$work/mir/debian/patches/"
+                printf '%s\n' "${mir_patch##*/}" >> "$work/mir/debian/patches/series"
+            done
             (cd "$work/mir" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build mir nocheck ;;
         maliit-framework)
@@ -575,6 +601,33 @@ for p in "${packages[@]}"; do
             # Without the API documentation (libmedia-hub-doc: doxygen and
             # graphviz), which the image does not have.
             build media-hub nodoc nodoc ;;
+        gst-plugins-good1.0)
+            gst_downloads="$work/gst-plugins-good1.0-dl"
+            gst_source="$work/gst-plugins-good1.0"
+            dsc="gst-plugins-good1.0_$gst_good_version.dsc"
+            mkdir "$gst_downloads"
+            curl -fsSL -o "$gst_downloads/$dsc" "$gst_good_url/$dsc"
+            printf '%s  %s\n' "$gst_good_dsc_sha256" "$gst_downloads/$dsc" | sha256sum -c --quiet
+            while IFS= read -r source_file; do
+                curl -fsSL -o "$gst_downloads/$source_file" "$gst_good_url/$source_file"
+            done < <(awk '/^Checksums-Sha256:/ { read_files = 1; next } /^[^ ]/ { read_files = 0 } read_files { print $3 }' "$gst_downloads/$dsc")
+            dpkg-source -x "$gst_downloads/$dsc" "$gst_source"
+            for gst_patch in "$here"/patches/gst-plugins-good1.0/*.patch; do
+                gst_patch_name="t70pro-${gst_patch##*/}"
+                cp "$gst_patch" "$gst_source/debian/patches/$gst_patch_name"
+                printf '%s\n' "$gst_patch_name" >> "$gst_source/debian/patches/series"
+            done
+            (cd "$gst_source" && QUILT_PATCHES=debian/patches quilt push -a -q --fuzz=0)
+            # Reuse the archive changelog date for SOURCE_DATE_EPOCH.
+            gst_date=$(dpkg-parsechangelog -l "$gst_source/debian/changelog" -S Date)
+            {
+                printf 'gst-plugins-good1.0 (%s+t70pro%s) resolute; urgency=medium\n\n' "$gst_good_version" "$gst_good_t70pro"
+                printf '  * V4L2 patches of the T70 port (patches/gst-plugins-good1.0).\n\n'
+                printf ' -- t70 build <build@localhost>  %s\n\n' "$gst_date"
+                cat "$gst_source/debian/changelog"
+            } > "$gst_source/debian/changelog.new"
+            mv "$gst_source/debian/changelog.new" "$gst_source/debian/changelog"
+            build gst-plugins-good1.0 nocheck ;;
         secure-video-blit)
             fetch secure-video-blit "$secure_video_blit_url" "$secure_video_blit_rev" "$work/secure-video-blit"
             build secure-video-blit ;;

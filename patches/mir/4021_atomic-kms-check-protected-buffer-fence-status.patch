@@ -1,0 +1,320 @@
+Description: Check the result of protected buffer fences before scanout
+ A sync_file can become readable when its fence completes with an error.
+ Check the kernel's terminal status before displaying the buffer. A failed
+ or invalid fence is discarded and an interrupted poll leaves the buffer
+ pending, preserving the compositor's wait limit.
+Forwarded: no
+---
+diff --git a/src/platforms/atomic-kms/server/kms/CMakeLists.txt b/src/platforms/atomic-kms/server/kms/CMakeLists.txt
+index 7a4dd04..6fbbfe4 100644
+--- a/src/platforms/atomic-kms/server/kms/CMakeLists.txt
++++ b/src/platforms/atomic-kms/server/kms/CMakeLists.txt
+@@ -38,6 +38,8 @@ add_library(
+   underlay.h
+   protected_buffer_converter.cpp
+   protected_buffer_converter.h
++  sync_fence.cpp
++  sync_fence.h
+ )
+
+ target_link_libraries(
+diff --git a/src/platforms/atomic-kms/server/kms/atomic_kms_output.cpp b/src/platforms/atomic-kms/server/kms/atomic_kms_output.cpp
+index c12ec1a..ec4fa40 100644
+--- a/src/platforms/atomic-kms/server/kms/atomic_kms_output.cpp
++++ b/src/platforms/atomic-kms/server/kms/atomic_kms_output.cpp
+@@ -15,6 +15,7 @@
+  */
+
+ #include "atomic_kms_output.h"
++#include "sync_fence.h"
+ #include <mir/graphics/kms/drm_mode_resources.h>
+ #include <mir/graphics/kms_framebuffer.h>
+ #include <mir/graphics/display_configuration.h>
+@@ -30,7 +31,6 @@
+ #include <mir/graphics/protected_buffer_converter.h>
+ #include <optional>
+ #include <cerrno>
+-#include <poll.h>
+ #include <span>
+ #include <string.h> // strcmp
+
+@@ -798,16 +798,9 @@ bool mga::AtomicKMSOutput::commit_with_underlay(
+          * with a buffer that is not complete by then. (A plane without the
+          * property has nothing else waiting for it anyway.)
+          */
+-        pollfd fence{underlay.in_fence_fd, POLLIN, 0};
+-        int ready;
+-        do
++        if (wait_for_sync_fence(underlay.in_fence_fd, 100) != SyncFenceState::ready)
+         {
+-            ready = poll(&fence, 1, 100);
+-        }
+-        while (ready < 0 && errno == EINTR);
+-        if (ready <= 0)
+-        {
+-            mir::log_warning("A buffer for the plane below was not complete after 100ms; not shown");
++            mir::log_warning("A buffer fence for the plane below did not complete successfully");
+             return false;
+         }
+         if (below.has_property("IN_FENCE_FD"))
+diff --git a/src/platforms/atomic-kms/server/kms/display_buffer.cpp b/src/platforms/atomic-kms/server/kms/display_buffer.cpp
+index 059833e..ba00799 100644
+--- a/src/platforms/atomic-kms/server/kms/display_buffer.cpp
++++ b/src/platforms/atomic-kms/server/kms/display_buffer.cpp
+@@ -29,6 +29,7 @@
+ #include <mir/graphics/buffer.h>
+ #include <mir/graphics/client_buffer_passthrough.h>
+ #include "protected_buffer_converter.h"
++#include "sync_fence.h"
+ #include "underlay.h"
+
+ #include <algorithm>
+@@ -635,24 +636,6 @@ struct mga::DisplaySink::BufferBelow
+     std::chrono::steady_clock::time_point const prepared{std::chrono::steady_clock::now()};
+ };
+
+-namespace
+-{
+-/* Whether a sync file has signalled, waiting up to `timeout_ms` for it; an fd that is none counts as signalled */
+-auto signalled(int fence, int timeout_ms) -> bool
+-{
+-    if (fence < 0)
+-        return true;
+-    pollfd waited{fence, POLLIN, 0};
+-    int ready;
+-    do
+-    {
+-        ready = poll(&waited, 1, timeout_ms);
+-    }
+-    while (ready < 0 && errno == EINTR);
+-    return ready != 0;
+-}
+-}
+-
+ class mga::DisplaySink::PassthroughAllocator : public graphics::ClientBufferPassthroughSink
+ {
+ public:
+@@ -945,45 +928,51 @@ auto mga::DisplaySink::flip_with_buffer_below() -> std::shared_ptr<BufferBelow>
+      * part of a frame): a conversion takes a few milliseconds and was started
+      * a few milliseconds ago.
+      *
+-     * If it is not complete by then, it is late, not refused: it is kept and
++     * If it is still pending by then, it is kept and
+      * goes up with a later frame, and this frame shows what a hardware
+      * composer shows in its place, the picture before it. That is the buffer
+      * passed for the frame before, if that one was late too and is complete
+      * by now (a blitter that always takes longer than a frame shows every
+      * buffer, one frame later), else the buffer that is on screen, again.
+      */
+-    auto const complete =
++    auto const fence_state =
+         [&](std::shared_ptr<BufferBelow> const& buffer)
+         {
+-            return buffer == shown || signalled(buffer->fence, 0);
++            if (!buffer)
++                return SyncFenceState::failed;
++            return buffer == shown ? SyncFenceState::ready : wait_for_sync_fence(buffer->fence, 0);
+         };
+-    if (!complete(passed) && !(late && complete(late)))
++    auto passed_state = fence_state(passed);
++    auto late_state = fence_state(late);
++    if (passed_state != SyncFenceState::ready && late_state != SyncFenceState::ready)
+     {
+-        auto const refresh_rate = std::max(1u, output->max_refresh_rate());
+-        auto const a_part_of_a_frame = static_cast<int>(std::clamp(250u / refresh_rate, 2u, 4u));
+         pollfd fences[2];
+         nfds_t count{0};
+-        fences[count++] = pollfd{static_cast<int>(passed->fence), POLLIN, 0};
+-        if (late)
++        if (passed_state == SyncFenceState::pending)
++            fences[count++] = pollfd{static_cast<int>(passed->fence), POLLIN, 0};
++        if (late_state == SyncFenceState::pending)
+             fences[count++] = pollfd{static_cast<int>(late->fence), POLLIN, 0};
+-        int ready;
+-        do
++        if (count)
+         {
+-            ready = poll(fences, count, a_part_of_a_frame);
++            auto const refresh_rate = std::max(1u, output->max_refresh_rate());
++            auto const wait_ms = static_cast<int>(std::clamp(250u / refresh_rate, 2u, 4u));
++            poll(fences, count, wait_ms);
++            passed_state = fence_state(passed);
++            late_state = fence_state(late);
+         }
+-        while (ready < 0 && errno == EINTR);
+     }
+
+     std::shared_ptr<BufferBelow> chosen;
+     std::shared_ptr<BufferBelow> kept;
+-    if (complete(passed))
++    if (passed_state == SyncFenceState::ready)
+     {
+         chosen = passed;
+     }
+-    else if (late && complete(late))
++    else if (late_state == SyncFenceState::ready)
+     {
+         chosen = late;
+-        kept = passed;
++        if (passed_state == SyncFenceState::pending)
++            kept = passed;
+     }
+     else
+     {
+@@ -993,7 +982,10 @@ auto mga::DisplaySink::flip_with_buffer_below() -> std::shared_ptr<BufferBelow>
+          * for so long that it may never be.
+          */
+         auto const now = std::chrono::steady_clock::now();
+-        kept = (late && now - late->prepared < patience_with_an_incomplete_buffer) ? late : passed;
++        if (late_state == SyncFenceState::pending && now - late->prepared < patience_with_an_incomplete_buffer)
++            kept = late;
++        else if (passed_state == SyncFenceState::pending)
++            kept = passed;
+     }
+
+     std::shared_ptr<BufferBelow> on_plane;
+diff --git a/src/platforms/atomic-kms/server/kms/sync_fence.cpp b/src/platforms/atomic-kms/server/kms/sync_fence.cpp
+new file mode 100644
+index 0000000..2eb4749
+--- /dev/null
++++ b/src/platforms/atomic-kms/server/kms/sync_fence.cpp
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#include "sync_fence.h"
++
++#include <linux/sync_file.h>
++#include <sys/ioctl.h>
++
++extern "C" auto mir::graphics::atomic::mir_atomic_kms_sync_file_status(int fd) -> int
++{
++    sync_file_info info{};
++    if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0)
++        return -1;
++    return info.status;
++}
+diff --git a/src/platforms/atomic-kms/server/kms/sync_fence.h b/src/platforms/atomic-kms/server/kms/sync_fence.h
+new file mode 100644
+index 0000000..fcb1de0
+--- /dev/null
++++ b/src/platforms/atomic-kms/server/kms/sync_fence.h
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#ifndef MIR_GRAPHICS_ATOMIC_SYNC_FENCE_H_
++#define MIR_GRAPHICS_ATOMIC_SYNC_FENCE_H_
++
++#include <cerrno>
++#include <poll.h>
++
++namespace mir::graphics::atomic
++{
++enum class SyncFenceState
++{
++    pending,
++    ready,
++    failed
++};
++
++extern "C" auto mir_atomic_kms_sync_file_status(int fd) -> int;
++
++inline auto wait_for_sync_fence(int fd, int timeout_ms) -> SyncFenceState
++{
++    if (fd < 0)
++        return SyncFenceState::ready;
++    pollfd watched{fd, POLLIN, 0};
++    auto const result = poll(&watched, 1, timeout_ms);
++    if (result == 0 || (result < 0 && errno == EINTR))
++        return SyncFenceState::pending;
++    if (result < 0 || (watched.revents & (POLLERR | POLLHUP | POLLNVAL)) || !(watched.revents & POLLIN))
++        return SyncFenceState::failed;
++    // A Linux sync file is readable after either successful or failed completion.
++    auto const status = mir_atomic_kms_sync_file_status(fd);
++    if (status == 0)
++        return SyncFenceState::pending;
++    return status > 0 ? SyncFenceState::ready : SyncFenceState::failed;
++}
++}
++
++#endif
+diff --git a/tests/unit-tests/platforms/atomic-kms/kms/CMakeLists.txt b/tests/unit-tests/platforms/atomic-kms/kms/CMakeLists.txt
+index cc8d6a6..804613b 100644
+--- a/tests/unit-tests/platforms/atomic-kms/kms/CMakeLists.txt
++++ b/tests/unit-tests/platforms/atomic-kms/kms/CMakeLists.txt
+@@ -9,6 +9,8 @@ mir_add_wrapped_executable(mir_unit_tests_atomic-kms NOINSTALL
+
+ add_dependencies(mir_unit_tests_atomic-kms GMock)
+
++target_link_options(mir_unit_tests_atomic-kms PRIVATE "-Wl,--wrap=mir_atomic_kms_sync_file_status")
++
+ set_target_properties(
+   mir_unit_tests_atomic-kms
+   PROPERTIES
+diff --git a/tests/unit-tests/platforms/atomic-kms/kms/test_atomic_kms_output_underlay.cpp b/tests/unit-tests/platforms/atomic-kms/kms/test_atomic_kms_output_underlay.cpp
+index d03b7a7..86107e3 100644
+--- a/tests/unit-tests/platforms/atomic-kms/kms/test_atomic_kms_output_underlay.cpp
++++ b/tests/unit-tests/platforms/atomic-kms/kms/test_atomic_kms_output_underlay.cpp
+@@ -25,6 +25,8 @@
+ #include <xf86drmMode.h>
+
+ #include <algorithm>
++#include <atomic>
++#include <cerrno>
+ #include <cstring>
+ #include <map>
+ #include <optional>
+@@ -45,6 +47,17 @@ namespace geom = mir::geometry;
+ namespace mtd = mir::test::doubles;
+ using namespace ::testing;
+
++namespace
++{
++std::atomic<int> failed_sync_file{-1};
++}
++
++// The fixtures use pipes to exercise real poll timing and supply sync_file status separately.
++extern "C" auto __wrap_mir_atomic_kms_sync_file_status(int fd) -> int
++{
++    return fd == failed_sync_file.load() ? -EIO : 1;
++}
++
+ /*
+  * libdrm's atomic requests, which mtd::MockDRM does not have: the test's own,
+  * so that what a commit carries can be looked at. (A definition in the
+@@ -693,6 +706,38 @@ TEST_F(AtomicKMSOutputUnderlay, a_buffer_whose_fence_does_not_signal_is_left_out
+     EXPECT_FALSE(touches(last_commit(), overlay_plane));
+ }
+
++TEST_F(AtomicKMSOutputUnderlay, a_readable_fence_with_a_kernel_error_is_left_out)
++{
++    add_mediatek_planes();
++    auto const output = make_output();
++    int fds[2];
++    ASSERT_THAT(pipe(fds), Eq(0));
++    mir::Fd const fence{fds[0]};
++    mir::Fd const signal{fds[1]};
++    ASSERT_THAT(write(signal, "", 1), Eq(1));
++    auto with_fence = video;
++    with_fence.in_fence_fd = fence;
++    failed_sync_file = fds[0];
++    EXPECT_FALSE(output->page_flip_with_underlay(frame1, with_fence));
++    failed_sync_file = -1;
++    EXPECT_THAT(commits.commits, IsEmpty());
++}
++
++TEST_F(AtomicKMSOutputUnderlay, a_hung_up_fence_is_left_out)
++{
++    add_mediatek_planes();
++    auto const output = make_output();
++    int fds[2];
++    ASSERT_THAT(pipe(fds), Eq(0));
++    mir::Fd const fence{fds[0]};
++    ASSERT_THAT(close(fds[1]), Eq(0));
++    auto with_fence = video;
++    with_fence.in_fence_fd = fence;
++
++    EXPECT_FALSE(output->page_flip_with_underlay(frame1, with_fence));
++    EXPECT_THAT(commits.commits, IsEmpty());
++}
++
+ TEST_F(AtomicKMSOutputUnderlay, a_ycbcr_buffer_is_read_as_its_maker_says)
+ {
+     add_mediatek_planes();

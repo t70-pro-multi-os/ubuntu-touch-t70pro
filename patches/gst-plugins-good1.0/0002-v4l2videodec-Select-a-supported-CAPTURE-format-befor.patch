@@ -1,0 +1,373 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Subject: [PATCH 2/3] v4l2videodec: Select a supported CAPTURE format before
+ the header
+
+Some stateful decoders default the CAPTURE queue to a vendor pixel
+format GStreamer cannot map, such as M21S on MediaTek's mtk-vcodec-dec,
+and fix the CAPTURE format when they parse the stream header, based on
+the CAPTURE format set before it. The format reported after the source
+change event is then the vendor one, and
+gst_v4l2_object_acquire_format() fails with "Video device uses an
+unsupported pixel format".
+
+Right after the OUTPUT format is set, both in set_format() and in
+handle_frame() for formats with dynamic resolution, check whether the
+current CAPTURE format is unknown, and if so set with VIDIOC_S_FMT the
+highest ranked enumerated raw format GStreamer can map and offers with
+the capture I/O mode, preferring formats downstream accepts in system
+memory or, when DMABuf is offered, as DMA_DRM. Do the same in
+negotiate() before acquiring the format, since acquiring an unknown
+format posts an error. Each VIDIOC_S_FMT is checked with VIDIOC_G_FMT,
+and when the driver keeps none of the formats tried, the one it had is
+set again.
+
+VIDIOC_G_FMT is only used when the driver enumerates a format unknown
+to GStreamer, so drivers that only offer known formats see no change
+apart from an extra format enumeration, and the cached format list is
+left untouched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ sys/v4l2/gstv4l2object.c   | 232 +++++++++++++++++++++++++++++++++++++
+ sys/v4l2/gstv4l2object.h   |   4 +
+ sys/v4l2/gstv4l2videodec.c |  47 ++++++++
+ 3 files changed, 283 insertions(+)
+
+diff --git a/sys/v4l2/gstv4l2object.c b/sys/v4l2/gstv4l2object.c
+index 0142349..fbffb4e 100644
+--- a/sys/v4l2/gstv4l2object.c
++++ b/sys/v4l2/gstv4l2object.c
+@@ -4993,6 +4993,238 @@ unsupported_format:
+   }
+ }
+ 
++/* Whether gst_v4l2_object_acquire_format() can map @fourcc */
++static gboolean
++gst_v4l2_object_v4l2fourcc_is_supported (guint32 fourcc)
++{
++  const GstV4L2FormatDesc *desc;
++
++  desc = gst_v4l2_object_get_desc_from_v4l2fourcc (fourcc);
++  if (!desc)
++    return FALSE;
++
++  return desc->gst_format != GST_VIDEO_FORMAT_UNKNOWN ||
++      desc->drm_fourcc != DRM_FORMAT_INVALID;
++}
++
++/* Enumerates the formats of the queue in rank order, like
++ * gst_v4l2_object_get_format_list(), without filling the cached list: a
++ * decoder may enumerate other CAPTURE formats once the header is parsed.
++ * Callers only use it to look for a better format than the current one, so
++ * any error ends the list and no message is posted. */
++static GSList *
++gst_v4l2_object_enum_formats (GstV4l2Object * v4l2object)
++{
++  struct v4l2_fmtdesc fmtdesc;
++  GSList *formats = NULL;
++  guint32 n;
++
++  for (n = 0;; n++) {
++    memset (&fmtdesc, 0x00, sizeof (struct v4l2_fmtdesc));
++    fmtdesc.index = n;
++    fmtdesc.type = v4l2object->type;
++    if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_ENUM_FMT, &fmtdesc) < 0)
++      break;
++
++    formats = g_slist_insert_sorted (formats,
++        g_memdup2 (&fmtdesc, sizeof (struct v4l2_fmtdesc)),
++        (GCompareFunc) format_cmp_func);
++  }
++
++  return formats;
++}
++
++/**
++ * gst_v4l2_object_current_format_is_unsupported:
++ * @v4l2object: the object
++ * @fourcc: (out) (optional): the current pixel format, or 0 when it was not
++ *   queried
++ *
++ * Checks whether the pixel format currently set on the queue is one that
++ * gst_v4l2_object_acquire_format() cannot map. VIDIOC_G_FMT is only used if
++ * the driver enumerates such a format, as some decoders refuse it on the
++ * CAPTURE queue before the stream header is parsed.
++ *
++ * Returns: %TRUE if the current pixel format is unknown to GStreamer,
++ * %FALSE otherwise or if it cannot be queried.
++ */
++gboolean
++gst_v4l2_object_current_format_is_unsupported (GstV4l2Object * v4l2object,
++    guint32 * fourcc)
++{
++  struct v4l2_format fmt;
++  GSList *formats, *walk;
++  gboolean all_supported = TRUE;
++
++  if (fourcc)
++    *fourcc = 0;
++
++  formats = gst_v4l2_object_enum_formats (v4l2object);
++  for (walk = formats; walk; walk = g_slist_next (walk)) {
++    struct v4l2_fmtdesc *fmtdesc = walk->data;
++
++    if (!gst_v4l2_object_v4l2fourcc_is_supported (fmtdesc->pixelformat)) {
++      all_supported = FALSE;
++      break;
++    }
++  }
++  g_slist_free_full (formats, g_free);
++
++  if (all_supported)
++    return FALSE;
++
++  memset (&fmt, 0x00, sizeof (struct v4l2_format));
++  fmt.type = v4l2object->type;
++  if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_G_FMT, &fmt) < 0) {
++    GST_DEBUG_OBJECT (v4l2object->dbg_obj, "Failed to get format: %s",
++        g_strerror (errno));
++    return FALSE;
++  }
++
++  if (fourcc)
++    *fourcc = fmt.fmt.pix.pixelformat;
++
++  /* No need to care about mplane, the four first params are the same */
++  return !gst_v4l2_object_v4l2fourcc_is_supported (fmt.fmt.pix.pixelformat);
++}
++
++/**
++ * gst_v4l2_object_select_supported_format:
++ * @v4l2object: the object
++ * @allowed: (nullable): caps accepted downstream
++ * @fourcc: (out) (optional): the selected pixel format
++ *
++ * Sets with VIDIOC_S_FMT the highest ranked raw pixel format enumerated by
++ * the driver that GStreamer can map and that probing offers with the
++ * requested I/O mode, preferring formats in @allowed. The current width and
++ * height are kept and the driver computes the strides and sizes. If the
++ * driver keeps none of these formats, the format it had is set again. This
++ * is meant for the CAPTURE queue of decoders whose default pixel format is
++ * unknown to GStreamer, before the stream header is parsed.
++ *
++ * Returns: %TRUE if such a format was set and the driver kept it.
++ */
++gboolean
++gst_v4l2_object_select_supported_format (GstV4l2Object * v4l2object,
++    GstCaps * allowed, guint32 * fourcc)
++{
++  struct v4l2_format current, fmt;
++  GSList *formats, *walk, *candidates = NULL, *others = NULL;
++  gboolean enable_dmabuf = FALSE, changed = FALSE, ret = FALSE;
++
++  /* DMABuf caps only for the I/O modes gst_v4l2_object_probe_caps() offers
++   * them with */
++  switch (v4l2object->req_mode) {
++    case GST_V4L2_IO_AUTO:
++    case GST_V4L2_IO_DMABUF:
++    case GST_V4L2_IO_DMABUF_IMPORT:
++      enable_dmabuf = TRUE;
++      break;
++    default:
++      break;
++  }
++
++  memset (&current, 0x00, sizeof (struct v4l2_format));
++  current.type = v4l2object->type;
++  if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_G_FMT, &current) < 0) {
++    GST_DEBUG_OBJECT (v4l2object->dbg_obj, "Failed to get format: %s",
++        g_strerror (errno));
++    return FALSE;
++  }
++
++  formats = gst_v4l2_object_enum_formats (v4l2object);
++  for (walk = formats; walk; walk = g_slist_next (walk)) {
++    struct v4l2_fmtdesc *fmtdesc = walk->data;
++    GstStructure *sysmem_tmpl, *dmabuf_tmpl = NULL;
++    GstCaps *caps;
++
++    if (gst_v4l2_object_v4l2fourcc_to_video_format (fmtdesc->pixelformat) ==
++        GST_VIDEO_FORMAT_ENCODED ||
++        !gst_v4l2_object_v4l2fourcc_is_supported (fmtdesc->pixelformat))
++      continue;
++
++    /* The format in system memory and as DMA_DRM, as probing reports it */
++    caps = gst_caps_new_empty ();
++    sysmem_tmpl = gst_v4l2_object_v4l2fourcc_to_bare_struct
++        (fmtdesc->pixelformat, enable_dmabuf ? &dmabuf_tmpl : NULL);
++    if (sysmem_tmpl)
++      gst_caps_append_structure (caps, sysmem_tmpl);
++    if (dmabuf_tmpl)
++      gst_caps_append_structure_full (caps, dmabuf_tmpl,
++          gst_caps_features_new_single_static_str
++          (GST_CAPS_FEATURE_MEMORY_DMABUF));
++
++    /* Without DMABuf, DMA_DRM-only formats are not offered */
++    if (gst_caps_is_empty (caps)) {
++      gst_caps_unref (caps);
++      continue;
++    }
++
++    if (!allowed || gst_caps_can_intersect (caps, allowed))
++      candidates = g_slist_append (candidates, fmtdesc);
++    else
++      others = g_slist_append (others, fmtdesc);
++    gst_caps_unref (caps);
++  }
++
++  /* Formats accepted downstream first, then the other supported ones, both
++   * in rank order */
++  candidates = g_slist_concat (candidates, others);
++
++  for (walk = candidates; walk; walk = g_slist_next (walk)) {
++    struct v4l2_fmtdesc *fmtdesc = walk->data;
++
++    fmt = current;
++    if (V4L2_TYPE_IS_MULTIPLANAR (v4l2object->type)) {
++      fmt.fmt.pix_mp.pixelformat = fmtdesc->pixelformat;
++      memset (fmt.fmt.pix_mp.plane_fmt, 0x00,
++          sizeof (fmt.fmt.pix_mp.plane_fmt));
++    } else {
++      fmt.fmt.pix.pixelformat = fmtdesc->pixelformat;
++      fmt.fmt.pix.bytesperline = 0;
++      fmt.fmt.pix.sizeimage = 0;
++    }
++
++    if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_S_FMT, &fmt) < 0) {
++      GST_DEBUG_OBJECT (v4l2object->dbg_obj,
++          "Failed to set format %" GST_FOURCC_FORMAT ": %s",
++          GST_FOURCC_ARGS (fmtdesc->pixelformat), g_strerror (errno));
++      continue;
++    }
++    changed = TRUE;
++
++    /* Check that the driver neither replaced nor forgot the format */
++    if (fmt.fmt.pix.pixelformat == fmtdesc->pixelformat &&
++        v4l2object->ioctl (v4l2object->video_fd, VIDIOC_G_FMT, &fmt) >= 0 &&
++        fmt.fmt.pix.pixelformat == fmtdesc->pixelformat) {
++      if (fourcc)
++        *fourcc = fmtdesc->pixelformat;
++      ret = TRUE;
++      break;
++    }
++
++    GST_DEBUG_OBJECT (v4l2object->dbg_obj,
++        "Driver did not keep format %" GST_FOURCC_FORMAT ", got %"
++        GST_FOURCC_FORMAT, GST_FOURCC_ARGS (fmtdesc->pixelformat),
++        GST_FOURCC_ARGS (fmt.fmt.pix.pixelformat));
++  }
++
++  /* Leave the queue in the format it had rather than in the last one tried,
++   * which the driver may have acted on */
++  if (!ret && changed) {
++    fmt = current;
++    if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_S_FMT, &fmt) < 0)
++      GST_DEBUG_OBJECT (v4l2object->dbg_obj,
++          "Failed to restore format %" GST_FOURCC_FORMAT ": %s",
++          GST_FOURCC_ARGS (current.fmt.pix.pixelformat), g_strerror (errno));
++  }
++
++  g_slist_free (candidates);
++  g_slist_free_full (formats, g_free);
++
++  return ret;
++}
++
+ /**
+  * gst_v4l2_object_set_compose:
+  * @obj: the object
+diff --git a/sys/v4l2/gstv4l2object.h b/sys/v4l2/gstv4l2object.h
+index 4b14b7e..b32e421 100644
+--- a/sys/v4l2/gstv4l2object.h
++++ b/sys/v4l2/gstv4l2object.h
+@@ -320,6 +320,10 @@ GstCaps *    gst_v4l2_object_get_caps    (GstV4l2Object * v4l2object, GstCaps *
+ 
+ gboolean     gst_v4l2_object_acquire_format (GstV4l2Object * v4l2object, GstVideoInfoDmaDrm * info);
+ 
++gboolean     gst_v4l2_object_current_format_is_unsupported (GstV4l2Object * v4l2object, guint32 * fourcc);
++
++gboolean     gst_v4l2_object_select_supported_format (GstV4l2Object * v4l2object, GstCaps * allowed, guint32 * fourcc);
++
+ gboolean     gst_v4l2_object_setup_padding (GstV4l2Object * obj);
+ 
+ gboolean     gst_v4l2_object_decide_allocation (GstV4l2Object * v4l2object, GstQuery * query);
+diff --git a/sys/v4l2/gstv4l2videodec.c b/sys/v4l2/gstv4l2videodec.c
+index e300d9b..8152881 100644
+--- a/sys/v4l2/gstv4l2videodec.c
++++ b/sys/v4l2/gstv4l2videodec.c
+@@ -267,6 +267,42 @@ compatible_caps (GstV4l2VideoDec * self, GstCaps * new_caps)
+   return ret;
+ }
+ 
++/* Some drivers default the CAPTURE queue to a vendor pixel format GStreamer
++ * cannot map (e.g. M21S on MediaTek mtk-vcodec-dec) and fix the CAPTURE
++ * format when they parse the stream header, based on the CAPTURE format set
++ * before it. If the current format is unknown, select a supported one,
++ * preferring formats downstream accepts. Nothing changes when the current
++ * format is supported. */
++static gboolean
++gst_v4l2_video_dec_ensure_supported_capture_format (GstV4l2VideoDec * self)
++{
++  GstCaps *allowed;
++  guint32 current = 0, selected = 0;
++  gboolean ret;
++
++  if (!gst_v4l2_object_current_format_is_unsupported (self->v4l2capture,
++          &current))
++    return TRUE;
++
++  allowed = gst_pad_peer_query_caps (GST_VIDEO_DECODER_SRC_PAD (self), NULL);
++  GST_DEBUG_OBJECT (self, "Downstream accepts %" GST_PTR_FORMAT, allowed);
++
++  ret = gst_v4l2_object_select_supported_format (self->v4l2capture, allowed,
++      &selected);
++  gst_caps_unref (allowed);
++
++  if (ret)
++    GST_INFO_OBJECT (self, "Capture format %" GST_FOURCC_FORMAT
++        " is not supported, selected %" GST_FOURCC_FORMAT,
++        GST_FOURCC_ARGS (current), GST_FOURCC_ARGS (selected));
++  else
++    GST_WARNING_OBJECT (self, "Capture format %" GST_FOURCC_FORMAT
++        " is not supported and no supported format could be selected",
++        GST_FOURCC_ARGS (current));
++
++  return ret;
++}
++
+ static gboolean
+ gst_v4l2_video_dec_set_format (GstVideoDecoder * decoder,
+     GstVideoCodecState * state)
+@@ -326,6 +362,10 @@ gst_v4l2_video_dec_set_format (GstVideoDecoder * decoder,
+     return FALSE;
+   }
+ 
++  /* Before the header is queued, so the driver can still use it */
++  if (!dyn_resolution)
++    gst_v4l2_video_dec_ensure_supported_capture_format (self);
++
+   if (self->input_state)
+     gst_video_codec_state_unref (self->input_state);
+   self->input_state = gst_video_codec_state_ref (state);
+@@ -434,6 +474,10 @@ gst_v4l2_video_dec_negotiate (GstVideoDecoder * decoder)
+   GST_V4L2_FPS_D (self->v4l2capture) = GST_V4L2_FPS_D (self->v4l2output);
+   GST_V4L2_FPS_N (self->v4l2capture) = GST_V4L2_FPS_N (self->v4l2output);
+ 
++  /* Acquiring a pixel format GStreamer cannot map posts an error, so if the
++   * driver reports one, try to select a supported format first. */
++  gst_v4l2_video_dec_ensure_supported_capture_format (self);
++
+   /* For decoders G_FMT returns coded size, G_SELECTION returns visible size
+    * in the compose rectangle. gst_v4l2_object_acquire_format() checks both
+    * and returns the visible size as with/height and the coded size as
+@@ -974,6 +1018,9 @@ gst_v4l2_video_dec_handle_frame (GstVideoDecoder * decoder,
+     if (!gst_v4l2_object_set_format (self->v4l2output, self->input_state->caps,
+             &error))
+       goto not_negotiated;
++
++    /* Before the header is queued, so the driver can still use it */
++    gst_v4l2_video_dec_ensure_supported_capture_format (self);
+   }
+ 
+   pool = gst_v4l2_object_get_buffer_pool (self->v4l2output);

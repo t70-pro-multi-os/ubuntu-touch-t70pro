@@ -56,6 +56,8 @@
 #                                    outside the loader's search path and only
 #                                    mode K names it
 #                                    (usr/share/t70pro/gfx-mode-kms-vulkan.env)
+#   t70-mesa-integration4           prefer the private Mesa integration build
+#                                    in the package repository when supplied
 #   strace, wayland-utils            the measurement and diagnosis tools:
 #                                    system calls and their time (strace)
 #                                    and what the compositor offers its
@@ -67,8 +69,8 @@
 #                                    glimagesink, for
 #                                    /usr/libexec/t70pro/kms-video-check. The
 #                                    V4L2 decoder elements themselves are in
-#                                    gstreamer1.0-plugins-good, which the image
-#                                    has
+#                                    the pinned gstreamer1.0-plugins-good
+#                                    built by host/build-debs.sh.
 #   secure-video-blit-mir, secure-video-blit-tools
 #                                    protected video in graphics mode K
 #                                    (host/build-debs.sh): the converter
@@ -101,6 +103,23 @@ rev=358e6fc8e12e786be421cdf33b6978508b0a3b16
 out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
+gst_good_version=1.28.2-2ubuntu0.6+t70pro2
+gst_good_deb="$debs/gstreamer1.0-plugins-good_${gst_good_version}_arm64.deb"
+if [ ! -f "$gst_good_deb" ] ||
+    [ "$(dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}' "$gst_good_deb")" != "gstreamer1.0-plugins-good $gst_good_version arm64" ]; then
+    printf 'Required package missing or mismatched: %s. Run host/build-debs.sh %s gst-plugins-good1.0\n' "$gst_good_deb" "$debs" >&2
+    exit 1
+fi
+mesa_package=mesa-vulkan-panvk-v9
+mesa_version=27.0.0~git20261206.e420a318195-1~ubuntu26.04+t70.1
+mesa_deb="$debs/t70-mesa-integration4_${mesa_version}_arm64.deb"
+if [ -e "$mesa_deb" ]; then
+    if [ "$(dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}' "$mesa_deb")" != "t70-mesa-integration4 $mesa_version arm64" ]; then
+        printf 'Private Mesa package metadata does not match %s\n' "$mesa_deb" >&2
+        exit 1
+    fi
+    mesa_package="t70-mesa-integration4=$mesa_version"
+fi
 work="${T70_ROOTFS_WORK:-$HOME/.cache/t70pro/rootfs-builder-debos}"
 [ -d "$work/.git" ] || git clone -q -b t70pro "$repo" "$work"
 git -C "$work" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$work" fetch -q "$repo" t70pro
@@ -116,9 +135,9 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     swapspace
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
     libdrm-tests drm-info
-    libgles1 mesa-vulkan-panvk-v9
+    libgles1 "$mesa_package"
     strace wayland-utils
-    gstreamer1.0-tools v4l-utils gstreamer1.0-gl
+    gstreamer1.0-tools v4l-utils gstreamer1.0-gl "gstreamer1.0-plugins-good=$gst_good_version"
     secure-video-blit-mir secure-video-blit-tools
     mir-platform-graphics-gbm-kms mir-platform-graphics-atomic-kms)
 args=(--artifactdir "$out" -t architecture:arm64 -t "extra_locales:${T70_EXTRA_LOCALES-ko_KR}"

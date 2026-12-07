@@ -219,6 +219,10 @@ host/build-system-image.sh ~/rootfs-out/ubuntu-touch-android9plus-rootfs-arm64.t
     ~/halium-out/halium_halium_arm64.tar.xz
 ```
 
+The rootfs recipe installs the pinned T70 GStreamer package with MediaTek
+M21S support. Include the ARM64 `t70-mesa-integration4` package in the
+indexed package repository to use its private Mesa runtime in K mode.
+
 `out/system.img` (sparse) goes into the logical `system_a` partition; the
 recovery's fastbootd resizes it within the free space of `super`.
 

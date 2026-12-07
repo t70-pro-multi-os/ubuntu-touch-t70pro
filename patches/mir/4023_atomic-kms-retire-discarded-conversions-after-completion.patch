@@ -1,0 +1,656 @@
+Description: Keep discarded MediaTek conversions alive until their fence completes
+ Fix the invalid format, unsafe exporter and pending discard paths, while
+ retaining the same lifetime after a successful KMS commit. The bounded
+ retirement worker accepts a kernel-reported terminal error for ownership
+ cleanup and does not permit that result to reach the display.
+Forwarded: no
+
+--- a/include/platform/mir/graphics/protected_buffer_converter.h
++++ b/include/platform/mir/graphics/protected_buffer_converter.h
+@@ -129,8 +129,9 @@
+     /* -1, or a sync file that signals when the buffer's content is complete.
+      * Mir takes it over (and closes it). A result that is not complete when
+      * its frame goes out is kept and shown with a later frame, the picture
+-     * before it staying on screen until then; Mir holds up to three results
+-     * at a time (on screen, waiting to be complete, and the newest). */
++     * before it staying on screen until then. Discarding a result does not
++     * waive the fence: Mir keeps the source and result alive until the
++     * operation has completed. */
+     int32_t fence_fd;
+     /* The module's name for this result, given back to release() */
+     uint64_t cookie;
+@@ -162,6 +163,8 @@
+      * not the end of the video: while it plays, the next convert() follows
+      * within a frame or so, and whatever the module set up for the stream is
+      * better kept for a while than closed at once.
++     * A discarded asynchronous result can be released on a worker thread
++     * concurrently with later calls to convert().
+      */
+     void (*release)(void* self, uint64_t cookie);
+ 
+--- a/src/platforms/atomic-kms/server/kms/display_buffer.cpp
++++ b/src/platforms/atomic-kms/server/kms/display_buffer.cpp
+@@ -780,7 +780,7 @@
+     bool was_converted{false};
+     if (auto const converter = ProtectedBufferConverter::instance())
+     {
+-        switch (converter->convert(*source, passthrough->is_protected(), *placement, formats, converted))
++        switch (converter->convert(*source, passthrough->is_protected(), *placement, formats, converted, element.buffer))
+         {
+         case ProtectedBufferConverter::Outcome::converted:
+             below->converted = converted.hold;
+--- a/src/platforms/atomic-kms/server/kms/protected_buffer_converter.cpp
++++ b/src/platforms/atomic-kms/server/kms/protected_buffer_converter.cpp
+@@ -15,14 +15,21 @@
+  */
+ 
+ #include "protected_buffer_converter.h"
++#include "sync_fence.h"
+ 
+ #include <mir/log.h>
+ 
++#include <algorithm>
++#include <array>
+ #include <atomic>
++#include <chrono>
++#include <condition_variable>
+ #include <cstdlib>
+ #include <cstring>
+ #include <dlfcn.h>
+ #include <mutex>
++#include <optional>
++#include <thread>
+ 
+ namespace mg = mir::graphics;
+ namespace mga = mir::graphics::atomic;
+@@ -30,6 +37,152 @@
+ 
+ namespace
+ {
++struct PendingConversion
++{
++    std::shared_ptr<mg::Buffer> source;
++    std::function<void(uint64_t)> release;
++    mir::Fd fence;
++    uint64_t cookie{0};
++};
++
++// An incomplete discarded conversion can outlive its display sink. Keep the
++// source and the converter alive in one process-wide, bounded collection.
++class ConversionRetirement
++{
++public:
++    static auto instance() -> ConversionRetirement&
++    {
++        static ConversionRetirement pool;
++        return pool;
++    }
++
++    auto reserve() -> std::optional<size_t>
++    {
++        std::lock_guard lock{mutex};
++        for (size_t i = 0; i < slots->size(); ++i)
++        {
++            if (!(*slots)[i].reserved)
++            {
++                (*slots)[i].reserved = true;
++                return i;
++            }
++        }
++        return std::nullopt;
++    }
++
++    void defer(size_t slot, PendingConversion&& conversion)
++    {
++        {
++            std::lock_guard lock{mutex};
++            (*slots)[slot].pending = std::move(conversion);
++        }
++        work.notify_one();
++    }
++
++    void free(size_t slot)
++    {
++        std::lock_guard lock{mutex};
++        (*slots)[slot].reserved = false;
++    }
++
++private:
++    struct Slot
++    {
++        bool reserved{false};
++        std::optional<PendingConversion> pending;
++    };
++
++    ConversionRetirement() : worker{[this] { process(); }}
++    {
++    }
++
++    ~ConversionRetirement()
++    {
++        {
++            std::lock_guard lock{mutex};
++            stopping = true;
++        }
++        work.notify_one();
++        worker.join();
++        // At shutdown even a conversion which never completes must not
++        // return a buffer. Leave its bounded ownership to process exit.
++        if (has_pending())
++            static_cast<void>(slots.release());
++    }
++
++    auto has_pending() const -> bool
++    {
++        return std::any_of(slots->begin(), slots->end(), [](auto const& slot) { return slot.pending.has_value(); });
++    }
++
++    void process()
++    {
++        std::unique_lock lock{mutex};
++        for (;;)
++        {
++            work.wait(lock, [&] { return stopping || has_pending(); });
++            if (stopping)
++                return;
++            for (auto& slot : *slots)
++            {
++                if (stopping)
++                    return;
++                if (!slot.pending)
++                    continue;
++
++                auto const fence = slot.pending->fence;
++                lock.unlock();
++                auto const done = mga::sync_file_has_completed(fence);
++                lock.lock();
++                if (done)
++                {
++                    auto conversion = std::move(*slot.pending);
++                    slot.pending.reset();
++                    lock.unlock();
++                    conversion.release(conversion.cookie);
++                    conversion.source.reset();
++                    lock.lock();
++                    slot.reserved = false;
++                }
++            }
++            // A bad fd or broken driver cannot stall other conversions or
++            // spin this thread. Never give their buffers back on a timer.
++            if (has_pending())
++                work.wait_for(lock, std::chrono::milliseconds{10});
++        }
++    }
++
++    std::mutex mutex;
++    std::condition_variable work;
++    std::unique_ptr<std::array<Slot, 16>> slots{std::make_unique<std::array<Slot, 16>>()};
++    bool stopping{false};
++    std::thread worker;
++};
++
++struct ConversionHold
++{
++    ConversionRetirement& retirement;
++    PendingConversion conversion;
++    std::optional<size_t> slot;
++    bool submitted{false};
++
++    ~ConversionHold()
++    {
++        if (!slot)
++            return;
++        if (submitted)
++        {
++            if (conversion.fence >= 0 && !mga::sync_file_has_completed(conversion.fence))
++            {
++                retirement.defer(*slot, std::move(conversion));
++                return;
++            }
++            conversion.release(conversion.cookie);
++        }
++        retirement.free(*slot);
++    }
++};
++
+ auto load_converter() -> std::shared_ptr<mga::ProtectedBufferConverter>
+ {
+     auto const path = getenv("MIR_PROTECTED_BUFFER_CONVERTER");
+@@ -142,7 +295,8 @@
+     bool is_protected,
+     UnderlayPlacement const& placement,
+     std::vector<uint32_t> const& formats,
+-    Converted& result) -> Outcome
++    Converted& result,
++    std::shared_ptr<Buffer> source_buffer) -> Outcome
+ {
+     if (source.planes.empty() || source.planes.size() > MIR_PROTECTED_BUFFER_MAX_PLANES)
+     {
+@@ -181,6 +335,24 @@
+     request.num_formats = static_cast<uint32_t>(formats.size());
+     request.formats = formats.data();
+ 
++    auto& retirement = ConversionRetirement::instance();
++    auto hold = std::make_shared<ConversionHold>(ConversionHold{
++        retirement,
++        PendingConversion{
++            std::move(source_buffer),
++            [self = shared_from_this()](uint64_t cookie)
++            {
++                self->module.release(self->module.self, cookie);
++            },
++            mir::Fd{},
++            0},
++        std::nullopt});
++    hold->slot = retirement.reserve();
++    if (!hold->slot)
++    {
++        return Outcome::failed;
++    }
++
+     mir_protected_buffer_result converted{};
+     converted.fence_fd = -1;
+     auto const outcome = module.convert(module.self, &request, &converted);
+@@ -200,15 +372,13 @@
+     }
+ 
+     // From here on the result is the module's to get back
+-    result.hold = std::shared_ptr<void>{
+-        nullptr,
+-        [self = shared_from_this(), cookie = converted.cookie](void*)
+-        {
+-            self->module.release(self->module.self, cookie);
+-        }};
++    hold->conversion.cookie = converted.cookie;
++    hold->submitted = true;
++    result.hold = hold;
+     if (converted.fence_fd >= 0)
+     {
+         result.fence = mir::Fd{converted.fence_fd};
++        hold->conversion.fence = result.fence;
+     }
+     if (!valid(converted.buffer))
+     {
+--- a/src/platforms/atomic-kms/server/kms/protected_buffer_converter.h
++++ b/src/platforms/atomic-kms/server/kms/protected_buffer_converter.h
+@@ -87,7 +87,7 @@
+         /* MIR_PROTECTED_BUFFER_COLOR_*, for a YCbCr format */
+         uint32_t color_encoding{0};
+         uint32_t color_range{0};
+-        /* Gives the result back to the module when the last copy goes */
++        /* Gives the result back once the display and conversion no longer need it */
+         std::shared_ptr<void> hold;
+     };
+ 
+@@ -99,13 +99,16 @@
+      * When `is_protected`, every dma-buf of the result must be memory of a
+      * secure heap, read from the kernel for each result: the module is not
+      * trusted to keep protected content in protected memory.
++     * `source_buffer` keeps the original producer buffer alive through the
++     * conversion even when the result is rejected or no longer wanted.
+      */
+     auto convert(
+         ClientBufferPassthrough::DmabufDescription const& source,
+         bool is_protected,
+         UnderlayPlacement const& placement,
+         std::vector<uint32_t> const& formats,
+-        Converted& result) -> Outcome;
++        Converted& result,
++        std::shared_ptr<Buffer> source_buffer = {}) -> Outcome;
+ 
+ private:
+     ProtectedBufferConverter(ProtectedBufferConverter const&) = delete;
+--- a/src/platforms/atomic-kms/server/kms/sync_fence.cpp
++++ b/src/platforms/atomic-kms/server/kms/sync_fence.cpp
+@@ -8,6 +8,6 @@
+ {
+     sync_file_info info{};
+     if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0)
+-        return -1;
++        return unknown_sync_file_status;
+     return info.status;
+ }
+--- a/src/platforms/atomic-kms/server/kms/sync_fence.h
++++ b/src/platforms/atomic-kms/server/kms/sync_fence.h
+@@ -3,6 +3,7 @@
+ #define MIR_GRAPHICS_ATOMIC_SYNC_FENCE_H_
+ 
+ #include <cerrno>
++#include <limits>
+ #include <poll.h>
+ 
+ namespace mir::graphics::atomic
+@@ -15,6 +16,18 @@
+ };
+ 
+ extern "C" auto mir_atomic_kms_sync_file_status(int fd) -> int;
++constexpr auto unknown_sync_file_status = std::numeric_limits<int>::min();
++
++// Successful and error completions both end the job. Poll errors and failed
++// ioctls cannot tell us that the hardware has stopped using the buffers.
++inline auto sync_file_has_completed(int fd) -> bool
++{
++    pollfd watched{fd, POLLIN, 0};
++    if (poll(&watched, 1, 0) <= 0 || !(watched.revents & (POLLIN | POLLERR)))
++        return false;
++    auto const status = mir_atomic_kms_sync_file_status(fd);
++    return status != 0 && status != unknown_sync_file_status;
++}
+ 
+ inline auto wait_for_sync_fence(int fd, int timeout_ms) -> SyncFenceState
+ {
+--- a/tests/unit-tests/platforms/atomic-kms/kms/test_display_sink_passthrough.cpp
++++ b/tests/unit-tests/platforms/atomic-kms/kms/test_display_sink_passthrough.cpp
+@@ -31,8 +31,10 @@
+ 
+ #include <drm_fourcc.h>
+ #include <chrono>
++#include <condition_variable>
+ #include <fcntl.h>
+ #include <functional>
++#include <mutex>
+ #include <thread>
+ #include <unistd.h>
+ #include <xf86drm.h>
+@@ -161,7 +163,9 @@
+     mir_protected_buffer_request request{};
+     mir_protected_buffer_result result{};
+     int converts{0};
+-    std::vector<uint64_t> released;
++    std::mutex release_mutex;
++    std::condition_variable release_cv;
++    std::vector<uint64_t> releases;
+     /* What the memory behind the result's fds is (they are numbers here, not files) */
+     mg::DmabufProtection result_protection{mg::DmabufProtection::protected_memory};
+     /* Each result gets the next cookie when set */
+@@ -206,7 +210,22 @@
+ 
+     static void release(void* self, uint64_t cookie)
+     {
+-        static_cast<FakeConverterModule*>(self)->released.push_back(cookie);
++        auto const module = static_cast<FakeConverterModule*>(self);
++        std::lock_guard lock{module->release_mutex};
++        module->releases.push_back(cookie);
++        module->release_cv.notify_all();
++    }
++
++    auto released() -> std::vector<uint64_t>
++    {
++        std::lock_guard lock{release_mutex};
++        return releases;
++    }
++
++    auto wait_for_releases(size_t count) -> bool
++    {
++        std::unique_lock lock{release_mutex};
++        return release_cv.wait_for(lock, std::chrono::seconds{1}, [&] { return releases.size() >= count; });
+     }
+ 
+     auto functions() -> mir_protected_buffer_converter
+@@ -602,7 +621,7 @@
+     EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55)).Times(0);
+     post_tracked(3);
+     EXPECT_THAT(destroyed, ElementsAre(3u));
+-    EXPECT_THAT(module.released, IsEmpty());
++    EXPECT_THAT(module.released(), IsEmpty());
+     Mock::VerifyAndClearExpectations(&mock_drm);
+ 
+     ASSERT_TRUE(passthrough->pass_below({}));
+@@ -611,7 +630,7 @@
+         EXPECT_CALL(*output, page_flip(IsFramebuffer(4))).WillOnce([&](auto const&)
+         {
+             EXPECT_THAT(destroyed, ElementsAre(3u));
+-            EXPECT_THAT(module.released, IsEmpty());
++            EXPECT_THAT(module.released(), IsEmpty());
+             return true;
+         });
+         EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55));
+@@ -619,7 +638,7 @@
+     }
+     post_frame(*sink, 4);
+     EXPECT_THAT(destroyed, ElementsAre(3u, 2u));
+-    EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
++    EXPECT_THAT(module.released(), ElementsAre(0xc00c1eu));
+     post_frame(*sink, 5);
+ }
+ 
+@@ -1012,7 +1031,7 @@
+     EXPECT_CALL(*output, page_flip_with_underlay(IsFramebuffer(2), _)).WillOnce(Return(true));
+     post_frame(*sink, 2);
+     EXPECT_THAT(decoded->times_consumed, Eq(1));
+-    EXPECT_THAT(module.released, IsEmpty());
++    EXPECT_THAT(module.released(), IsEmpty());
+     Mock::VerifyAndClearExpectations(output.get());
+ 
+     // Off the screen: the framebuffer goes, then the converter gets its buffer back
+@@ -1020,12 +1039,12 @@
+     EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55)).WillOnce(
+         [&](auto, auto)
+         {
+-            EXPECT_THAT(module.released, IsEmpty());
++            EXPECT_THAT(module.released(), IsEmpty());
+             return 0;
+         });
+     EXPECT_TRUE(passthrough->pass_below({}));
+     post_frame(*sink, 3);
+-    EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
++    EXPECT_THAT(module.released(), ElementsAre(0xc00c1eu));
+     Mock::VerifyAndClearExpectations(output.get());
+     Mock::VerifyAndClearExpectations(&mock_drm);
+ }
+@@ -1083,8 +1102,8 @@
+ 
+     EXPECT_THAT(tested.in_fence_fd, Eq(fence.fence));
+     EXPECT_THAT(flipped.in_fence_fd, Eq(fence.fence));
+-    // Waited for with that flip: closed, and not given again with the next
+-    EXPECT_TRUE(fence.closed());
++    // The result retains its fence until the displayed framebuffer retires.
++    EXPECT_FALSE(fence.closed());
+ }
+ 
+ TEST_F(AtomicDisplaySinkPassthrough, a_buffer_the_converter_leaves_as_it_is_goes_on_the_plane_itself)
+@@ -1103,7 +1122,7 @@
+     // But not turned: the plane cannot, and the converter did not
+     EXPECT_CALL(mock_drm, drmPrimeFDToHandle(_, _, _)).Times(0);
+     EXPECT_FALSE(passthrough->place_below(element(video, {{0, 0}, {720, 1280}}), placed({}, false, 270)));
+-    EXPECT_THAT(module.released, IsEmpty());
++    EXPECT_THAT(module.released(), IsEmpty());
+ }
+ 
+ TEST_F(AtomicDisplaySinkPassthrough, a_converter_that_fails_is_not_asked_again_for_a_while)
+@@ -1139,7 +1158,7 @@
+ 
+     EXPECT_FALSE(passthrough->place_below(element(make_decoder_buffer(), place), placed()));
+ 
+-    EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
++    EXPECT_THAT(module.released(), ElementsAre(0xc00c1eu));
+ }
+ 
+ TEST_F(AtomicDisplaySinkPassthrough, a_frame_that_needed_a_modeset_does_not_count_against_the_buffer)
+@@ -1208,7 +1227,7 @@
+     post_frame(*sink, 3);
+     // The client may draw on; nothing went back to the converter
+     EXPECT_THAT(second->times_consumed, Eq(1));
+-    EXPECT_THAT(module.released, IsEmpty());
++    EXPECT_THAT(module.released(), IsEmpty());
+     EXPECT_FALSE(fence.closed());
+     Mock::VerifyAndClearExpectations(output.get());
+     Mock::VerifyAndClearExpectations(&mock_drm);
+@@ -1225,9 +1244,9 @@
+         EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55));
+     }
+     post_frame(*sink, 4);
+-    EXPECT_THAT(module.released, ElementsAre(1u));
++    EXPECT_THAT(module.released(), ElementsAre(1u));
+     EXPECT_THAT(second->times_consumed, Eq(1));
+-    EXPECT_TRUE(fence.closed());
++    EXPECT_FALSE(fence.closed());
+     Mock::VerifyAndClearExpectations(output.get());
+     Mock::VerifyAndClearExpectations(&mock_drm);
+ }
+@@ -1267,12 +1286,13 @@
+         post_frame(*sink, 10 + frame);
+         EXPECT_THAT(buffers.back()->times_consumed, Eq(1)) << frame;
+         // On screen, waiting to be complete, and (while the next is made) the newest: never more
+-        EXPECT_THAT(module.converts - static_cast<int>(module.released.size()), Le(3)) << frame;
++        EXPECT_THAT(module.converts - static_cast<int>(module.released().size()), Le(3)) << frame;
+     }
+ 
+     // Nothing for the first frame; from then on each buffer, in order, a frame after it was passed
+     EXPECT_THAT(on_plane, ElementsAre(0u, 55u, 56u, 57u, 58u, 59u));
+-    EXPECT_THAT(module.released, ElementsAre(1u, 2u, 3u, 4u));
++    EXPECT_THAT(module.released(), ElementsAre(1u, 2u, 3u, 4u));
++    fences.back()->signal();
+ }
+ 
+ TEST_F(AtomicDisplaySinkPassthrough, a_newer_buffer_that_is_complete_goes_before_an_older_one_that_is_not)
+@@ -1299,9 +1319,12 @@
+     EXPECT_CALL(mock_drm, drmModeRmFB(drm_fd, 55));
+     post_frame(*sink, 3);
+ 
+-    // The one that was never complete went back unshown
+-    EXPECT_THAT(module.released, ElementsAre(1u));
+-    EXPECT_TRUE(never.closed());
++    // Off the plane, but the blitter can still be reading the original frame.
++    EXPECT_THAT(module.released(), IsEmpty());
++    EXPECT_FALSE(never.closed());
++    never.signal();
++    ASSERT_TRUE(module.wait_for_releases(1));
++    EXPECT_THAT(module.released(), ElementsAre(1u));
+     Mock::VerifyAndClearExpectations(output.get());
+     Mock::VerifyAndClearExpectations(&mock_drm);
+ }
+@@ -1328,9 +1351,13 @@
+     ASSERT_TRUE(passthrough->place_below(element(second, place), placed()));
+     module.result.fence_fd = -1;
+     post_frame(*sink, 3);
+-    // The second is the one that waits now; the first went back
+-    EXPECT_THAT(module.released, ElementsAre(1u));
++    // The second is the one that waits for presentation. The first result
++    // retains its slot and input until the hardware stops using them.
++    EXPECT_THAT(module.released(), IsEmpty());
+     EXPECT_FALSE(fence.closed());
++    never.signal();
++    ASSERT_TRUE(module.wait_for_releases(1));
++    EXPECT_THAT(module.released(), ElementsAre(1u));
+ 
+     fence.signal();
+     EXPECT_CALL(*output, page_flip_with_underlay(IsFramebuffer(4), IsUnderlayOf(56))).WillOnce(Return(true));
+@@ -1340,36 +1367,29 @@
+     Mock::VerifyAndClearExpectations(output.get());
+ }
+ 
+-TEST_F(AtomicDisplaySinkPassthrough, buffers_that_are_never_complete_are_given_up_after_a_second_of_frames)
++TEST_F(AtomicDisplaySinkPassthrough, stalled_conversions_are_bounded_without_early_release)
+ {
+     FakeConverterModule module;
+     TestFence never;
++    mir::Fd const held_reader{never.fence};
+     module.make_fence = [&] { return dup(never.fence); };
+     use_converter(module);
+-    auto const [sink, passthrough] = make_passthrough_sink();
++    auto [sink, passthrough] = make_passthrough_sink();
+ 
+     EXPECT_CALL(*output, page_flip_with_underlay(_, _)).Times(0);
+-    EXPECT_CALL(*output, page_flip(_)).Times(60).WillRepeatedly(Return(true));
+-    for (auto frame = 1; frame <= 60; ++frame)
+-    {
+-        // Late is not refused: asked for as ever
+-        EXPECT_TRUE(passthrough->place_below(element(make_decoder_buffer(100 + frame), place), placed())) << frame;
++    EXPECT_CALL(*output, page_flip(_)).Times(17).WillRepeatedly(Return(true));
++    for (auto frame = 1; frame <= 17; ++frame)
++    {
++        auto const accepted = passthrough->place_below(element(make_decoder_buffer(100 + frame), place), placed());
++        EXPECT_THAT(accepted, Eq(frame <= 16)) << frame;
+         post_frame(*sink, 1 + frame);
+-        EXPECT_THAT(module.converts - static_cast<int>(module.released.size()), Le(3)) << frame;
+-    }
+-    Mock::VerifyAndClearExpectations(output.get());
+-    // Nothing is waited for any more, and the converter has everything back
+-    EXPECT_THAT(static_cast<int>(module.released.size()), Eq(module.converts));
+-
+-    // A blitter that has stopped finishing is left alone for a while, like one that fails
+-    auto const converts = module.converts;
+-    for (auto i = 0; i != 60; ++i)
+-    {
+-        EXPECT_FALSE(passthrough->place_below(element(make_decoder_buffer(200 + i), place), placed())) << i;
+-    }
+-    EXPECT_THAT(module.converts, Eq(converts));
+-    EXPECT_TRUE(passthrough->place_below(element(make_decoder_buffer(300), place), placed()));
+-    EXPECT_THAT(module.converts, Eq(converts + 1));
++        EXPECT_THAT(module.released(), IsEmpty()) << frame;
++    }
++    Mock::VerifyAndClearExpectations(output.get());
++    EXPECT_THAT(module.converts, Eq(16));
++    never.signal();
++    sink.reset();
++    EXPECT_TRUE(module.wait_for_releases(16));
+ }
+ 
+ TEST_F(AtomicDisplaySinkPassthrough, one_failed_flip_costs_a_video_no_refusals)
+@@ -1505,7 +1525,7 @@
+ 
+     EXPECT_FALSE(passthrough->place_below(element(decoded, place), placed()));
+     EXPECT_THAT(module.converts, Eq(1));
+-    EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
++    EXPECT_THAT(module.released(), ElementsAre(0xc00c1eu));
+ 
+     // The frame goes alone: a black area
+     EXPECT_CALL(*output, page_flip(IsFramebuffer(2))).WillOnce(Return(true));
+@@ -1531,7 +1551,7 @@
+     EXPECT_CALL(mock_drm, drmPrimeFDToHandle(_, _, _)).Times(0);
+     EXPECT_CALL(*output, page_flip_with_underlay(_, _)).Times(0);
+     EXPECT_FALSE(passthrough->place_below(element(make_decoder_buffer(), place), placed()));
+-    EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
++    EXPECT_THAT(module.released(), ElementsAre(0xc00c1eu));
+     Mock::VerifyAndClearExpectations(output.get());
+     Mock::VerifyAndClearExpectations(&mock_drm);
+ }
+--- a/tests/unit-tests/platforms/atomic-kms/kms/test_protected_buffer_converter.cpp
++++ b/tests/unit-tests/platforms/atomic-kms/kms/test_protected_buffer_converter.cpp
+@@ -217,8 +217,8 @@
+ {
+     int fds[2];
+     ASSERT_THAT(pipe(fds), Eq(0));
+-    mir::Fd const other_end{fds[0]};
+-    module.result.fence_fd = fds[1];
++    mir::Fd const other_end{fds[1]};
++    module.result.fence_fd = fds[0];
+ 
+     auto const converter = make_converter();
+     {
+@@ -226,10 +226,11 @@
+         ASSERT_THAT(
+             converter->convert(source, true, whole, formats, converted),
+             Eq(mga::ProtectedBufferConverter::Outcome::converted));
+-        EXPECT_THAT(static_cast<int>(converted.fence), Eq(fds[1]));
++        EXPECT_THAT(static_cast<int>(converted.fence), Eq(fds[0]));
++        ASSERT_THAT(write(other_end, "x", 1), Eq(1));
+     }
+     // Closed with the result
+-    EXPECT_THAT(fcntl(fds[1], F_GETFD), Eq(-1));
++    EXPECT_THAT(fcntl(fds[0], F_GETFD), Eq(-1));
+ }
+ 
+ TEST_F(ProtectedBufferConverter, the_module_may_leave_a_buffer_as_it_is)
+@@ -338,8 +339,9 @@
+     auto const converter = make_converter();
+     int fds[2];
+     ASSERT_THAT(pipe(fds), Eq(0));
+-    mir::Fd const other_end{fds[0]};
+-    module.result.fence_fd = fds[1];
++    mir::Fd const other_end{fds[1]};
++    module.result.fence_fd = fds[0];
++    ASSERT_THAT(write(other_end, "x", 1), Eq(1));
+     // As a module that blits into the ordinary heap would give
+     protection[23] = mg::DmabufProtection::not_protected;
+     mga::ProtectedBufferConverter::Converted converted;
+@@ -352,7 +354,7 @@
+     EXPECT_THAT(converted.description.planes, IsEmpty());
+     EXPECT_THAT(converted.hold, IsNull());
+     EXPECT_THAT(module.released, ElementsAre(0xc00c1eu));
+-    EXPECT_THAT(fcntl(fds[1], F_GETFD), Eq(-1));
++    EXPECT_THAT(fcntl(fds[0], F_GETFD), Eq(-1));
+ }
+ 
+ TEST_F(ProtectedBufferConverter, one_plane_of_ordinary_memory_is_enough_to_refuse_the_result)
