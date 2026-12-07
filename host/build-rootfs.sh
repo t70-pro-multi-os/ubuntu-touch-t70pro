@@ -104,7 +104,7 @@ out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
 gst_good_version=1.28.2-2ubuntu0.6+t70pro2
-secure_video_blit_version=0.1.0+t70pro5
+secure_video_blit_version=0.1.0+t70pro6
 gst_good_deb="$debs/gstreamer1.0-plugins-good_${gst_good_version}_arm64.deb"
 if [ ! -f "$gst_good_deb" ] ||
     [ "$(dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}' "$gst_good_deb")" != "gstreamer1.0-plugins-good $gst_good_version arm64" ]; then

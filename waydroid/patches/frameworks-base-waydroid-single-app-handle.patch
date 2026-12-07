@@ -1,0 +1,313 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: T70 Waydroid build <build@localhost>
+Date: Mon, 7 Dec 2026 22:41:58 +0900
+Subject: [PATCH] WM Shell: Hide the Waydroid app handle in single-app host
+ windows
+
+The legacy single-window path carries the display composite in a host-decorated app window. Use the dedicated single-app setting for WM Shell handles. Keep freeform headers and apply the existing decoration teardown when the host switches modes. Restore the handle on the existing task when full UI resumes without a task transition.
+---
+ .../android/wm/shell/ShellTaskOrganizer.java  | 10 ++-
+ .../android/wm/shell/common/WaydroidMode.java | 71 +++++++++++++------
+ .../DesktopModeWindowDecorViewModel.java      | 61 +++++++++++++---
+ 3 files changed, 109 insertions(+), 33 deletions(-)
+
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java b/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java
+index 6143a6d..9556987 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java
+@@ -978,9 +978,15 @@ public class ShellTaskOrganizer extends TaskOrganizer {
+     /** Gets running task by taskId. Returns {@code null} if no such task observed. */
+     @Nullable
+     public RunningTaskInfo getRunningTaskInfo(int taskId) {
++        final TaskAppearedInfo info = getTaskAppearedInfo(taskId);
++        return info != null ? info.getTaskInfo() : null;
++    }
++
++    /** Gets the latest task info with its organizer leash. */
++    @Nullable
++    public TaskAppearedInfo getTaskAppearedInfo(int taskId) {
+         synchronized (mLock) {
+-            final TaskAppearedInfo info = mTasks.get(taskId);
+-            return info != null ? info.getTaskInfo() : null;
++            return mTasks.get(taskId);
+         }
+     }
+ 
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/common/WaydroidMode.java b/libs/WindowManager/Shell/src/com/android/wm/shell/common/WaydroidMode.java
+index 294ed5f..a7b7709 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/common/WaydroidMode.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/common/WaydroidMode.java
+@@ -28,8 +28,8 @@ import java.util.ArrayList;
+ import java.util.List;
+ 
+ /**
+- * How the Waydroid host is presenting Android: either the whole UI inside one host window
+- * ("full UI"), or every task in its own host window.
++ * How the Waydroid host presents Android. Full UI and single-app windows both carry the display
++ * composite. Per-app task windows carry only the task's layers.
+  *
+  * <p>A per-app host window is composed from one task's layers, so layers that belong to no task -
+  * the system bars among them - never reach it. Anything sized to the status bar is dead space
+@@ -48,11 +48,14 @@ public final class WaydroidMode {
+      * which is the same thing as full UI.
+      */
+     private static final String SETTING_PER_APP_WINDOWS = "per_app_host_windows";
++    private static final String SETTING_SINGLE_APP_WINDOW = "waydroid_single_app_host_window";
+ 
+     private static final Object sLock = new Object();
+     private static final List<Runnable> sCallbacks = new ArrayList<>();
++    private static final List<Runnable> sDecorationCallbacks = new ArrayList<>();
+     private static ContentResolver sResolver;
+     private static volatile boolean sPerAppWindows;
++    private static volatile boolean sSingleAppWindow;
+ 
+     private WaydroidMode() {}
+ 
+@@ -61,6 +64,11 @@ public final class WaydroidMode {
+         return !sPerAppWindows;
+     }
+ 
++    /** Whether Android's display composite is shown in a host-decorated app window. */
++    public static boolean isSingleAppWindow() {
++        return sSingleAppWindow;
++    }
++
+     /**
+      * Registers {@code callback} for mode changes. It runs on the main thread, and only when the
+      * mode really flips. The host switches modes while apps are running, so callers must re-read
+@@ -68,24 +76,39 @@ public final class WaydroidMode {
+      */
+     public static void addChangeCallback(@NonNull Context context, @NonNull Runnable callback) {
+         synchronized (sLock) {
+-            if (sResolver == null) {
+-                // The application context outlives any display context we may be called with.
+-                final Context appContext = context.getApplicationContext();
+-                sResolver = (appContext != null ? appContext : context).getContentResolver();
+-                sResolver.registerContentObserver(
+-                        Settings.Global.getUriFor(SETTING_PER_APP_WINDOWS), false,
+-                        new ContentObserver(new Handler(Looper.getMainLooper())) {
+-                            @Override
+-                            public void onChange(boolean selfChange) {
+-                                onModeChanged();
+-                            }
+-                        });
+-                sPerAppWindows = readPerAppWindows();
+-            }
++            ensureObserver(context);
+             sCallbacks.add(callback);
+         }
+     }
+ 
++    /** Registers a process-lifetime decoration callback for changes to either setting. */
++    public static void addDecorationChangeCallback(
++            @NonNull Context context, @NonNull Runnable callback) {
++        synchronized (sLock) {
++            ensureObserver(context);
++            sDecorationCallbacks.add(callback);
++        }
++    }
++
++    private static void ensureObserver(Context context) {
++        if (sResolver != null) return;
++        // The application context outlives any display context we may be called with.
++        final Context appContext = context.getApplicationContext();
++        sResolver = (appContext != null ? appContext : context).getContentResolver();
++        final ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
++            @Override
++            public void onChange(boolean selfChange) {
++                onModeChanged();
++            }
++        };
++        sResolver.registerContentObserver(
++                Settings.Global.getUriFor(SETTING_PER_APP_WINDOWS), false, observer);
++        sResolver.registerContentObserver(
++                Settings.Global.getUriFor(SETTING_SINGLE_APP_WINDOW), false, observer);
++        sPerAppWindows = readModeSetting(SETTING_PER_APP_WINDOWS);
++        sSingleAppWindow = readModeSetting(SETTING_SINGLE_APP_WINDOW);
++    }
++
+     /** Unregisters a callback added by {@link #addChangeCallback}. */
+     public static void removeChangeCallback(@NonNull Runnable callback) {
+         synchronized (sLock) {
+@@ -96,19 +119,25 @@ public final class WaydroidMode {
+     private static void onModeChanged() {
+         final List<Runnable> callbacks;
+         synchronized (sLock) {
+-            final boolean perAppWindows = readPerAppWindows();
+-            if (perAppWindows == sPerAppWindows) {
++            final boolean perAppWindows = readModeSetting(SETTING_PER_APP_WINDOWS);
++            final boolean singleAppWindow = readModeSetting(SETTING_SINGLE_APP_WINDOW);
++            final boolean perAppChanged = perAppWindows != sPerAppWindows;
++            if (!perAppChanged && singleAppWindow == sSingleAppWindow) {
+                 return;
+             }
+             sPerAppWindows = perAppWindows;
+-            callbacks = new ArrayList<>(sCallbacks);
++            sSingleAppWindow = singleAppWindow;
++            callbacks = new ArrayList<>(sDecorationCallbacks);
++            if (perAppChanged) {
++                callbacks.addAll(sCallbacks);
++            }
+         }
+         for (int i = 0; i < callbacks.size(); i++) {
+             callbacks.get(i).run();
+         }
+     }
+ 
+-    private static boolean readPerAppWindows() {
+-        return Settings.Global.getInt(sResolver, SETTING_PER_APP_WINDOWS, 0) != 0;
++    private static boolean readModeSetting(String setting) {
++        return Settings.Global.getInt(sResolver, setting, 0) != 0;
+     }
+ }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
+index b326653..e7886c3 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/windowdecor/DesktopModeWindowDecorViewModel.java
+@@ -20,6 +20,7 @@ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW;
++import static android.view.Display.DEFAULT_DISPLAY;
+ import static android.view.MotionEvent.ACTION_CANCEL;
+ import static android.view.MotionEvent.ACTION_MOVE;
+ import static android.view.MotionEvent.ACTION_UP;
+@@ -61,6 +62,7 @@ import android.os.IBinder;
+ import android.os.Looper;
+ import android.os.RemoteException;
+ import android.os.UserHandle;
++import android.util.ArraySet;
+ import android.util.SparseArray;
+ import android.view.Choreographer;
+ import android.view.IWindowManager;
+@@ -75,6 +77,7 @@ import android.view.SurfaceControl.Transaction;
+ import android.view.WindowManager;
+ import android.window.DesktopExperienceFlags;
+ import android.window.DesktopModeFlags;
++import android.window.TaskAppearedInfo;
+ import android.window.TaskSnapshot;
+ import android.window.TaskSnapshotManager;
+ import android.window.WindowContainerTransaction;
+@@ -230,6 +233,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+             new DesktopModeDragEventListener();
+ 
+     private final SparseArray<WindowDecorationWrapper> mWindowDecorByTaskId;
++    private final ArraySet<Integer> mWaydroidSuppressedHandles = new ArraySet<>();
+     private final Function<Integer, WindowDecorationWrapper> mWindowDecorationFinder =
+             new Function<>() {
+                 @Override
+@@ -572,14 +576,11 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+             return Unit.INSTANCE;
+         });
+         mLockTaskChangeListener.addListener(this);
+-        WaydroidMode.addChangeCallback(mContext,
++        WaydroidMode.addDecorationChangeCallback(mContext,
+                 () -> mMainExecutor.execute(this::onWaydroidModeChanged));
+     }
+ 
+-    /**
+-     * Drops decorations that the host's current mode disallows. The opposite direction is picked up
+-     * by the next task change, as only the creation path consults the mode.
+-     */
++    /** Updates decorations when the host changes how it presents an already-running task. */
+     private void onWaydroidModeChanged() {
+         final List<RunningTaskInfo> stale = new ArrayList<>();
+         forAllWindowDecorations(decoration -> {
+@@ -591,6 +592,32 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+         for (int i = 0; i < stale.size(); i++) {
+             destroyWindowDecoration(stale.get(i));
+         }
++        if (WaydroidMode.isFullUi() && !WaydroidMode.isSingleAppWindow()) {
++            restoreWaydroidAppHandles();
++        }
++    }
++
++    private void restoreWaydroidAppHandles() {
++        // Show Full UI can leave the same task in front without a shell transition. Restore the
++        // handle on its organizer leash, which outlives the transition that created the task.
++        for (int i = mWaydroidSuppressedHandles.size() - 1; i >= 0; i--) {
++            final int taskId = mWaydroidSuppressedHandles.valueAt(i);
++            final TaskAppearedInfo task = mTaskOrganizer.getTaskAppearedInfo(taskId);
++            if (task == null) {
++                mWaydroidSuppressedHandles.removeAt(i);
++                continue;
++            }
++            final RunningTaskInfo taskInfo = task.getTaskInfo();
++            final SurfaceControl leash = task.getLeash();
++            if (!taskInfo.isVisible || !taskInfo.isVisibleRequested
++                    || leash == null || !leash.isValid() || !shouldShowWindowDecor(taskInfo)) {
++                continue;
++            }
++            try (Transaction t = mTransactionFactory.get()) {
++                createWindowDecoration(taskInfo, leash, t, t, /* inSyncWithTransition= */ false);
++                t.apply();
++            }
++        }
+     }
+ 
+     @Override
+@@ -621,7 +648,8 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+             SurfaceControl.Transaction startT,
+             SurfaceControl.Transaction finishT) {
+         if (!shouldShowWindowDecor(taskInfo)) return false;
+-        createWindowDecoration(taskInfo, taskSurface, startT, finishT);
++        createWindowDecoration(taskInfo, taskSurface, startT, finishT,
++                /* inSyncWithTransition= */ true);
+         return true;
+     }
+ 
+@@ -660,6 +688,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+             // in transitions, such as when a non-visible task is closed. See b/296921167.
+             // Destroy the decoration here in case the lack of transition missed it.
+             destroyWindowDecoration(taskInfo);
++            mWaydroidSuppressedHandles.remove(taskInfo.taskId);
+         }
+     }
+ 
+@@ -678,7 +707,8 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+         }
+ 
+         if (decoration == null) {
+-            createWindowDecoration(taskInfo, taskSurface, startT, finishT);
++            createWindowDecoration(taskInfo, taskSurface, startT, finishT,
++                    /* inSyncWithTransition= */ true);
+             initializeTiling(taskInfo);
+         } else {
+             decoration.relayout(taskInfo, startT, finishT, false /* applyStartTransactionOnDraw */,
+@@ -1691,14 +1721,25 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+     }
+ 
+     private boolean shouldShowWindowDecor(RunningTaskInfo taskInfo) {
+-        return mAppHandleAndHeaderVisibilityHelper.shouldShowAppHandleOrHeader(taskInfo);
++        if (!mAppHandleAndHeaderVisibilityHelper.shouldShowAppHandleOrHeader(taskInfo)) {
++            return false;
++        }
++        if (WaydroidMode.isSingleAppWindow() && taskInfo.displayId == DEFAULT_DISPLAY
++                && !taskInfo.isFreeform()) {
++            // The display is already framed by the host. Suppress only Android's app handle.
++            mWaydroidSuppressedHandles.add(taskInfo.taskId);
++            return false;
++        }
++        return true;
+     }
+ 
+     private void createWindowDecoration(
+             ActivityManager.RunningTaskInfo taskInfo,
+             SurfaceControl taskSurface,
+             SurfaceControl.Transaction startT,
+-            SurfaceControl.Transaction finishT) {
++            SurfaceControl.Transaction finishT,
++            boolean inSyncWithTransition) {
++        mWaydroidSuppressedHandles.remove(taskInfo.taskId);
+         final WindowDecorationWrapper oldDecoration = mWindowDecorByTaskId.get(taskInfo.taskId);
+         if (oldDecoration != null) {
+             // close the old decoration if it exists to avoid two window decorations being added
+@@ -1815,7 +1856,7 @@ public class DesktopModeWindowDecorViewModel implements WindowDecorViewModel,
+                 false /* applyStartTransactionOnDraw */, false /* shouldSetTaskPositionAndCrop */,
+                 mFocusTransitionObserver.hasGlobalFocus(taskInfo),
+                 mGestureExclusionTracker.getExclusionRegion(taskInfo.displayId),
+-                /* inSyncWithTransition= */ true, taskSurface);
++                inSyncWithTransition, taskSurface);
+         if (!DesktopModeFlags.ENABLE_HANDLE_INPUT_FIX.isTrue()) {
+             incrementEventReceiverTasks(taskInfo.displayId);
+         }

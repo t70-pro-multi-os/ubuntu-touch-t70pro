@@ -1,0 +1,38 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] atomic-kms: load the protected converter before composing frames
+
+The secure blit module queues its Binder service discovery on the GLib
+main context. Load it at display setup to give the main loop a chance to
+dispatch discovery before a protected frame arrives on the render thread.
+Loading stays optional and converters still decide how to resolve their
+own service.
+
+--- a/src/platforms/atomic-kms/server/kms/platform.cpp
++++ b/src/platforms/atomic-kms/server/kms/platform.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include "platform.h"
+ #include "display.h"
++#include "protected_buffer_converter.h"
+ #include <mir/console_services.h>
+ #include <mir/emergency_cleanup_registry.h>
+ #include <mir/graphics/platform.h>
+@@ -130,13 +131,17 @@ auto gbm_device_from_provider(std::shared_ptr<mg::GBMDisplayProvider> const& provid
+ mir::UniqueModulePtr<mg::Display> mga::Platform::create_display(
+     std::shared_ptr<DisplayConfigurationPolicy> const& initial_conf_policy, std::shared_ptr<GLConfig> const&)
+ {
+-    return make_module_ptr<mga::Display>(
++    auto display = make_module_ptr<mga::Display>(
+         drm_fd,
+         gbm_device_from_provider(gbm_display_provider),
+         bypass_option_,
+         initial_conf_policy,
+         listener,
+         gbm_quirks);
++    // Allow the optional converter to prepare before the first composition
++    // callback waits on the graphics thread.
++    (void)ProtectedBufferConverter::instance();
++    return display;
+ }
+ 
+ auto mga::Platform::maybe_create_provider(DisplayProvider::Tag const& type_tag)
