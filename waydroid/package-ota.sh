@@ -27,6 +27,7 @@
 # prints. Nothing is uploaded.
 # Release channels require T70_WAYDROID_PLATFORM_SIGNER_SHA256. Use
 # --development to package an image for testing without an approved signer.
+# For a paired release, use the images and SHA256SUMS from the signed exporter.
 #
 # HALIUM_16 is what UBports' Waydroid reports for the T70's vendor (no
 # ro.vndk.version; ro.vendor.build.version.sdk 36, patch 0008). MAINLINE is
@@ -36,6 +37,7 @@
 # the kernel's GPU driver). Without vendor-mesa.img that file points at the
 # host-graphics image, as before.
 set -euo pipefail
+export LC_ALL=C
 development=0
 if [[ ${1:-} == --development ]]; then
     development=1
@@ -79,8 +81,34 @@ system_time=$(prop ro.system.build.date.utc <<< "$system_prop")
 vendor_time=$(prop ro.vendor.build.date.utc <<< "$vendor_prop")
 mesa_time=
 if [ -n "$mesa" ]; then
-    mesa_time=$(debugfs -R "cat /build.prop" "$mesa" 2>/dev/null | prop ro.vendor.build.date.utc)
+    mesa_prop=$(debugfs -R "cat /build.prop" "$mesa" 2>/dev/null)
+    mesa_time=$(prop ro.vendor.build.date.utc <<< "$mesa_prop")
     [ -n "$mesa_time" ] || { echo "could not read the build date of $mesa" >&2; exit 1; }
+fi
+if [[ $development == 0 ]]; then
+    source "$here/release-build-props.sh"
+    require_release_build() {
+        if ! verify_waydroid_release_build "$2" "$3"; then
+            printf 'Expected an Android user release-keys build in %s\n' "$1" >&2
+            exit 1
+        fi
+    }
+    require_release_build system.img system "$system_prop"
+    require_release_build vendor.img vendor "$vendor_prop"
+    if [[ -n $mesa ]]; then
+        require_release_build vendor-mesa.img vendor "$mesa_prop"
+    fi
+    if [[ -n $mesa || -e $images/SHA256SUMS || -L $images/SHA256SUMS ]]; then
+        image_names=(./system.img)
+        [[ -z $mesa ]] || image_names+=(./vendor-mesa.img)
+        image_names+=(./vendor.img)
+        if [[ ! -r $images/SHA256SUMS ]] ||
+            ! (cd "$images" && sha256sum "${image_names[@]}") | \
+                cmp -s - "$images/SHA256SUMS"; then
+            echo 'Release images must match SHA256SUMS from export-signed-images.sh.' >&2
+            exit 1
+        fi
+    fi
 fi
 version=$(prop ro.lineage.build.version <<< "$product_prop")
 [ -n "$version" ] || version=$(prop ro.system.build.version.release <<< "$system_prop")

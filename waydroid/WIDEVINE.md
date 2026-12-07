@@ -145,10 +145,12 @@ extracting its system image. [AOSP release signing](https://source.android.com/d
 
 With the Waydroid product checkout prepared by `build-images.sh`, build its
 target-files and matching OTA tools using Android's `user` build variant.
+Use Android's `OUT_DIR` to keep these build outputs in a dedicated directory
+while using the existing source checkout.
 [Android build variants](https://source.android.com/docs/setup/build/building)
 
 ```sh
-T70_WAYDROID_BUILD_VARIANT=user T70_WAYDROID_GRAPHICS=host \
+OUT_DIR=/path/to/waydroid-out T70_WAYDROID_BUILD_VARIANT=user T70_WAYDROID_GRAPHICS=host \
   waydroid/build-images.sh m target-files-package otatools-package dist
 ```
 
@@ -167,9 +169,12 @@ waydroid/export-signed-images.sh signed-host-target_files.zip "$platform_sha" ./
 
 For a paired build, append `signed-mesa-target_files.zip` to the export command.
 The export expands Android sparse images when needed, checks the system APK
-signature, and requires an identical signed `system.img` across the host and
-Mesa target-files before writing `vendor-mesa.img`. It writes a hash manifest
-into the new output directory.
+signature, and reads the build properties from the EROFS system image and ext4
+vendor images. Each image must report the Android `user` variant and
+`release-keys` build tags without development tags. The paired export requires
+an identical expanded signed `system.img` across the host and Mesa target-files
+before writing `vendor-mesa.img`. It writes `SHA256SUMS` into the new output
+directory.
 
 Release OTA channels require the approved **public certificate** fingerprint:
 
@@ -180,11 +185,16 @@ waydroid/package-ota.sh /path/to/signed/images https://updates.example.org ./out
 
 The packager verifies the APK signature in `system.img` with Android SDK
 `apksigner`, rejects known AOSP development certificates and checks the actual
-signer against the approved fingerprint. Set `APKSIGNER` to the SDK tool's
-path when it is outside `PATH`. Use `--development` for a test OTA without an
-approved platform signer. The Ubuntu Touch rootfs recovery ZIP updates the
-host system and leaves the Waydroid system image on its persistent data path.
-Use the signed Waydroid channel to replace that image.
+signer against the approved fingerprint. It checks the build properties of every
+release image. For a paired channel, keep the three images and `SHA256SUMS`
+together from the same trusted signed export. The packager checks their hashes
+to catch mixed files before replacing the channel directory. `SHA256SUMS`
+provides file consistency, while the APK check verifies the platform signer.
+Set `APKSIGNER` to the SDK tool's path when it is outside `PATH`. Use
+`--development` for a test OTA without an approved platform signer. The Ubuntu
+Touch rootfs recovery ZIP updates the host system and leaves the Waydroid system
+image on its persistent data path. Use the signed Waydroid channel to replace
+that image.
 
 The HWC window and task-scene paths keep submitted protected buffers alive
 until Wayland releases them. Task-scene frames have independent release

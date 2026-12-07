@@ -14,6 +14,7 @@ expected=$2
 output=$(realpath -m -- "$3")
 mesa_archive=${4:-}
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+source "$here/release-build-props.sh"
 [[ ! -e $output && ! -L $output && -d $(dirname -- "$output") ]] || fail 'the output directory must be new, with an existing parent'
 
 scratch=$(mktemp -d "$(dirname -- "$output")/.t70-signed-images.XXXXXXXX")
@@ -49,13 +50,20 @@ PY
 
 verify_vendor() {
     local properties
-    properties=$(debugfs -R 'cat /build.prop' "$1" 2>/dev/null)
+    properties=$(debugfs -R 'cat /build.prop' "$1" 2>/dev/null) \
+        || fail "could not read vendor /build.prop: $1"
     grep -Eq '^ro.vendor.build.date.utc=[0-9]+$' <<< "$properties" \
         || fail "expected a Waydroid ext4 vendor image with build metadata: $1"
+    verify_waydroid_release_build vendor "$properties" \
+        || fail "expected an Android user release-keys build in ${1##*/}"
 }
 
 extract_image "$host_archive" system.img "$scratch/images/system.img"
 "$here/verify-platform-signer.sh" "$scratch/images/system.img" "$expected"
+system_prop=$(dump.erofs --cat --path=/system/build.prop "$scratch/images/system.img") \
+    || fail 'could not read system /system/build.prop'
+verify_waydroid_release_build system "$system_prop" \
+    || fail 'expected an Android user release-keys build in system.img'
 extract_image "$host_archive" vendor.img "$scratch/images/vendor.img"
 verify_vendor "$scratch/images/vendor.img"
 if [[ -n $mesa_archive ]]; then

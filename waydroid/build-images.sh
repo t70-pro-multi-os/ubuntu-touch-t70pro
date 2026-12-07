@@ -18,7 +18,7 @@
 # (native builds on an arm64 host, Rosetta-free); the build log of Waydroid's
 # patch step and the tree's pinned manifest from before the first sync are
 # kept in T70_WAYDROID_STATE (default ~). The images end up in
-# out/target/product/waydroid_arm64_only (system.img, vendor.img).
+# ${OUT_DIR:-out}/target/product/waydroid_arm64_only (system.img, vendor.img).
 # vendor/securevideoblit, which host/build-halium.sh keeps in the tree for the
 # Halium GSI outside every manifest, stays where it is in the Waydroid layout
 # and is not part of these images: Soong does not read it (.find-ignore).
@@ -180,7 +180,7 @@
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 patches="$here/patches"
-tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
+tree=$(realpath -- "${T70_HALIUM_TREE:-$HOME/halium-16}")
 state="${T70_WAYDROID_STATE:-$HOME}"
 graphics="${T70_WAYDROID_GRAPHICS:-host}"
 vendor_only="${T70_WAYDROID_VENDOR_ONLY:-0}"
@@ -253,9 +253,9 @@ build_env() {
 # gets its own, built from the tree's Mesa, in path/linux-arm64.
 mesa_tools_arm64() {
     [ "$(uname -m)" = aarch64 ] || return 0
-    "$here/mesa-host-tools.sh" external/mesa3d out/mesa-tools-arm64
+    "$here/mesa-host-tools.sh" external/mesa3d "$out_dir/mesa-tools-arm64"
     for t in $mesa_tools; do
-        ln -sfn "$tree/out/mesa-tools-arm64/bin/$t" prebuilts/build-tools/path/linux-arm64/$t
+        ln -sfn "$out_dir/mesa-tools-arm64/bin/$t" "prebuilts/build-tools/path/linux-arm64/$t"
     done
 }
 # The images T70_WAYDROID_GRAPHICS asks for, from the tree as it is.
@@ -263,7 +263,7 @@ build_images() {
     # build_env reads envsetup.sh again, now with the arm64 host port back in
     # build/make: the functions read before (for apply-waydroid-patches) run
     # the x86 tools.
-    o=out/target/product/$product
+    o="$out_dir/target/product/$product"
     # vendor <false|true> <targets>: one vendor image, without Mesa or with it
     vendor() {
         build_env "$1"
@@ -298,6 +298,11 @@ build_images() {
     fi
 }
 cd "$tree"
+# Follow Soong's standard output controls. Relative paths are based on the
+# Android checkout so the script and Soong see the same target directory.
+out_dir=${OUT_DIR:-${OUT_DIR_COMMON_BASE:+$OUT_DIR_COMMON_BASE/${PWD##*/}}}
+export OUT_DIR=${out_dir:-out}
+out_dir=$(realpath -m -- "$OUT_DIR")
 # host/build-halium.sh hides vendor/securevideoblit from Soong when it ends;
 # the same here, for a run of it that was killed before it could.
 [ ! -d vendor/securevideoblit ] || : > vendor/securevideoblit/.find-ignore

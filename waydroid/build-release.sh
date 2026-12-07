@@ -45,9 +45,20 @@ if [[ -z $development && -z $signer ]]; then
     echo 'WAYDROID-END failed: release OTA requires T70_WAYDROID_PLATFORM_SIGNER_SHA256. Use --development for a test image.' >&2
     exit 1
 fi
+if [[ -z $development ]]; then
+    export T70_WAYDROID_BUILD_VARIANT=${T70_WAYDROID_BUILD_VARIANT:-user}
+    if [[ $T70_WAYDROID_BUILD_VARIANT != user ]]; then
+        echo 'WAYDROID-END failed: release OTA requires the Android user build variant.' >&2
+        exit 1
+    fi
+fi
 tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
 product=waydroid_arm64_only
 cd "$here"
+tree=$(realpath -- "$tree") || exit 1
+export T70_HALIUM_TREE=$tree
+out_dir=${OUT_DIR:-${OUT_DIR_COMMON_BASE:+$OUT_DIR_COMMON_BASE/${tree##*/}}}
+export OUT_DIR=${out_dir:-out}
 step() { echo "== $* $(date)"; df -h / | tail -1; }
 result=ok
 step "port $(git log --oneline -1), $type"
@@ -56,7 +67,7 @@ if ! waydroid/build-images.sh sync; then
 elif ! waydroid/build-images.sh build; then
     result="failed: build"
 else
-    o="$tree/out/target/product/$product"
+    o=$(cd -- "$tree" && realpath -m -- "$OUT_DIR/target/product/$product")
     # The images this run built go next to the ones <images dir> keeps from
     # an earlier run (system.img with --vendor-only or --graphics mesa,
     # vendor.img with --graphics mesa, vendor-mesa.img with --graphics host).
