@@ -661,6 +661,7 @@ for p in "${packages[@]}"; do
             build ayatana-indicator-bluetooth ;;
         libertine)
             fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
+            git -C "$work/libertine" apply "$here"/patches/libertine/*.patch
             # nocheck: upstream's test_libertine_container_manager does not
             # pass on 26.04 (Python 3.14), with or without the patch.
             build libertine nocheck ;;
@@ -720,6 +721,7 @@ for p in "${packages[@]}"; do
             build ofono-apndb-plugin ;;
         lomiri-appimage)
             fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" lomiri-appimage "$work/lomiri-appimage"
+            git -C "$work/lomiri-appimage" apply "$here"/patches/lomiri-appimage/*.patch
             build lomiri-appimage ;;
         filemanager)
             fetch lomiri-filemanager-app "$filemanager_url" "$filemanager_rev" "$work/filemanager"

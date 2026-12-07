@@ -1,0 +1,83 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] Select PanVK for Chromium AppImages in mode K
+
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,10 @@
++lomiri-appimage (0.7+t70pro1) unstable; urgency=medium
++
++  * Select ANGLE on Vulkan in K mode when the PanVK manifest is available.
++    Keep explicit app arguments and user configuration in control.
++
++ -- Codex <codex@localhost>  Mon, 07 Dec 2026 01:47:00 +0000
++
+ lomiri-appimage (0.7) unstable; urgency=medium
+ 
+   * Per-app settings kept under an earlier version's app id (the same <id>
+--- a/etc/lomiri-appimage/chromium-gpu
++++ b/etc/lomiri-appimage/chromium-gpu
+@@ -1,7 +1,8 @@
+ # How Chromium-based AppImages (Electron apps) started from the app list
+ # draw (lomiri-appimage-run). The first non-comment word counts:
++#   auto          ANGLE on Vulkan in K mode when PanVK is available
+ #   default       Chromium's own choice (SwiftShader on the CPU here)
+ #   angle-vulkan  ANGLE on Vulkan: the GPU through its Vulkan driver;
+ #                 Chromium falls back to SwiftShader when it cannot start
+ # ~/.config/lomiri-appimage/chromium-gpu, if present, is used instead of this file.
+-default
++auto
+--- a/usr/bin/lomiri-appimage-run
++++ b/usr/bin/lomiri-appimage-run
+@@ -16,10 +16,9 @@
+ # it draws with SwiftShader on the CPU. ANGLE on Vulkan reaches the GPU
+ # through its Vulkan driver without that GL state. It is used when
+ # /etc/lomiri-appimage/chromium-gpu (or ~/.config/lomiri-appimage/chromium-gpu, which wins)
+-# says "angle-vulkan"; "default" or no file leaves
+-# Chromium's own choice. When ANGLE's Vulkan backend cannot start, Chromium
+-# falls back to SwiftShader by itself. Arguments that already pick a GL or
+-# ANGLE backend are left alone.
++# says "angle-vulkan". "auto" selects ANGLE on Vulkan in graphics mode K
++# when the PanVK manifest is available. "default" leaves Chromium's own
++# choice. Explicit GPU arguments take precedence over both settings.
+ #
+ # Qt: an AppImage brings its own Qt, without Ubuntu Touch's Suru style, the
+ # Lomiri platform theme or the Maliit input plugin, while Lomiri hands every
+@@ -56,15 +55,33 @@
+     gpu=default
+     for f in "${XDG_CONFIG_HOME:-$HOME/.config}/lomiri-appimage/chromium-gpu" /etc/lomiri-appimage/chromium-gpu; do
+         if [ -r "$f" ]; then
+-            gpu=$(sed -n '/^[[:space:]]*[^#[:space:]]/{s/[[:space:]]//g;p;q}' "$f")
++            gpu=$(sed -n '/^[[:space:]]*[^#[:space:]]/{s/[[:space:]]//g;p;q;}' "$f")
+             break
+         fi
+     done
++    for arg do
++        case "$arg" in
++            --) break ;;
++            --use-angle|--use-angle=*|--use-gl|--use-gl=*|--disable-gpu|--disable-gpu=*)
++                gpu=default
++                break ;;
++            --enable-features|--enable-features=*|--disable-features|--disable-features=*)
++                [ "$gpu" != auto ] || gpu=default ;;
++        esac
++    done
++    if [ "$gpu" = auto ] &&
++        [ -x /usr/libexec/t70pro/gfx-mode ] &&
++        /usr/libexec/t70pro/gfx-mode is kms &&
++        [ -x /usr/libexec/t70pro/mesa-runtime ] &&
++        manifest=$(/usr/libexec/t70pro/mesa-runtime vulkan)
++    then
++        gpu=angle-vulkan
++        if [ -z "${VK_DRIVER_FILES:-}${VK_ICD_FILENAMES:-}${VK_ADD_DRIVER_FILES:-}" ]; then
++            export VK_DRIVER_FILES="$manifest" VK_ICD_FILENAMES="$manifest"
++        fi
++    fi
+     if [ "$gpu" = angle-vulkan ]; then
+-        case " $* " in
+-            *" --use-angle="*|*" --use-gl="*|*" --disable-gpu "*) ;;
+-            *) set -- --use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan "$@" ;;
+-        esac
++        set -- --use-angle=vulkan --enable-features=Vulkan,VulkanFromANGLE,DefaultANGLEVulkan "$@"
+     fi
+ fi
+ exec "$file" "$@"

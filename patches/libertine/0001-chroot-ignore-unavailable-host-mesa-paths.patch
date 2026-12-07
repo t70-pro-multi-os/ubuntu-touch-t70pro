@@ -1,0 +1,51 @@
+--- a/python/libertine/ChrootContainer.py
++++ b/python/libertine/ChrootContainer.py
+@@ -59,11 +59,32 @@
+ 
+ def container_environ(root_path, environ):
+     """
+-    A copy of environ for a process in the container rooted at root_path,
+-    with LD_PRELOAD keeping only the libraries the container has: the dynamic
+-    loader prints an error for every missing one, in every process.
++    A copy of environ with host loader paths that are absent from the container
++    removed. Keep container-local overrides and the existing preload filter.
+     """
+     environ = dict(environ)
++    mesa = '/opt/t70-mesa-integration4'
++    panvk = f'{mesa}/share/vulkan/icd.d/panfrost_icd.aarch64.json'
++    host_mesa_paths = {
++        'LD_LIBRARY_PATH': f'{mesa}/lib/aarch64-linux-gnu',
++        '__EGL_VENDOR_LIBRARY_FILENAMES': f'{mesa}/share/glvnd/egl_vendor.d/50_mesa.json',
++        'VK_DRIVER_FILES': panvk,
++        'VK_ICD_FILENAMES': panvk,
++    }
++    # Lomiri's K session selects private Mesa on the host. When that package
++    # is absent from this root, let EGL and Vulkan discover the guest drivers.
++    for name, host_path in host_mesa_paths.items():
++        if name not in environ:
++            continue
++        paths = environ[name].split(':')
++        if host_path not in paths or os.path.lexists(os.path.join(root_path, host_path.lstrip('/'))):
++            continue
++        paths = [path for path in paths if path != host_path]
++        if paths:
++            environ[name] = ':'.join(paths)
++        else:
++            del environ[name]
++
+     preload = environ.get('LD_PRELOAD')
+     if preload is None:
+         return environ
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,10 @@
++libertine (1.7.2+ubports+t70pro7) unstable; urgency=medium
++
++  * Let chroot apps discover their local Mesa when the host's private Mesa
++    paths are absent from the container.
++
++ -- t70 build <build@localhost>  Mon, 07 Dec 2026 10:50:00 +0900
++
+ libertine (1.7.2+ubports+t70pro6) unstable; urgency=medium
+ 
+   * New containers get libegl1 and libegl-mesa0: RustDesk crashed in a
