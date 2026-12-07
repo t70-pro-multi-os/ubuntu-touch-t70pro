@@ -20,6 +20,8 @@
 # patch step and the tree's pinned manifest from before the first sync are
 # kept in T70_WAYDROID_STATE (default ~). The images end up in
 # ${OUT_DIR:-out}/target/product/waydroid_arm64_only (system.img, vendor.img).
+# T70_WAYDROID_SOURCE_MIRROR can supply local bare repositories named by
+# project, such as t70-pro-multi-os/mesa.git, for the pinned dependencies.
 # vendor/securevideoblit, which host/build-halium.sh keeps in the tree for the
 # Halium GSI outside every manifest, stays where it is in the Waydroid layout
 # and is not part of these images: Soong does not read it (.find-ignore).
@@ -193,6 +195,8 @@ wd_rev=3258696f1c06ad9d304220ad977f6f4331d65cfa
 # Bases for the tested composer and device patch series.
 wd_hardware_rev=2341e5769885920412526c0fb4d9885912842308
 wd_device_rev=3d278f51c57b7369dd273c4908538c2fce4a0305
+wd_vndk_rev=abe57d2399e143ca59692d2ca47f1e26d6e9802d
+wd_rust_rev=a0fe673b5f877fb0caff27afc014ed89a010cb0d
 # t70-pro-multi-os/mesa, branch panvk-v9-android
 mesa_rev=09eebfba61ce6880bbe365851e4c82e15a4ceb9d
 mesa_tools="mesa_clc vtn_bindgen2 panfrost_compile"
@@ -336,11 +340,13 @@ sync)
     for f in 00-remotes.xml 01-removes.xml 02-waydroid.xml; do curl -fsSL "$raw/$f" -o "$tmp/$f"; done
     # The Halium manifest has no TvSettings to remove. Pin the projects
     # carrying our patches and take Mesa from the T70 fork.
-    python3 - "$tmp" "$lm" "$wd_rev" "$mesa_rev" "$wd_hardware_rev" "$wd_device_rev" <<'PY'
+    python3 - "$tmp" "$lm" "$wd_rev" "$mesa_rev" "$wd_hardware_rev" "$wd_device_rev" \
+        "$wd_vndk_rev" "$wd_rust_rev" "${T70_WAYDROID_SOURCE_MIRROR:-}" <<'PY'
 import sys, re
 from pathlib import Path
+from xml.etree import ElementTree as ET
 d, out = map(Path, sys.argv[1:3])
-rev, mesa_rev, hw_rev, device_rev = sys.argv[3:]
+rev, mesa_rev, hw_rev, device_rev, vndk_rev, rust_rev, source_mirror = sys.argv[3:]
 body = []
 for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
     t = (d / f).read_text()
@@ -349,21 +355,43 @@ for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
     # The Halium manifest has its own "gitlab" remote; Waydroid's projects use only "ghub".
     t = re.sub(r"\s*<remote name=\"gitlab\"[^>]*/>", "", t)
     body.append(t.strip())
-x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<manifest>\n" + "\n".join(body) + "\n</manifest>\n"
-for project, revision, depth in (
-    ("android_vendor_waydroid", rev, ""),
-    ("android_hardware_waydroid", hw_rev, ' clone-depth="1"'),
-    ("android_device_waydroid_waydroid", device_rev, ' clone-depth="1"'),
+manifest = ET.fromstring("<manifest>\n" + "\n".join(body) + "\n</manifest>")
+mirror = Path(source_mirror).resolve(strict=True) if source_mirror else None
+if mirror:
+    if not mirror.is_dir():
+        raise ValueError(f"Expected a local Git mirror directory: {mirror}")
+    manifest.insert(0, ET.Element("remote", name="t70-local-source", fetch=mirror.as_uri() + "/"))
+
+def source_remote(project):
+    if mirror and (mirror / (project + ".git")).is_dir():
+        return "t70-local-source"
+    return "ghub"
+
+def get_project(name, branch):
+    entries = manifest.findall(f"./project[@name='{name}']")
+    if len(entries) != 1 or entries[0].get("revision") != f"refs/heads/{branch}":
+        raise ValueError(f"Unexpected manifest entry for {name}")
+    return entries[0]
+
+for name, branch, revision in (
+    ("waydroid/android_vendor_waydroid", "dev/lineage-23.2", rev),
+    ("waydroid/android_hardware_waydroid", "dev/lineage-23.2", hw_rev),
+    ("waydroid/android_device_waydroid_waydroid", "dev/lineage-23.2", device_rev),
+    ("waydroid/android_prebuilts_vndk_v34", "dev/lineage-23.2", vndk_rev),
+    ("WayDroid-ATV/android_external_rust_android-crates-io", "android16-qpr2-release", rust_rev),
 ):
-    prefix = f'name="waydroid/{project}" remote="ghub"'
-    old = f'{prefix} clone-depth="1" revision="refs/heads/dev/lineage-23.2"'
-    if x.count(old) != 1:
-        raise ValueError(f"Unexpected manifest entry for {project}")
-    x = x.replace(old, f'{prefix}{depth} revision="{revision}"')
-mesa = 'path="external/mesa3d" name="WayDroid-ATV/android_external_mesa3d" remote="ghub" clone-depth="1" revision="refs/heads/lineage-18.1"'
-assert x.count(mesa) == 1, "Waydroid's manifest names another Mesa project"
-x = x.replace(mesa, 'path="external/mesa3d" name="t70-pro-multi-os/mesa" remote="ghub" clone-depth="1" revision="' + mesa_rev + '"')
-out.write_text(x)
+    project = get_project(name, branch)
+    project.set("remote", source_remote(name))
+    project.set("revision", revision)
+    if name == "waydroid/android_vendor_waydroid":
+        project.attrib.pop("clone-depth", None)
+mesa = get_project("WayDroid-ATV/android_external_mesa3d", "lineage-18.1")
+assert mesa.get("path") == "external/mesa3d", "Unexpected Waydroid Mesa path"
+mesa.set("name", "t70-pro-multi-os/mesa")
+mesa.set("remote", source_remote("t70-pro-multi-os/mesa"))
+mesa.set("revision", mesa_rev)
+ET.indent(manifest, space="  ")
+ET.ElementTree(manifest).write(out, encoding="utf-8", xml_declaration=True)
 PY
     rm -rf "$tmp"
     # Halium comments out the apps, providers, services and tests it does not
