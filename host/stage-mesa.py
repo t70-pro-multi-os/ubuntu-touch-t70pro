@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import struct
 import subprocess
 import sys
@@ -60,7 +61,7 @@ def runtime_layout(build):
         libraries += [dri_dir / "panfrost_dri.so", dri_dir / "zink_dri.so"]
     if options.get("glx") == "dri":
         libraries.append(libdir / ("libGLX_mesa.so.0" if egl_manifest else "libGL.so.1"))
-    return libdir, icd_dir / icd_name, egl_manifest, libraries
+    return prefix, libdir, icd_dir / icd_name, egl_manifest, libraries
 
 
 def staged_path(stage, path):
@@ -99,6 +100,7 @@ def check_manifest(stage, libdir, manifest, library_name):
     else:
         library = libdir / link
     check_library(stage, library)
+    return library.resolve()
 
 
 def check_stage(stage, libdir, vulkan_manifest, egl_manifest, libraries):
@@ -120,10 +122,65 @@ def check_stage(stage, libdir, vulkan_manifest, egl_manifest, libraries):
         check_library(stage, path)
 
 
-def stage_mesa(build, destination):
+def rewrite_manifest(manifest, library_path):
+    document = read_json(manifest)
+    document["ICD"]["library_path"] = library_path
+    manifest.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
+def make_relocatable(stage, prefix, libdir, vulkan_manifest, egl_manifest, libraries):
+    # Use the conventional manifest and backend locations selected by mesa-run.
+    if vulkan_manifest.parent != prefix / "share/vulkan/icd.d":
+        raise ValueError("relocatable Mesa requires the Vulkan manifest under <prefix>/share/vulkan/icd.d")
+    if egl_manifest is not None and egl_manifest != prefix / "share/glvnd/egl_vendor.d/50_mesa.json":
+        raise ValueError("relocatable Mesa requires the EGL manifest under <prefix>/share/glvnd/egl_vendor.d")
+    if libdir == prefix or not libdir.is_relative_to(prefix):
+        raise ValueError("relocatable Mesa requires its libraries in a directory under the prefix")
+    if any(path.name.endswith("_dri.so") and path.parent != libdir / "dri" for path in libraries):
+        raise ValueError("relocatable Mesa requires DRI drivers in <libdir>/dri")
+    if egl_manifest is None:
+        for library in libraries:
+            if library.name.startswith("libEGL") and library.name != "libEGL.so.1":
+                raise ValueError("relocatable standalone EGL requires libEGL.so.1")
+            if library.name.startswith("libGLESv2") and library.name != "libGLESv2.so.2":
+                raise ValueError("relocatable standalone GLES requires libGLESv2.so.2")
+
+    installed_prefix = staged_path(stage, prefix)
+    for path in installed_prefix.rglob("*"):
+        if not path.is_symlink():
+            continue
+        target = path.resolve()
+        if not target.is_relative_to(installed_prefix):
+            raise ValueError(f"relocatable symlink exits the prefix: {path.relative_to(stage)}")
+        if Path(os.readlink(path)).is_absolute():
+            path.unlink()
+            path.symlink_to(os.path.relpath(target, path.parent))
+
+    libroot = staged_path(stage, libdir)
+    vk_path = staged_path(stage, vulkan_manifest)
+    vk_library = libroot / "libvulkan_panfrost.so"
+    if check_manifest(stage, libroot, vk_path, vk_library.name) != vk_library.resolve():
+        raise ValueError("relocatable Mesa needs PanVK in its configured library directory")
+    rewrite_manifest(vk_path, os.path.relpath(vk_library, vk_path.parent))
+    if egl_manifest is not None:
+        egl_path = staged_path(stage, egl_manifest)
+        egl_library = libroot / "libEGL_mesa.so.0"
+        if check_manifest(stage, libroot, egl_path, egl_library.name) != egl_library.resolve():
+            raise ValueError("relocatable Mesa needs GLVND EGL in its configured library directory")
+        rewrite_manifest(egl_path, egl_library.name)
+
+    launcher = installed_prefix / "bin/mesa-run"
+    launcher.parent.mkdir(exist_ok=True)
+    if os.path.lexists(launcher):
+        raise ValueError("Mesa installation already contains bin/mesa-run")
+    shutil.copyfile(Path(__file__).with_name("mesa-run"), launcher)
+    launcher.chmod(0o755)
+
+
+def stage_mesa(build, destination, relocatable=False):
     if os.path.lexists(destination):
         raise ValueError(f"destination already exists: {destination}")
-    layout = runtime_layout(build)
+    prefix, *layout = runtime_layout(build)
     # Publish only after both Meson install and validation succeed.
     with tempfile.TemporaryDirectory(prefix=".mesa-stage-", dir=destination.parent) as work:
         stage = Path(work) / "root"
@@ -131,6 +188,9 @@ def stage_mesa(build, destination):
         subprocess.run(["meson", "install", "-C", str(build), "--no-rebuild", "--destdir",
                         str(stage), "--skip-subprojects=*"], check=True)
         check_stage(stage, *layout)
+        if relocatable:
+            make_relocatable(stage, prefix, *layout)
+            check_stage(stage, *layout)
         destination.mkdir()
         try:
             stage.rename(destination)
@@ -143,11 +203,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("builddir", type=Path, help="completed Mesa Meson build directory")
     parser.add_argument("destdir", type=Path, help="new staging directory, below an existing directory")
+    parser.add_argument("--relocatable", action="store_true",
+                        help="make the installed prefix usable from other paths and include mesa-run")
     args = parser.parse_args()
     try:
         # Resolve the parent without following any symlink at the destination.
         destination = args.destdir.parent.resolve() / args.destdir.name
-        stage_mesa(args.builddir.resolve(), destination)
+        stage_mesa(args.builddir.resolve(), destination, relocatable=args.relocatable)
     except (KeyError, OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"stage-mesa: {error}")
     print(f"Mesa staged in {destination}")

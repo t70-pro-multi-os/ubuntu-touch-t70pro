@@ -20,10 +20,14 @@ def install_fixture(build, stage):
     libdir = prefix / options["libdir"]
     datadir = prefix / options["datadir"]
     icd_dir = options["vulkan-icd-dir"]
-    vulkan = stage / icd_dir.lstrip("/") if icd_dir else datadir / "vulkan/icd.d"
+    if icd_dir.startswith("/"):
+        vulkan = stage / icd_dir.lstrip("/")
+    else:
+        vulkan = prefix / icd_dir if icd_dir else datadir / "vulkan/icd.d"
     egl = datadir / "glvnd/egl_vendor.d"
     for directory in (libdir / "gbm", vulkan):
         directory.mkdir(parents=True)
+    (datadir / "drirc.d").mkdir(parents=True, exist_ok=True)
 
     arm64 = b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack("<HH", 3, 183)
     for name in ("libvulkan_panfrost.so", "libgbm.so.1",
@@ -105,8 +109,8 @@ class StageMesaTest(unittest.TestCase):
             {"name": name, "value": value} for name, value in options.items()
         ]))
 
-    def run_stage(self):
-        return subprocess.run([sys.executable, str(STAGE), str(self.build), str(self.dest)],
+    def run_stage(self, *options):
+        return subprocess.run([sys.executable, str(STAGE), str(self.build), str(self.dest), *options],
                               env=self.env, text=True, capture_output=True)
 
     def check_failure(self, message):
@@ -138,6 +142,53 @@ class StageMesaTest(unittest.TestCase):
                          "/opt/t70mesa/lib64/libvulkan_panfrost.so")
         self.assertFalse((self.dest / "opt/t70mesa/share/vulkan/icd.d").exists())
         self.assertTrue((self.dest / "opt/t70mesa/share/glvnd/egl_vendor.d/50_mesa.json").is_file())
+
+    def test_relocatable_glvnd_bundle_selects_drivers_after_moving(self):
+        self.configure("lib/aarch64-linux-custom", prefix="/opt/t70mesa", **{
+            "vulkan-icd-dir": "share/vulkan/icd.d", "vulkan-manifest-per-architecture": True,
+        })
+        result = self.run_stage("--relocatable")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        appdir = self.root / "Example with spaces.AppDir"
+        appdir.mkdir()
+        (self.dest / "opt/t70mesa").rename(appdir / "usr")
+        prefix = (appdir / "usr").resolve()
+        libdir = prefix / "lib/aarch64-linux-custom"
+        launcher = appdir / "AppRun"
+        launcher.symlink_to("usr/bin/mesa-run")
+        icd = prefix / "share/vulkan/icd.d/panfrost_icd.aarch64.json"
+        egl = prefix / "share/glvnd/egl_vendor.d/50_mesa.json"
+        vk_entry = json.loads(icd.read_text())["ICD"]["library_path"]
+        self.assertEqual((icd.parent / vk_entry).resolve(), libdir / "libvulkan_panfrost.so")
+        self.assertEqual(json.loads(egl.read_text())["ICD"]["library_path"], "libEGL_mesa.so.0")
+        result = subprocess.run([launcher, "--driver", "zink", "--", "env"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        self.assertEqual(env["VK_DRIVER_FILES"], str(icd))
+        self.assertEqual(env["LD_LIBRARY_PATH"].split(":")[0], str(libdir))
+        self.assertEqual(env["__EGL_VENDOR_LIBRARY_FILENAMES"], str(egl))
+        self.assertEqual(env["DRIRC_CONFIGDIR"], str(prefix / "share/drirc.d"))
+        self.assertEqual(env["MESA_LOADER_DRIVER_OVERRIDE"], "zink")
+
+    def test_relocatable_standalone_egl_preserves_no_glvnd(self):
+        self.configure(glvnd="disabled", prefix="/opt/t70mesa")
+        result = self.run_stage("--relocatable")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        prefix = self.dest / "opt/t70mesa"
+        moved = self.root / "relocated"
+        prefix.rename(moved)
+        result = subprocess.run([moved / "bin/mesa-run", "--", "env"],
+                                check=True, capture_output=True, text=True)
+        self.assertNotIn("__EGL_VENDOR_LIBRARY_FILENAMES=", result.stdout)
+        self.assertIn(f"GBM_BACKENDS_PATH={moved.resolve()}/lib/gbm\n", result.stdout)
+
+    def test_rejects_relocating_manifest_outside_standard_install_dir(self):
+        self.configure(**{"vulkan-icd-dir": "/opt/mesa-manifests"})
+        result = self.run_stage("--relocatable")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("requires the Vulkan manifest under", result.stderr)
+        self.assertFalse(self.dest.exists())
 
     def test_rejects_wrong_target_before_install(self):
         self.configure()

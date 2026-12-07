@@ -85,9 +85,13 @@ done
 
 stage_panvk "$relocated" lib64 "$glvnd/lib64/libvulkan_panfrost.so"
 expect_failure 'does not select the library installed under' --prefix "$relocated" -- true
+write_manifest "$relocated/share/vulkan/icd.d/panfrost_icd.json" '../../../lib64/libvulkan_panfrost.so'
+rm "$relocated/lib64/libvulkan_panfrost.so"
+ln -s "$glvnd/lib64/libvulkan_panfrost.so" "$relocated/lib64/libvulkan_panfrost.so"
+expect_failure 'does not select the library installed under' --prefix "$relocated" -- true
 
 mkdir -p "$glvnd/lib"
 touch "$glvnd/lib/libvulkan_panfrost.so"
 expect_failure 'multiple PanVK library directories' --prefix "$glvnd" -- true
 
-printf '%s\n' 'Installed launchers, stale selectors, standalone EGL, moved ICD, mixed prefixes, and parent environment passed.'
+printf '%s\n' 'Installed launchers, stale selectors, standalone EGL, escaped ICD targets, mixed prefixes, and parent environment passed.'

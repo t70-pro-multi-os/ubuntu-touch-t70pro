@@ -81,6 +81,33 @@ host/mesa-run --prefix /opt/t70-mesa -- vulkaninfo --summary
 Use `--driver panfrost` or `--driver zink` to select a Gallium driver for
 an OpenGL test, and pass the prefix used to build the archive.
 
+### Relocatable application bundle
+
+For an extracted archive or an application bundle with a variable install
+path, configure Meson with `-Dvulkan-icd-dir=share/vulkan/icd.d` and the
+default `--datadir=share`. Keep any X11 DRI drivers in `<libdir>/dri`. Stage
+with `--relocatable` and copy the staged Mesa prefix into the bundle. The launcher
+locates PanVK, EGL, GBM and the driver configuration under the moved prefix.
+
+```sh
+host/stage-mesa.py mesa-build application-mesa-root --relocatable
+```
+
+For example, when the Meson prefix is `/opt/t70-mesa`, copy the contents of
+`application-mesa-root/opt/t70-mesa/` into `AppDir/usr/`. If the application
+is at `AppDir/usr/bin/my-app`, its `AppRun` can select the bundled Mesa:
+
+```sh
+#!/bin/sh
+set -eu
+appdir=$(dirname -- "$(readlink -f "$0")")
+exec "$appdir/usr/bin/mesa-run" -- "$appdir/usr/bin/my-app" "$@"
+```
+
+Build against the application's Linux runtime ABI and supply its dependencies,
+including a Vulkan loader when the app uses Vulkan or Zink. The app still needs
+access to the device's DRM render node.
+
 For strict `core24` applications, see [the ARM64 Snap GPU provider](mesa-snap.md).
 
 ### Use a private archive with Nix

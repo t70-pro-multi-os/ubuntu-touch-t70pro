@@ -53,34 +53,70 @@ case "$prefix" in
     /*) ;;
     *) fail 'the prefix must be an absolute path' ;;
 esac
-
-libdir=
-for directory in "$prefix/lib64" "$prefix/lib" "$prefix/lib/aarch64-linux-gnu"; do
-    [ -r "$directory/libvulkan_panfrost.so" ] || continue
-    if [ -n "$libdir" ] && [ "$(readlink -f "$libdir")" != "$(readlink -f "$directory")" ]; then
-        fail "multiple PanVK library directories in $prefix"
-    fi
-    libdir=$directory
-done
-[ -n "$libdir" ] || fail "PanVK library unavailable in $prefix"
+prefix=$(readlink -f "$prefix") || fail "cannot resolve $prefix"
+case "$prefix" in
+    *:*|*'
+'*) fail 'the resolved prefix cannot contain a colon or newline' ;;
+esac
 
 icd_dir=$prefix/share/vulkan/icd.d
-icd=$icd_dir/panfrost_icd.$(uname -m).json
+arch=$(uname -m)
+[ "$arch" != arm64 ] || arch=aarch64
+icd=$icd_dir/panfrost_icd.$arch.json
 [ -r "$icd" ] || icd=$icd_dir/panfrost_icd.json
 [ -r "$icd" ] || fail "PanVK manifest unavailable in $icd_dir"
 
-check_library() {
-    manifest=$1
-    intended=$2
-    entry=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest")
+manifest_path() {
+    entry=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1")
     case "$entry" in
-        /*) ;;
-        */*) entry=${manifest%/*}/$entry ;;
-        ?*) entry=$libdir/$entry ;;
-        *) fail "missing library_path in $manifest" ;;
+        ''|*'
+'*) fail "expected one library_path in $1" ;;
+        /*) printf '%s\n' "$entry" ;;
+        */*) printf '%s\n' "${1%/*}/$entry" ;;
+        *) printf '%s\n' "$entry" ;;
     esac
-    [ -r "$entry" ] && [ "$(readlink -f "$entry")" = "$(readlink -f "$intended")" ] ||
-        fail "$manifest does not select the library installed under $libdir"
+}
+
+libdir=
+select_libdir() {
+    directory=$(readlink -f "$1") || fail "cannot resolve $1"
+    case "$directory" in
+        *:*|*'
+'*) fail 'the library directory cannot contain a colon or newline' ;;
+        "${prefix%/}"/*) ;;
+        *) fail "$icd does not select the library installed under $prefix" ;;
+    esac
+    if [ -n "$libdir" ] && [ "$libdir" != "$directory" ]; then
+        fail "multiple PanVK library directories in $prefix"
+    fi
+    libdir=$directory
+}
+
+for directory in "$prefix/lib64" "$prefix/lib" "$prefix/lib/aarch64-linux-gnu"; do
+    [ -r "$directory/libvulkan_panfrost.so" ] || continue
+    select_libdir "$directory"
+done
+panvk=$(manifest_path "$icd") || exit $?
+case "$panvk" in
+    /*/libvulkan_panfrost.so)
+        [ -r "$panvk" ] || fail "PanVK library unavailable at $panvk"
+        select_libdir "${panvk%/*}"
+        ;;
+esac
+[ -n "$libdir" ] || fail "PanVK library unavailable in $prefix"
+
+check_library() {
+    entry=$(manifest_path "$1") || exit $?
+    case "$entry" in /*) ;; *) entry=$libdir/$entry ;; esac
+    actual=$(readlink -f "$entry") || fail "cannot resolve $entry"
+    case "$actual" in
+        "${prefix%/}"/*)
+            if [ -r "$actual" ] && [ "$actual" = "$(readlink -f "$2")" ]; then
+                return
+            fi
+            ;;
+    esac
+    fail "$1 does not select the library installed under $libdir"
 }
 
 check_library "$icd" "$libdir/libvulkan_panfrost.so"
@@ -100,6 +136,7 @@ unset GBM_BACKEND GBM_BACKENDS_PATH LIBGL_DRIVERS_PATH
 [ -z "$driver" ] || export MESA_LOADER_DRIVER_OVERRIDE="$driver"
 [ ! -d "$libdir/dri" ] || export LIBGL_DRIVERS_PATH="$libdir/dri"
 [ ! -d "$libdir/gbm" ] || export GBM_BACKENDS_PATH="$libdir/gbm"
+[ ! -d "$prefix/share/drirc.d" ] || export DRIRC_CONFIGDIR="$prefix/share/drirc.d"
 export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export VK_DRIVER_FILES="$icd" VK_ICD_FILENAMES="$icd"
 export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1
