@@ -640,11 +640,13 @@ build|prepare)
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-validate-reported-p010.patch
     grep -qF "ro.waydroid.protected_display_ready" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-display-default.patch
-    mesa_import_patch=$patches/mesa-android-rgb-egl-import.patch
-    if ! git -C external/mesa3d apply --reverse --check "$mesa_import_patch" 2>/dev/null; then
-        git -C external/mesa3d apply --check "$mesa_import_patch"
-        git -C external/mesa3d am -q "$mesa_import_patch"
-    fi
+    for mesa_import_patch in "$patches"/mesa-android-rgb-egl-import.patch \
+        "$patches"/mesa-android-egl-single-layer-layout.patch; do
+        if ! git -C external/mesa3d apply --reverse --check "$mesa_import_patch" 2>/dev/null; then
+            git -C external/mesa3d apply --check "$mesa_import_patch"
+            git -C external/mesa3d am -q "$mesa_import_patch"
+        fi
+    done
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it
