@@ -205,9 +205,15 @@ FLATPAK_GL_DRIVERS=t70 flatpak run --device=dri \
 Use a VulkanInfo build on the matching runtime branch and verify that the
 device is Mali-G57 and the driver is PanVK. For OpenGL, check the Mali
 renderer using a matching build of `org.freedesktop.Platform.GlxInfo -B`.
-Applications launched with the normal Flatpak driver selection keep their
-existing GL extension. `FLATPAK_GL_DRIVERS=t70` also keeps the local extension
-selected during `flatpak uninstall --unused`.
+
+The T70 Flatpak package built by `host/build-debs.sh … flatpak` selects an
+installed, compatible ARM64 `GL.t70` extension when an app starts in K mode
+with an active Panfrost render node. The app's existing DRI permission is
+required. The selector respects explicit GL or Vulkan overrides and falls back
+to the normal runtime drivers when the extension is unavailable for that
+runtime branch. The same launch path serves the `flatpak run` command and
+GNOME Software's Open button. `FLATPAK_GL_DRIVERS=t70` also keeps the local
+extension selected during `flatpak uninstall --unused`.
 
 ### Verify an installed native package
 

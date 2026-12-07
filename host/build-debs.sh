@@ -167,6 +167,8 @@
 #   gst-plugins-good1.0
 #                  Ubuntu's pinned source plus the MediaTek V4L2 fixes for
 #                  coded dimensions and contiguous tiled NV12 capture (M21S)
+#   flatpak       Ubuntu Flatpak with per-launch selection of an installed,
+#                  runtime-compatible T70 Mesa extension in K mode
 #   secure-video-blit
 #                  lexia/secure-video-blit (private; host/private-sources.sh
 #                  names the commit and the mirror it is read from): the
@@ -207,7 +209,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub gst-plugins-good1.0 secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub gst-plugins-good1.0 flatpak secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 # The private sources' mirror and commit, read before any work: a mirror
 # without the pinned commit stops the run here, and the last line it prints
@@ -354,6 +356,9 @@ gst_good_version=1.28.2-2ubuntu0.6
 gst_good_t70pro=2
 gst_good_dsc_sha256=13e9caae229165361646a21850d8edb24ae0ec8e54630aef4047b9f599d6b405
 gst_good_url=https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/gst-plugins-good1.0/$gst_good_version
+flatpak_version=1.16.6-1
+flatpak_dsc_sha256=2c55d0e3cc9323fa65de536a4c2df038ccb91b6dc240aae5a60355d7bbb8dc9f
+flatpak_url=https://archive.ubuntu.com/ubuntu/pool/universe/f/flatpak
 
 in_chroot() { sudo chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
@@ -547,6 +552,13 @@ for p in "${packages[@]}"; do
             exit 1
         fi
     fi
+    if [ "$p" = flatpak ]; then
+        candidate=$(in_chroot apt-cache policy flatpak | sed -n 's/^  Candidate: //p')
+        if [[ -z $candidate || $candidate == '(none)' ]] || dpkg --compare-versions "$candidate" gt "$flatpak_version"; then
+            printf 'flatpak: archive candidate %s, pinned source %s\n' "$candidate" "$flatpak_version" >&2
+            exit 1
+        fi
+    fi
 done
 
 work="$chroot/build"
@@ -628,6 +640,30 @@ for p in "${packages[@]}"; do
             } > "$gst_source/debian/changelog.new"
             mv "$gst_source/debian/changelog.new" "$gst_source/debian/changelog"
             build gst-plugins-good1.0 nocheck ;;
+        flatpak)
+            flatpak_downloads="$work/flatpak-dl"
+            flatpak_source="$work/flatpak"
+            dsc="flatpak_$flatpak_version.dsc"
+            mkdir "$flatpak_downloads"
+            curl -fsSL -o "$flatpak_downloads/$dsc" "$flatpak_url/$dsc"
+            printf '%s  %s\n' "$flatpak_dsc_sha256" "$flatpak_downloads/$dsc" | sha256sum -c --quiet
+            while IFS= read -r source_file; do
+                curl -fsSL -o "$flatpak_downloads/$source_file" "$flatpak_url/$source_file"
+            done < <(awk '/^Checksums-Sha256:/ { read_files = 1; next } /^[^ ]/ { read_files = 0 } read_files { print $3 }' "$flatpak_downloads/$dsc")
+            dpkg-source -x "$flatpak_downloads/$dsc" "$flatpak_source"
+            flatpak_patch=0001-select-t70-mesa-at-launch.patch
+            cp "$here/patches/flatpak/$flatpak_patch" "$flatpak_source/debian/patches/"
+            printf '%s\n' "$flatpak_patch" >> "$flatpak_source/debian/patches/series"
+            (cd "$flatpak_source" && QUILT_PATCHES=debian/patches quilt push -a -q --fuzz=0)
+            date=$(dpkg-parsechangelog -l "$flatpak_source/debian/changelog" -S Date)
+            {
+                printf 'flatpak (%s+t70pro1) resolute; urgency=medium\n\n' "$flatpak_version"
+                printf '  * Select the compatible T70 Mesa extension at normal app launch.\n\n'
+                printf ' -- t70 build <build@localhost>  %s\n' "$date"
+                cat "$flatpak_source/debian/changelog"
+            } > "$flatpak_source/debian/changelog.new"
+            mv "$flatpak_source/debian/changelog.new" "$flatpak_source/debian/changelog"
+            build flatpak 'nocheck nodoc' 'nocheck nodoc noinsttest' ;;
         secure-video-blit)
             fetch secure-video-blit "$secure_video_blit_url" "$secure_video_blit_rev" "$work/secure-video-blit"
             build secure-video-blit ;;

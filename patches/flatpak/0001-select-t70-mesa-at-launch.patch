@@ -1,0 +1,439 @@
+Subject: Select the compatible T70 Mesa extension at ordinary Flatpak launch
+
+diff --git a/common/flatpak-dir-utils-private.h b/common/flatpak-dir-utils-private.h
+index 4516a88..e25e8c4 100644
+--- a/common/flatpak-dir-utils-private.h
++++ b/common/flatpak-dir-utils-private.h
+@@ -80,6 +80,11 @@ GList *flatpak_list_extensions (GKeyFile   *metakey,
+                                 const char *arch,
+                                 const char *branch);
+ 
++GList *flatpak_list_extensions_with_gl_driver (GKeyFile   *metakey,
++                                               const char *arch,
++                                               const char *branch,
++                                               const char *gl_driver);
++
+ void flatpak_log_dir_access (FlatpakDir *dir);
+ 
+ G_END_DECLS
+diff --git a/common/flatpak-dir-utils.c b/common/flatpak-dir-utils.c
+index e34b950..6eac04e 100644
+--- a/common/flatpak-dir-utils.c
++++ b/common/flatpak-dir-utils.c
+@@ -399,6 +399,7 @@ add_extension (GKeyFile   *metakey,
+                const char *extension,
+                const char *arch,
+                const char *branch,
++               const char *gl_driver,
+                GList      *res)
+ {
+   FlatpakExtension *ext;
+@@ -444,7 +445,7 @@ add_extension (GKeyFile   *metakey,
+   /* Prefer a full extension (org.freedesktop.Locale) over subdirectory ones (org.freedesktop.Locale.sv) */
+   if (files != NULL)
+     {
+-      if (flatpak_extension_matches_reason (extension, enable_if, TRUE))
++      if (flatpak_extension_matches_reason_with_gl_driver (extension, enable_if, TRUE, gl_driver))
+         {
+           ext = flatpak_extension_new (extension, extension, ref, directory,
+                                        add_ld_path, subdir_suffix, merge_dirs,
+@@ -480,7 +481,7 @@ add_extension (GKeyFile   *metakey,
+           if (subdir_deploy_dir)
+             subdir_files = g_file_get_child (subdir_deploy_dir, "files");
+ 
+-          if (subdir_files && flatpak_extension_matches_reason (id, enable_if, TRUE))
++          if (subdir_files && flatpak_extension_matches_reason_with_gl_driver (id, enable_if, TRUE, gl_driver))
+             {
+               ext = flatpak_extension_new (extension, id, dir_ref, extended_dir,
+                                            add_ld_path, subdir_suffix, merge_dirs,
+@@ -503,7 +504,7 @@ add_extension (GKeyFile   *metakey,
+           if (dir_ref == NULL)
+             continue;
+ 
+-          if (subdir_files && flatpak_extension_matches_reason (unmaintained_refs[j], enable_if, TRUE))
++          if (subdir_files && flatpak_extension_matches_reason_with_gl_driver (unmaintained_refs[j], enable_if, TRUE, gl_driver))
+             {
+               ext = flatpak_extension_new (extension, unmaintained_refs[j], dir_ref,
+                                            extended_dir, add_ld_path, subdir_suffix,
+@@ -518,9 +519,10 @@ add_extension (GKeyFile   *metakey,
+ }
+ 
+ GList *
+-flatpak_list_extensions (GKeyFile   *metakey,
+-                         const char *arch,
+-                         const char *default_branch)
++flatpak_list_extensions_with_gl_driver (GKeyFile   *metakey,
++                                        const char *arch,
++                                        const char *default_branch,
++                                        const char *gl_driver)
+ {
+   g_auto(GStrv) groups = NULL;
+   int i, j;
+@@ -561,13 +563,23 @@ flatpak_list_extensions (GKeyFile   *metakey,
+             }
+ 
+           for (j = 0; branches[j] != NULL; j++)
+-            res = add_extension (metakey, groups[i], name, arch, branches[j], res);
++            res = add_extension (metakey, groups[i], name, arch, branches[j],
++                                 g_strcmp0 (name, "org.freedesktop.Platform.GL") == 0 ?
++                                   gl_driver : NULL, res);
+         }
+     }
+ 
+   return g_list_sort (g_list_reverse (res), flatpak_extension_compare);
+ }
+ 
++GList *
++flatpak_list_extensions (GKeyFile   *metakey,
++                         const char *arch,
++                         const char *default_branch)
++{
++  return flatpak_list_extensions_with_gl_driver (metakey, arch, default_branch, NULL);
++}
++
+ void
+ flatpak_log_dir_access (FlatpakDir *dir)
+ {
+diff --git a/common/flatpak-run.c b/common/flatpak-run.c
+index 7d46dd6..0c45599 100644
+--- a/common/flatpak-run.c
++++ b/common/flatpak-run.c
+@@ -53,6 +53,7 @@
+ #include <glib/gi18n-lib.h>
+ 
+ #include <gio/gio.h>
++#include <json-glib/json-glib.h>
+ #include "libglnx.h"
+ 
+ #include "flatpak-dbus-generated.h"
+@@ -112,16 +113,179 @@ flatpak_run_extend_ld_path (FlatpakBwrap *bwrap,
+   flatpak_bwrap_set_env (bwrap, "LD_LIBRARY_PATH", ld_library_path->str, TRUE);
+ }
+ 
+-gboolean
+-flatpak_run_add_extension_args (FlatpakBwrap      *bwrap,
+-                                GKeyFile          *metakey,
+-                                FlatpakDecomposed *ref,
+-                                gboolean           use_ld_so_cache,
+-                                const char        *target_path,
+-                                char             **extensions_out,
+-                                char             **ld_path_out,
+-                                GCancellable      *cancellable,
+-                                GError           **error)
++#define T70_GL_EXTENSION "org.freedesktop.Platform.GL.t70"
++#define T70_GL_DIR "lib/aarch64-linux-gnu/GL/t70"
++#define T70_VULKAN_ICD "vulkan/icd.d/panfrost_icd.aarch64.json"
++#define T70_EGL_VENDOR "glvnd/egl_vendor.d/50_mesa.json"
++#define T70_PANVK_OPT_IN "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"
++
++static gboolean
++t70_has_panfrost_render_node (const char *sysfs_drm, const char *dev_dri)
++{
++  g_autoptr(GDir) render_nodes = g_dir_open (sysfs_drm, 0, NULL);
++  const char *name;
++
++  while (render_nodes != NULL && (name = g_dir_read_name (render_nodes)) != NULL)
++    {
++      g_autofree char *driver_path = NULL;
++      g_autofree char *driver = NULL;
++      g_autofree char *driver_name = NULL;
++      g_autofree char *node = NULL;
++
++      if (!g_str_has_prefix (name, "renderD"))
++        continue;
++
++      driver_path = g_build_filename (sysfs_drm, name, "device", "driver", NULL);
++      driver = g_file_read_link (driver_path, NULL);
++      if (driver == NULL)
++        continue;
++
++      driver_name = g_path_get_basename (driver);
++      node = g_build_filename (dev_dri, name, NULL);
++      if (g_str_equal (driver_name, "panfrost") && g_file_test (node, G_FILE_TEST_EXISTS))
++        return TRUE;
++    }
++
++  return FALSE;
++}
++
++static gboolean
++t70_gl_allowed (FlatpakBwrap *bwrap, FlatpakContext *context, const char *arch)
++{
++  static const char * const overrides[] = {
++    "FLATPAK_GL_DRIVERS", "VK_DRIVER_FILES", "VK_ICD_FILENAMES",
++    "VK_ADD_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE",
++    "__EGL_VENDOR_LIBRARY_FILENAMES", "__EGL_VENDOR_LIBRARY_DIRS",
++    "__GLX_VENDOR_LIBRARY_NAME", "LIBGL_DRIVERS_PATH", "LIBGL_ALWAYS_SOFTWARE",
++    "LIBGL_ALWAYS_INDIRECT", "MESA_LOADER_DRIVER_OVERRIDE", "GALLIUM_DRIVER",
++    "GBM_BACKEND", "GBM_BACKENDS_PATH", "LD_LIBRARY_PATH", T70_PANVK_OPT_IN,
++  };
++  g_autofree char *mode = NULL;
++  const char *opt_in;
++
++  if (context == NULL || g_strcmp0 (arch, "aarch64") != 0 ||
++      !(context->devices & (FLATPAK_CONTEXT_DEVICE_DRI | FLATPAK_CONTEXT_DEVICE_ALL)) ||
++      ((context->devices_valid & FLATPAK_CONTEXT_DEVICE_DRI) &&
++       !(context->devices & FLATPAK_CONTEXT_DEVICE_DRI)) ||
++      g_getenv ("FLATPAK_GL_DRIVERS") != NULL)
++    return FALSE;
++
++  for (gsize i = 0; i < G_N_ELEMENTS (overrides); i++)
++    {
++      const char *name = overrides[i];
++
++      /* A NULL value represents an explicit --unset-env. The ordinary
++       * Flatpak environment already removes host-only EGL and Vulkan paths. */
++      if (g_hash_table_contains (context->env_vars, name))
++        return FALSE;
++
++      if (g_strcmp0 (name, T70_PANVK_OPT_IN) != 0 &&
++          g_strcmp0 (name, "LD_LIBRARY_PATH") != 0 &&
++          g_environ_getenv (bwrap->envp, name) != NULL)
++        return FALSE;
++    }
++
++  opt_in = g_environ_getenv (bwrap->envp, T70_PANVK_OPT_IN);
++  if (opt_in != NULL && g_strcmp0 (opt_in, "1") != 0)
++    return FALSE;
++
++  return g_file_get_contents ("/run/t70pro/gfx-mode", &mode, NULL, NULL) &&
++         g_strcmp0 (g_strstrip (mode), "kms") == 0 &&
++         t70_has_panfrost_render_node ("/sys/class/drm", "/dev/dri");
++}
++
++static gboolean
++t70_gl_manifest_valid (const char *directory, const char *filename, const char *library)
++{
++  g_autoptr(JsonParser) parser = json_parser_new ();
++  g_autofree char *path = g_build_filename (directory, filename, NULL);
++  g_autofree char *expected = g_build_filename ("/usr", T70_GL_DIR, "lib", library, NULL);
++  JsonNode *node;
++
++  if (!json_parser_load_from_file (parser, path, NULL))
++    return FALSE;
++
++  node = json_parser_get_root (parser);
++  if (node == NULL || !JSON_NODE_HOLDS_OBJECT (node))
++    return FALSE;
++  node = json_object_get_member (json_node_get_object (node), "ICD");
++  if (node == NULL || !JSON_NODE_HOLDS_OBJECT (node))
++    return FALSE;
++  node = json_object_get_member (json_node_get_object (node), "library_path");
++  return node != NULL && JSON_NODE_HOLDS_VALUE (node) &&
++         json_node_get_value_type (node) == G_TYPE_STRING &&
++         g_strcmp0 (json_node_get_string (node), expected) == 0;
++}
++
++static gboolean
++t70_gl_extension_usable (GList *extensions)
++{
++  static const char * const files[] = {
++    "lib/libvulkan_panfrost.so", "lib/libEGL_mesa.so.0", "lib/libGLX_mesa.so.0",
++    "lib/libgbm.so.1", "lib/dri/panfrost_dri.so", "lib/gbm/dri_gbm.so",
++  };
++  g_autoptr(GKeyFile) metadata = g_key_file_new ();
++  g_autofree char *metadata_path = NULL;
++  g_autofree char *extension_of = NULL;
++  g_autofree char *expected = NULL;
++  FlatpakExtension *selected = NULL;
++  const char *sdk_branch;
++
++  for (GList *l = extensions; l != NULL; l = l->next)
++    {
++      FlatpakExtension *ext = l->data;
++
++      if (g_strcmp0 (ext->id, "org.freedesktop.Platform.GL") != 0)
++        continue;
++      if (selected != NULL || ext->is_unmaintained || ext->commit == NULL ||
++          g_strcmp0 (ext->installed_id, T70_GL_EXTENSION) != 0 ||
++          g_strcmp0 (ext->directory, T70_GL_DIR) != 0 ||
++          g_strcmp0 (ext->add_ld_path, "lib") != 0 ||
++          (ext->subdir_suffix != NULL && *ext->subdir_suffix != '\0'))
++        return FALSE;
++      selected = ext;
++    }
++
++  if (selected == NULL)
++    return FALSE;
++
++  sdk_branch = flatpak_decomposed_get_branch (selected->ref);
++  if (!g_regex_match_simple ("^[0-9]{2}[.][0-9]{2}$", sdk_branch, 0, 0))
++    return FALSE;
++
++  metadata_path = g_build_filename (selected->files_path, "..", "metadata", NULL);
++  if (!g_key_file_load_from_file (metadata, metadata_path, G_KEY_FILE_NONE, NULL))
++    return FALSE;
++
++  extension_of = g_key_file_get_string (metadata, FLATPAK_METADATA_GROUP_EXTENSION_OF,
++                                        FLATPAK_METADATA_KEY_REF, NULL);
++  expected = g_strconcat ("runtime/org.freedesktop.Platform/aarch64/", sdk_branch, NULL);
++  if (g_strcmp0 (extension_of, expected) != 0)
++    return FALSE;
++
++  for (gsize i = 0; i < G_N_ELEMENTS (files); i++)
++    {
++      g_autofree char *path = g_build_filename (selected->files_path, files[i], NULL);
++
++      if (!g_file_test (path, G_FILE_TEST_IS_REGULAR))
++        return FALSE;
++    }
++
++  return t70_gl_manifest_valid (selected->files_path, T70_VULKAN_ICD, "libvulkan_panfrost.so") &&
++         t70_gl_manifest_valid (selected->files_path, T70_EGL_VENDOR, "libEGL_mesa.so.0");
++}
++
++static gboolean
++flatpak_run_add_extension_args_with_context (FlatpakBwrap      *bwrap,
++                                             GKeyFile          *metakey,
++                                             FlatpakDecomposed *ref,
++                                             gboolean           use_ld_so_cache,
++                                             const char        *target_path,
++                                             char             **extensions_out,
++                                             char             **ld_path_out,
++                                             FlatpakContext    *context,
++                                             GCancellable      *cancellable,
++                                             GError           **error)
+ {
+   g_autoptr(GString) used_extensions = g_string_new ("");
+   GList *extensions, *path_sorted_extensions, *l;
+@@ -136,7 +300,25 @@ flatpak_run_add_extension_args (FlatpakBwrap      *bwrap,
+ 
+   g_return_val_if_fail (target_path != NULL, FALSE);
+ 
+-  extensions = flatpak_list_extensions (metakey, arch, branch);
++  extensions = NULL;
++  if (t70_gl_allowed (bwrap, context, arch))
++    {
++      extensions = flatpak_list_extensions_with_gl_driver (metakey, arch, branch, "t70");
++      if (t70_gl_extension_usable (extensions))
++        {
++          flatpak_bwrap_set_env (bwrap, "VK_DRIVER_FILES", "/usr/" T70_GL_DIR "/" T70_VULKAN_ICD, TRUE);
++          flatpak_bwrap_set_env (bwrap, "__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/" T70_GL_DIR "/" T70_EGL_VENDOR, TRUE);
++          flatpak_bwrap_set_env (bwrap, "LIBGL_DRIVERS_PATH", "/usr/" T70_GL_DIR "/lib/dri", TRUE);
++          flatpak_bwrap_set_env (bwrap, T70_PANVK_OPT_IN, "1", FALSE);
++        }
++      else
++        {
++          g_list_free_full (extensions, (GDestroyNotify) flatpak_extension_free);
++          extensions = NULL;
++        }
++    }
++  if (extensions == NULL)
++    extensions = flatpak_list_extensions (metakey, arch, branch);
+ 
+   /* First we apply all the bindings, they are sorted alphabetically in order for parent directory
+      to be mounted before child directories */
+@@ -255,6 +437,23 @@ flatpak_run_add_extension_args (FlatpakBwrap      *bwrap,
+   return TRUE;
+ }
+ 
++gboolean
++flatpak_run_add_extension_args (FlatpakBwrap      *bwrap,
++                                GKeyFile          *metakey,
++                                FlatpakDecomposed *ref,
++                                gboolean           use_ld_so_cache,
++                                const char        *target_path,
++                                char             **extensions_out,
++                                char             **ld_path_out,
++                                GCancellable      *cancellable,
++                                GError           **error)
++{
++  return flatpak_run_add_extension_args_with_context (bwrap, metakey, ref,
++                                                      use_ld_so_cache, target_path,
++                                                      extensions_out, ld_path_out,
++                                                      NULL, cancellable, error);
++}
++
+ /*
+  * @per_app_dir_lock_fd: If >= 0, make use of per-app directories in
+  *  the host's XDG_RUNTIME_DIR to share /tmp between instances.
+@@ -3464,10 +3663,15 @@ flatpak_run_app (FlatpakDecomposed   *app_ref,
+                                        cancellable, error))
+     return FALSE;
+ 
+-  if (!flatpak_run_add_extension_args (bwrap, runtime_metakey, runtime_ref,
+-                                       use_ld_so_cache, original_runtime_target_path,
+-                                       &runtime_extensions, &runtime_ld_path,
+-                                       cancellable, error))
++  /* Pass the final application context only for ordinary app launches.
++   * With a replacement /usr the extension would mount in /run/parent/usr. */
++  if (!flatpak_run_add_extension_args_with_context (
++        bwrap, runtime_metakey, runtime_ref, use_ld_so_cache,
++        original_runtime_target_path, &runtime_extensions, &runtime_ld_path,
++        app_deploy != NULL && !sandboxed && !(flags & FLATPAK_RUN_FLAG_DEVEL) &&
++          runtime_fd == original_runtime_fd && app_fd == original_app_fd ?
++            app_context : NULL,
++        cancellable, error))
+     return FALSE;
+ 
+   if (runtime_fd == original_runtime_fd)
+diff --git a/common/flatpak-utils-private.h b/common/flatpak-utils-private.h
+index 7553839..57b3ace 100644
+--- a/common/flatpak-utils-private.h
++++ b/common/flatpak-utils-private.h
+@@ -90,6 +90,11 @@ gboolean flatpak_extension_matches_reason (const char *extension_id,
+                                            const char *reason,
+                                            gboolean    default_value);
+ 
++gboolean flatpak_extension_matches_reason_with_gl_driver (const char *extension_id,
++                                                          const char *reason,
++                                                          gboolean    default_value,
++                                                          const char *gl_driver);
++
+ const char * flatpak_get_bwrap (void);
+ gboolean flatpak_bwrap_is_unprivileged (void);
+ 
+diff --git a/common/flatpak-utils.c b/common/flatpak-utils.c
+index 09102fd..49e7713 100644
+--- a/common/flatpak-utils.c
++++ b/common/flatpak-utils.c
+@@ -1631,9 +1631,10 @@ flatpak_keyfile_get_string_non_empty (GKeyFile   *keyfile,
+ }
+ 
+ gboolean
+-flatpak_extension_matches_reason (const char *extension_id,
+-                                  const char *reasons,
+-                                  gboolean    default_value)
++flatpak_extension_matches_reason_with_gl_driver (const char *extension_id,
++                                                 const char *reasons,
++                                                 gboolean    default_value,
++                                                 const char *gl_driver)
+ {
+   const char *extension_basename;
+   g_auto(GStrv) reason_list = NULL;
+@@ -1655,10 +1656,17 @@ flatpak_extension_matches_reason (const char *extension_id,
+ 
+       if (strcmp (reason, "active-gl-driver") == 0)
+         {
+-          /* handled below */
+-          const char **gl_drivers = flatpak_get_gl_drivers ();
++          const char **gl_drivers;
+           size_t j;
+ 
++          if (gl_driver != NULL)
++            {
++              if (strcmp (gl_driver, extension_basename) == 0)
++                return TRUE;
++              continue;
++            }
++
++          gl_drivers = flatpak_get_gl_drivers ();
+           for (j = 0; gl_drivers[j]; j++)
+             {
+               if (strcmp (gl_drivers[j], extension_basename) == 0)
+@@ -1707,6 +1715,15 @@ flatpak_extension_matches_reason (const char *extension_id,
+   return FALSE;
+ }
+ 
++gboolean
++flatpak_extension_matches_reason (const char *extension_id,
++                                  const char *reasons,
++                                  gboolean    default_value)
++{
++  return flatpak_extension_matches_reason_with_gl_driver (extension_id, reasons,
++                                                          default_value, NULL);
++}
++
+ void
+ flatpak_parse_extension_with_tag (const char *extension,
+                                   char      **name,
