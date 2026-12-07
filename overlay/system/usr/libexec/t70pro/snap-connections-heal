@@ -28,14 +28,13 @@ disconnected later stays disconnected.
   snap-connections-heal [--dry-run]
 """
 
-import http.client
-import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import urllib.parse
+
+from snapd_query import snapd_get, snapd_json
 
 STAMP = "/var/lib/misc/t70-snap-connections-heal.done"
 SKIP_INTERFACES = {"cups-control", "netlink-driver"}
@@ -44,35 +43,6 @@ HEADER_NAME = re.compile(r"^[a-z](?:-?[a-z0-9])*$")
 
 class Unknown(Exception):
     """A constraint this script does not evaluate."""
-
-
-# snapd's REST API
-
-class _SnapdConnection(http.client.HTTPConnection):
-    def __init__(self):
-        super().__init__("localhost", timeout=60)
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(60)
-        self.sock.connect("/run/snapd.socket")
-
-
-def snapd_get(path):
-    conn = _SnapdConnection()
-    try:
-        conn.request("GET", path)
-        resp = conn.getresponse()
-        body = resp.read()
-    finally:
-        conn.close()
-    if resp.status != 200:
-        raise RuntimeError(f"GET {path}: HTTP {resp.status}: {body[:300]!r}")
-    return body
-
-
-def snapd_json(path):
-    return json.loads(snapd_get(path))["result"]
 
 
 # Assertion headers (snapd asserts/headers.go parseHeaders)

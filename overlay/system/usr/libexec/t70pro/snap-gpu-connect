@@ -1,0 +1,117 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Select the T70 Mesa provider for one compatible installed Snap."""
+
+import argparse
+import http.client
+import os
+import re
+import subprocess
+import sys
+
+from snapd_query import snapd_json
+
+
+INTERFACE = 'gpu-2404'
+PROVIDER = 't70-gpu-provider'
+TARGET = f'{PROVIDER}:{INTERFACE}'
+CONNECTIONS_API = '/v2/connections?select=all'
+INSTANCE = r'[a-z0-9]+(?:-[a-z0-9]+)*(?:_[a-z0-9]+)?'
+CONNECTION_ERRORS = (KeyError, OSError, RuntimeError, ValueError, http.client.HTTPException,
+                     subprocess.SubprocessError)
+
+
+def content_matches(endpoint, name_key):
+    return (endpoint.get(name_key) == INTERFACE and endpoint.get('interface') == 'content'
+            and (endpoint.get('attrs') or {}).get('content', INTERFACE) == INTERFACE)
+
+
+def consumer_plug(state, consumer):
+    plugs = [plug for plug in state.get('plugs') or [] if plug.get('snap') == consumer]
+    for plug in plugs:
+        if content_matches(plug, 'plug') and (plug.get('attrs') or {}).get('target') in (
+                '$SNAP/gpu-2404', '${SNAP}/gpu-2404'):
+            return plug
+    raise ValueError(f'{consumer} has no compatible {INTERFACE} content plug')
+
+
+def providers(plug):
+    return {f'{slot["snap"]}:{slot["slot"]}' for slot in plug.get('connections') or []}
+
+
+def connection_plan(state, consumer, replace):
+    plug = consumer_plug(state, consumer)
+    if not any(content_matches(slot, 'slot') and slot.get('snap') == PROVIDER
+               for slot in state.get('slots') or []):
+        raise ValueError(f'{TARGET} is unavailable')
+    if not any(entry.get('snap') == consumer and entry.get('interface') == 'opengl'
+               and entry.get('connections') for entry in state.get('plugs') or []):
+        raise ValueError(f'{consumer} has no connected OpenGL interface')
+
+    current = providers(plug)
+    if current == {TARGET}:
+        return []
+    if current != ({replace} if replace else set()):
+        raise ValueError(f'{consumer}:{INTERFACE} currently connects to {", ".join(sorted(current)) or "no provider"}')
+    name = f'{consumer}:{INTERFACE}'
+    commands = [('connect', name, TARGET)]
+    if replace:
+        commands.insert(0, ('disconnect', name, replace))
+    return commands
+
+
+def snap_command(*args):
+    subprocess.run(['/usr/bin/snap', *args], check=True, env=dict(os.environ, SNAP_REEXEC='0'))
+
+
+def apply_connection(consumer, commands):
+    removed = None
+    try:
+        for action, plug, slot in commands:
+            if action == 'connect' and providers(consumer_plug(snapd_json(CONNECTIONS_API), consumer)):
+                raise RuntimeError(f'{plug} acquired a provider while the connection was changing')
+            snap_command(action, plug, slot)
+            if action == 'disconnect':
+                removed = (plug, slot)
+    except CONNECTION_ERRORS:
+        if removed:
+            try:
+                if not providers(consumer_plug(snapd_json(CONNECTIONS_API), consumer)):
+                    snap_command('connect', *removed)
+                    print(f'Restored {removed[1]}', file=sys.stderr)
+            except CONNECTION_ERRORS as restore_error:
+                raise RuntimeError(f'Could not restore {removed[1]} for {removed[0]}: {restore_error}') from restore_error
+        raise
+    if providers(consumer_plug(snapd_json(CONNECTIONS_API), consumer)) != {TARGET}:
+        raise RuntimeError(f'The final {INTERFACE} connection differs from {TARGET}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('consumer', metavar='SNAP')
+    parser.add_argument('--replace', metavar='SNAP:gpu-2404',
+                        help='replace this exact existing provider')
+    parser.add_argument('--apply', action='store_true', help='apply the displayed connection plan')
+    args = parser.parse_args()
+    if not re.fullmatch(INSTANCE, args.consumer):
+        parser.error('expected an installed Snap instance name')
+    if args.replace and (args.replace == TARGET or not re.fullmatch(f'{INSTANCE}:{INTERFACE}', args.replace)):
+        parser.error('expected the current provider Snap and gpu-2404 slot')
+
+    try:
+        commands = connection_plan(snapd_json(CONNECTIONS_API), args.consumer, args.replace)
+        if not commands:
+            print(f'{args.consumer}:{INTERFACE} already uses {TARGET}')
+            return
+        for command in commands:
+            print('snap', *command, flush=True)
+        if args.apply:
+            if subprocess.run(['/usr/libexec/t70pro/gfx-mode', 'is', 'kms']).returncode != 0:
+                raise ValueError('select the T70 K graphics mode before connecting the provider')
+            apply_connection(args.consumer, commands)
+    except CONNECTION_ERRORS as error:
+        parser.exit(1, f'snap-gpu-connect: {error}\n')
+
+
+if __name__ == '__main__':
+    main()

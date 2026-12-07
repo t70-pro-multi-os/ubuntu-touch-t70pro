@@ -67,6 +67,17 @@ sudo snap connect my-app:gpu-2404 t70-gpu-provider:gpu-2404
 snap connections my-app
 ```
 
+On the T70 Ubuntu Touch image, the per-app connector can check the installed
+consumer and show the `gpu-2404` connection before applying it in K mode.
+Use `--replace` with the exact current slot when switching providers. It
+requires the consumer's existing OpenGL connection and keeps that interface
+untouched. Normal app startup then uses the connected provider.
+
+```sh
+/usr/libexec/t70pro/snap-gpu-connect my-app --replace mesa-2404:gpu-2404
+sudo /usr/libexec/t70pro/snap-gpu-connect my-app --replace mesa-2404:gpu-2404 --apply
+```
+
 The proof ran in an Ubuntu 24.04 ARM64 QEMU guest with `core24` revision
 2308, snapd 2.78, an enforcing AppArmor profile, seccomp filtering, and a
 read-only `gpu-2404` content mount. With a test-only Mali-G57 DRM shim in
