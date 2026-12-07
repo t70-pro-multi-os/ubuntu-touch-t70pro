@@ -1,0 +1,25 @@
+From 1b820acda029fc7d3a6e785c7bb37fc93bfa2600 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sun, 6 Dec 2026 19:15:19 +0900
+Subject: [PATCH] hwcomposer: preserve fractional host refresh rates
+
+Wayland reports refresh in millihertz. Convert to nanoseconds without rounding the input down to whole hertz.
+---
+ hwcomposer/hwcomposer.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 54f7401..b9c212a 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -1299,8 +1299,9 @@ static int hwc_open(const struct hw_module_t* module, const char* name,
+     }
+ 
+     pdev->vsync_callback_enabled = true;
++    // wl_output reports millihertz. Keep fractional hertz when calculating vsync.
+     if (pdev->display->refresh > 1000 && pdev->display->refresh < 1000000)
+-        pdev->vsync_period_ns = 1000 * 1000 * 1000 / (pdev->display->refresh / 1000);
++        pdev->vsync_period_ns = 1'000'000'000'000ULL / pdev->display->refresh;
+ 
+     struct timespec rt;
+     if (clock_gettime(CLOCK_MONOTONIC, &rt) == -1) {

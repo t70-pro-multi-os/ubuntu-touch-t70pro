@@ -1,0 +1,65 @@
+From 9649e7f73e55daa43405e5fca188cc6584de2385 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sun, 6 Dec 2026 17:37:43 +0900
+Subject: [PATCH] media: apply Waydroid software AV1 limits after codec
+ registration
+
+Codec2 reads media_codecs_performance_c2.xml before the guest codec list. Read the software AV1 limits directly after the FFmpeg declarations so that the update finds the registered decoder.
+---
+ configs/media_codecs.xml                              |  1 +
+ ...ce_c2.xml => media_codecs_waydroid_av1_limits.xml} | 11 +++--------
+ device.mk                                             |  2 +-
+ 3 files changed, 5 insertions(+), 9 deletions(-)
+ rename configs/{media_codecs_performance_c2.xml => media_codecs_waydroid_av1_limits.xml} (51%)
+
+diff --git a/configs/media_codecs.xml b/configs/media_codecs.xml
+index f05f9a5..e95304d 100644
+--- a/configs/media_codecs.xml
++++ b/configs/media_codecs.xml
+@@ -85,5 +85,6 @@ Only the three quirks included above are recognized at this point:
+         <Setting name="max-video-encoder-input-buffers" value="12" />
+     </Settings>
+     <Include href="media_codecs_ffmpeg_c2.xml" />
++    <Include href="media_codecs_waydroid_av1_limits.xml" />
+     <Include href="media_codecs_c2.xml" />
+ </MediaCodecs>
+diff --git a/configs/media_codecs_performance_c2.xml b/configs/media_codecs_waydroid_av1_limits.xml
+similarity index 51%
+rename from configs/media_codecs_performance_c2.xml
+rename to configs/media_codecs_waydroid_av1_limits.xml
+index 07a122f..da966b5 100644
+--- a/configs/media_codecs_performance_c2.xml
++++ b/configs/media_codecs_waydroid_av1_limits.xml
+@@ -1,11 +1,6 @@
+ <?xml version="1.0" encoding="utf-8" ?>
+-<!-- The container's software AV1 decoder (the ffmpeg codec2 store, on the
+-     CPU) for small sizes only. Its own list gives sizes up to 2048x2048 and
+-     no rate, so players took it for 1080p and larger AV1 streams rather than
+-     a host's hardware decoder for another format. Read after the codec lists
+-     (media_codecs_c2.xml), this updates the codec: up to 1280x1280, and
+-     1280x720 at 30 frames a second. -->
+-<MediaCodecs>
++<!-- The software AV1 limits apply after the FFmpeg codec is declared. -->
++<Included>
+     <Decoders>
+         <MediaCodec name="c2.ffmpeg.av1.decoder" type="video/av01" update="true">
+             <Limit name="size" min="2x2" max="1280x1280" />
+@@ -15,4 +10,4 @@
+             <Limit name="performance-point-1280x720" value="30" />
+         </MediaCodec>
+     </Decoders>
+-</MediaCodecs>
++</Included>
+diff --git a/device.mk b/device.mk
+index 45e6feb..98e8d88 100644
+--- a/device.mk
++++ b/device.mk
+@@ -211,7 +211,7 @@ PRODUCT_PACKAGES += \
+ # Media
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml \
+-    $(LOCAL_PATH)/configs/media_codecs_performance_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_performance_c2.xml \
++    $(LOCAL_PATH)/configs/media_codecs_waydroid_av1_limits.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_waydroid_av1_limits.xml \
+     $(LOCAL_PATH)/configs/media_profiles.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml \
+     frameworks/av/media/libstagefright/data/media_codecs_google_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_google_c2.xml \
+     frameworks/av/media/libstagefright/data/media_codecs_google_c2_audio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_google_c2_audio.xml \

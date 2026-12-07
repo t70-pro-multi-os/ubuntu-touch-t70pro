@@ -190,6 +190,9 @@ variant="${T70_WAYDROID_BUILD_VARIANT:-userdebug}"
 case "$graphics" in host|mesa|both) ;; *) echo "T70_WAYDROID_GRAPHICS: host, mesa or both" >&2; exit 1 ;; esac
 case "$variant" in user|userdebug) ;; *) echo "T70_WAYDROID_BUILD_VARIANT: user or userdebug" >&2; exit 1 ;; esac
 wd_rev=3258696f1c06ad9d304220ad977f6f4331d65cfa
+# Bases for the tested composer and device patch series.
+wd_hardware_rev=2341e5769885920412526c0fb4d9885912842308
+wd_device_rev=3d278f51c57b7369dd273c4908538c2fce4a0305
 # t70-pro-multi-os/mesa, branch panvk-v9-android
 mesa_rev=09eebfba61ce6880bbe365851e4c82e15a4ceb9d
 mesa_tools="mesa_clc vtn_bindgen2 panfrost_compile"
@@ -316,12 +319,13 @@ sync)
     [ -f "$state/halium16-pinned.xml" ] || repo manifest -r --no-local-manifests -o "$state/halium16-pinned.xml"
     tmp=$(mktemp -d)
     for f in 00-remotes.xml 01-removes.xml 02-waydroid.xml; do curl -fsSL "$raw/$f" -o "$tmp/$f"; done
-    # The Halium manifest has no TvSettings to remove; pin vendor/extra to
-    # wd_rev, and take Mesa from our fork at mesa_rev.
-    python3 - "$tmp" "$lm" "$wd_rev" "$mesa_rev" <<'PY'
+    # The Halium manifest has no TvSettings to remove. Pin the projects
+    # carrying our patches and take Mesa from the T70 fork.
+    python3 - "$tmp" "$lm" "$wd_rev" "$mesa_rev" "$wd_hardware_rev" "$wd_device_rev" <<'PY'
 import sys, re
 from pathlib import Path
-d, out, rev, mesa_rev = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+d, out = map(Path, sys.argv[1:3])
+rev, mesa_rev, hw_rev, device_rev = sys.argv[3:]
 body = []
 for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
     t = (d / f).read_text()
@@ -331,8 +335,16 @@ for f in ("00-remotes.xml", "01-removes.xml", "02-waydroid.xml"):
     t = re.sub(r"\s*<remote name=\"gitlab\"[^>]*/>", "", t)
     body.append(t.strip())
 x = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<manifest>\n" + "\n".join(body) + "\n</manifest>\n"
-x = x.replace('name="waydroid/android_vendor_waydroid" remote="ghub" clone-depth="1" revision="refs/heads/dev/lineage-23.2"',
-              'name="waydroid/android_vendor_waydroid" remote="ghub" revision="' + rev + '"')
+for project, revision, depth in (
+    ("android_vendor_waydroid", rev, ""),
+    ("android_hardware_waydroid", hw_rev, ' clone-depth="1"'),
+    ("android_device_waydroid_waydroid", device_rev, ' clone-depth="1"'),
+):
+    prefix = f'name="waydroid/{project}" remote="ghub"'
+    old = f'{prefix} clone-depth="1" revision="refs/heads/dev/lineage-23.2"'
+    if x.count(old) != 1:
+        raise ValueError(f"Unexpected manifest entry for {project}")
+    x = x.replace(old, f'{prefix}{depth} revision="{revision}"')
 mesa = 'path="external/mesa3d" name="WayDroid-ATV/android_external_mesa3d" remote="ghub" clone-depth="1" revision="refs/heads/lineage-18.1"'
 assert x.count(mesa) == 1, "Waydroid's manifest names another Mesa project"
 x = x.replace(mesa, 'path="external/mesa3d" name="t70-pro-multi-os/mesa" remote="ghub" clone-depth="1" revision="' + mesa_rev + '"')
@@ -426,7 +438,7 @@ PY3
     rm -rf "$tmp"
     paths="$(grep -ho 'path="[^"]*"' "$lm" "$extra" "$lineage_extra" | cut -d'"' -f2 | tr '\n' ' ')"
     switch_paths
-    repo sync -c -j8 --force-sync --no-tags --no-clone-bundle $paths
+    repo sync -c -j8 --force-sync --no-tags --no-clone-bundle --optimized-fetch $paths
     ;;
 build|prepare)
     # Back to the manifest's revisions: the Halium patches off, and the
@@ -538,6 +550,33 @@ build|prepare)
     # android_wlegl (after the three hwcomposer patches above).
     grep -q "create_gralloc_dmabuf_wl_buffer" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
+    # An app's SurfaceView layers in its task's window (per-app window mode).
+    grep -q "adopt_surface_views" hardware/waydroid/hwcomposer/modes/waydroid_mode.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-surfaceview-task-window.patch
+    # A new input region each frame (Mir ignores wl_region.subtract).
+    grep -q "input_region = wl_compositor_create_region" hardware/waydroid/hwcomposer/wayland-hwc.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-input-region-per-frame.patch
+    # wl_buffers kept across geometry changes, checked by the allocation's id.
+    [ -f hardware/waydroid/hwcomposer/buffer_cache.h ] \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-keep-wl-buffers.patch
+    # Release fences from the host's wl_buffer.release.
+    [ -f hardware/waydroid/hwcomposer/release_fence.cpp ] \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-release-fences.patch
+    # A cached wl_buffer goes after two seconds without use.
+    grep -q "kIdleTime" hardware/waydroid/hwcomposer/buffer_cache.h \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-idle-wl-buffers-by-time.patch
+    # Why the host ended a connection, in the log.
+    grep -q "log_connection_end" hardware/waydroid/hwcomposer/wayland-hwc.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-log-connection-end.patch
+    # One release fence point per wl_buffer.release.
+    grep -q "signal_one" hardware/waydroid/hwcomposer/release_fence.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-release-per-attachment.patch
+    # A layer's crop in the surface's coordinates for every transform.
+    grep -q "uint32_t transform, float width, float height" hardware/waydroid/hwcomposer/hwcomposer.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-crop-per-transform.patch
+    # Keep the host's millihertz precision in the guest vsync period.
+    grep -Fq "Keep fractional hertz" hardware/waydroid/hwcomposer/hwcomposer.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-fractional-vsync-period.patch
     grep -q '"gralloc_dmabuf_fds.h"' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-validate-plane-fds.patch
     grep -q 'query_buffer_protection' hardware/waydroid/hwcomposer/gralloc_handler.h \
@@ -568,6 +607,17 @@ build|prepare)
         || git -C vendor/extra/init am -q "$patches"/vendor-extra-init-mesa-on-android-vendor-hosts.patch
     grep -q "WAYDROID_MESA_GALLIUM_DRIVERS" device/waydroid/waydroid/waydroid_arm64_only/BoardConfig.mk \
         || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-mesa-drivers-panvk.patch
+    # Apply the software AV1 limits after FFmpeg registers the decoder.
+    if ! grep -Fq 'media_codecs_waydroid_av1_limits.xml' device/waydroid/waydroid/configs/media_codecs.xml; then
+        if ! grep -Fq 'media_codecs_performance_c2.xml' device/waydroid/waydroid/device.mk; then
+            git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-software-av1-limits.patch
+        fi
+        git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-apply-software-av1-limits-in-order.patch
+    fi
+    # The host shell decides the display's shape: an app's orientation
+    # request does not turn the display, whatever the display size.
+    grep -q "display_settings.xml" device/waydroid/waydroid/device.mk \
+        || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-display-ignores-orientation-requests.patch
     # repo sync -d also took the arm64 host port's commits off the projects
     # Waydroid patches too (prebuilts/build-tools: bison, flex, m4 on arm64).
     # Put back each one that is missing.
@@ -627,7 +677,7 @@ restore)
     # The Halium projects at the replaced paths were never fetched into this
     # checkout's .repo/projects (switch_paths removed them): fetch those
     # first, the rest checks out from what is here.
-    repo sync -n -j8 -m t70-halium16-pinned.xml $replaced
+    repo sync -n -j8 --optimized-fetch -m t70-halium16-pinned.xml $replaced
     repo sync -d -l -m t70-halium16-pinned.xml
     # The pin was for this round: the Halium tree may move before the next
     # sync, which then pins it anew. A pin left behind would take the tree

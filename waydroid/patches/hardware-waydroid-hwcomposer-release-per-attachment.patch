@@ -1,0 +1,175 @@
+From 51fbc98490b2b34df88f682169c0bc2f31536464 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sat, 5 Dec 2026 01:44:04 +0900
+Subject: [PATCH] hwcomposer: a release fence point per wl_buffer.release
+
+Mir 2 imports a buffer again at every commit that attaches it, and drops
+the import before: a buffer attached again and still shown gets a
+wl_buffer.release for its earlier attachment. The hwcomposer attaches every
+layer's buffer at every composition, so a release signalled all of the
+buffer's points, its newest too, while the host still showed it, and
+Android could give the buffer back to its producer. Each release now
+signals the oldest point that is left, as the compositor releases
+attachments in order.
+
+The release timeout started at the last attachment, so a buffer shown on a
+still screen had its points signalled at the next composition. It starts
+now when a composition no longer attaches the buffer, and the sweep runs
+at the end of the composition, after its attachments.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/hwcomposer.cpp    |  3 ++-
+ hwcomposer/release_fence.cpp | 19 ++++++++++++++++---
+ hwcomposer/release_fence.h   | 29 ++++++++++++++++++++---------
+ hwcomposer/wayland-hwc.h     |  2 ++
+ 4 files changed, 40 insertions(+), 13 deletions(-)
+
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 33a8493..82cdc48 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -917,7 +917,6 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+             pdev->display->ctl->buffer_map.clear();
+     }
+     pdev->display->ctl->buffer_frame_time = std::chrono::steady_clock::now();
+-    sweep_release_fences(pdev->display->ctl.get());
+ 
+     auto& mode = pdev->selected_mode;
+     mode->setup_set(pdev, contents);
+@@ -957,6 +956,8 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+      * stamped with its time and stay. */
+     if (pdev->should_compose && keep_wl_buffers())
+         buffer_cache::evict_idle(pdev->display->ctl->buffer_map, pdev->display->ctl->buffer_frame_time);
++    /* After the commits too: the buffers this composition attached are known. */
++    sweep_release_fences(pdev->display->ctl.get());
+ 
+     sw_sync_timeline_inc(pdev->timeline_fd, 1);
+     contents->retireFenceFd = sw_sync_fence_create(pdev->timeline_fd, "hwc_contents_release", ++pdev->next_sync_point);
+diff --git a/hwcomposer/release_fence.cpp b/hwcomposer/release_fence.cpp
+index 4e081b1..1bdc0d1 100644
+--- a/hwcomposer/release_fence.cpp
++++ b/hwcomposer/release_fence.cpp
+@@ -22,6 +22,13 @@
+ #include <log/log.h>
+ #include <unistd.h>
+ 
++void release_timeline::signal_one() {
++    if (fd >= 0 && created > signaled) {
++        sw_sync_timeline_inc(fd, 1);
++        ++signaled;
++    }
++}
++
+ void release_timeline::signal_all() {
+     if (fd >= 0 && created > signaled) {
+         sw_sync_timeline_inc(fd, created - signaled);
+@@ -65,7 +72,8 @@ int buffer_release_fence(buffer *buf) {
+         conn->releases[buf->wl_buffer] = timeline;
+     }
+     release_timeline &timeline = *buf->release;
+-    timeline.attached = std::chrono::steady_clock::now();
++    timeline.composition = conn->release_composition;
++    timeline.replaced = {};
+     return sw_sync_fence_create(timeline.fd, "waydroid-release", ++timeline.created);
+ }
+ 
+@@ -75,9 +83,14 @@ void sweep_release_fences(wl_conn *conn) {
+     const auto now = std::chrono::steady_clock::now();
+     std::lock_guard<std::mutex> lock(conn->release_mutex);
+     for (auto &[wl_buf, timeline] : conn->releases) {
+-        if (timeline->created > timeline->signaled && now - timeline->attached > release_timeout())
++        if (timeline->composition == conn->release_composition || timeline->created == timeline->signaled)
++            continue;
++        if (timeline->replaced == std::chrono::steady_clock::time_point{})
++            timeline->replaced = now;
++        else if (now - timeline->replaced > release_timeout())
+             timeline->signal_all();
+     }
++    ++conn->release_composition;
+ }
+ 
+ void forget_release_timeline(buffer *buf) {
+@@ -96,7 +109,7 @@ static void buffer_released(void *data, struct wl_buffer *wl_buf) {
+     std::lock_guard<std::mutex> lock(conn->release_mutex);
+     auto it = conn->releases.find(wl_buf);
+     if (it != conn->releases.end())
+-        it->second->signal_all();
++        it->second->signal_one();
+ }
+ 
+ const struct wl_buffer_listener release_listener {
+diff --git a/hwcomposer/release_fence.h b/hwcomposer/release_fence.h
+index 87f3c3f..02545f0 100644
+--- a/hwcomposer/release_fence.h
++++ b/hwcomposer/release_fence.h
+@@ -24,16 +24,26 @@ struct buffer;
+ struct wl_conn;
+ 
+ /* The release fences of a wl_buffer: a sw_sync timeline with a point for
+- * each time the buffer is attached. The compositor's wl_buffer.release
+- * signals every point so far; so does the buffer going away (closing a
+- * timeline signals what is left), and a point older than the release
+- * timeout. */
++ * each time the buffer is attached. The compositor sends wl_buffer.release
++ * once for each attachment it is done with, oldest first: Mir 2 imports the
++ * buffer again at every commit that attaches it and drops the import before,
++ * so a buffer attached again and still shown is released for its earlier
++ * attachment. Each release therefore signals the next point only. The points
++ * of a buffer that no composition attaches any more are signalled once the
++ * release timeout has passed since it was replaced: a compositor that sends
++ * no release (Mir 1), or one for several attachments, holds nothing up. The
++ * buffer going away closes its timeline, which signals what is left. */
+ struct release_timeline {
+     int fd = -1;
+     uint32_t created = 0;
+     uint32_t signaled = 0;
+-    std::chrono::steady_clock::time_point attached {};
++    /* The composition (wl_conn::release_composition) that last attached the
++     * buffer, and the end of the first one after it without the buffer;
++     * zero while the buffer is attached. */
++    uint64_t composition = 0;
++    std::chrono::steady_clock::time_point replaced {};
+ 
++    void signal_one();
+     void signal_all();
+     ~release_timeline();
+ };
+@@ -46,16 +56,17 @@ struct release_timeline {
+  * the next frame into.
+  *
+  * persist.waydroid.release_fences (default true) turns them on;
+- * persist.waydroid.release_timeout_ms (default 100) is how long a point
+- * waits for wl_buffer.release before it is signalled anyway. Both are read
+- * once. */
++ * persist.waydroid.release_timeout_ms (default 100) is how long the points of
++ * a replaced buffer wait for wl_buffer.release before they are signalled
++ * anyway. Both are read once. */
+ bool release_fences_enabled();
+ 
+ /* A new release fence for one attachment of buf, or -1 (SHM buffers, fences
+  * turned off, no sw_sync). The caller hands it to Android. */
+ int buffer_release_fence(buffer *buf);
+ 
+-/* Signals the points that waited longer than the release timeout. */
++/* At the end of a composition: the buffers it did not attach start their
++ * release timeout, and the points of those past it are signalled. */
+ void sweep_release_fences(wl_conn *conn);
+ 
+ /* Drops buf's timeline from its connection before its wl_buffer goes;
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index a1a8910..df25cb1 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -272,6 +272,8 @@ struct wl_conn {
+      * thread) to meet under release_mutex. */
+     std::mutex release_mutex;
+     std::unordered_map<struct wl_buffer *, std::shared_ptr<release_timeline>> releases;
++    /* Compositions so far, counted by sweep_release_fences() */
++    uint64_t release_composition = 0;
+ 
+     /* Surfaces and seat objects of this connection. */
+     std::map<struct wl_surface *, struct layerFrame> layers;
+-- 
+2.53.0
+

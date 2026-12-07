@@ -1,0 +1,61 @@
+From ca3528d68bceb95c12bdeaccce0b30f04f55e2cf Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sat, 5 Dec 2026 14:10:50 +0900
+Subject: [PATCH] display: an app's orientation request does not turn the
+ display
+
+Waydroid's display is a window of the host's shell, which decides its
+shape and turns it with the device. Android turns its display for an
+app's orientation request unless the display ignores such requests,
+which Android 16 does by itself only on a large screen (smallest width
+600dp or more). With a display size larger than the default the display
+counts as small, so an app that asks for portrait turned the whole
+display inside the host's landscape window.
+
+vendor/etc/display_settings.xml sets ignoreOrientationRequest for the
+display (unique id local:0) whatever the display size: an app that asks
+for the other orientation is letterboxed, as on a large screen.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/display_settings.xml | 11 +++++++++++
+ device.mk                    |  5 +++++
+ 2 files changed, 16 insertions(+)
+ create mode 100644 configs/display_settings.xml
+
+diff --git a/configs/display_settings.xml b/configs/display_settings.xml
+new file mode 100644
+index 0000000..39c4a1c
+--- /dev/null
++++ b/configs/display_settings.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
++<!-- Waydroid display settings (unique id local:0).
++
++     The display is a window of the host shell. The host decides its shape
++     and turns it with the device, so Android does not turn the display when
++     an app asks for an orientation. Such an app is letterboxed instead, as
++     on a large screen, whatever display size is set. -->
++<display-settings>
++    <config identifier="0" />
++    <display name="local:0" ignoreOrientationRequest="true" />
++</display-settings>
+diff --git a/device.mk b/device.mk
+index 45e6feb..c153120 100644
+--- a/device.mk
++++ b/device.mk
+@@ -106,6 +106,11 @@ PRODUCT_PACKAGES += \
+     hwcomposer.drm_minigbm \
+     hwcomposer.waydroid
+ 
++# The host shell decides the display shape, so an app's orientation
++# request does not turn the display.
++PRODUCT_COPY_FILES += \
++    $(LOCAL_PATH)/configs/display_settings.xml:$(TARGET_COPY_OUT_VENDOR)/etc/display_settings.xml
++
+ PRODUCT_PACKAGES += \
+     android.hardware.graphics.common-V4-ndk
+ 
+-- 
+2.53.0
+

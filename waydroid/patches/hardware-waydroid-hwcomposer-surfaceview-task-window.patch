@@ -1,0 +1,115 @@
+From b8e9851f2a369b723ef8d26acb0124545a85191d Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 21:43:05 +0900
+Subject: [PATCH] hwcomposer: SurfaceView layers go to their task's window
+
+A SurfaceView (a video, a camera preview, a game's surface) is a layer of
+its own. Its name carries the package and activity of the window it
+belongs to ("<id> SurfaceView[<package>/<activity>](BLAST)", and
+"$Background" for its backdrop) but not the "TID:" prefix of the window's
+layer, so the per-app window mode found no window for it. The mode still
+claims every layer as an overlay in prepare, so SurfaceFlinger left it to
+the composer and nothing drew it: a video played with sound and no
+picture.
+
+split_layer_names_helper now counts such a layer as one of the task whose
+window layer in the same frame has the same package and activity, or else
+the same package, the nearest in z-order. The task's window then takes it
+like its other layers, in z-order: a SurfaceView below its window shows
+through the window's transparent hole.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/modes/waydroid_mode.cpp | 56 ++++++++++++++++++++++++++++++
+ hwcomposer/modes/waydroid_mode.h   |  1 +
+ 2 files changed, 57 insertions(+)
+
+diff --git a/hwcomposer/modes/waydroid_mode.cpp b/hwcomposer/modes/waydroid_mode.cpp
+index 6e79cde..86d55c0 100644
+--- a/hwcomposer/modes/waydroid_mode.cpp
++++ b/hwcomposer/modes/waydroid_mode.cpp
+@@ -115,6 +115,61 @@ layer_info split_layer_names_helper::split_layer_name(const std::string &layer_n
+     }
+ }
+ 
++namespace {
++/* The package and activity of an app's SurfaceView layer, from the part of
++ * its name before the '#': "<id> SurfaceView[<package>/<activity>](BLAST)",
++ * or the same with "$Background" after the bracket. */
++bool surface_view_owner(const std::string &name, std::string &package, std::string &activity) {
++    static const std::string tag = "SurfaceView[";
++    const auto open = name.find(tag);
++    if (open == std::string::npos)
++        return false;
++    const auto start = open + tag.size();
++    const auto close = name.find(']', start);
++    const auto slash = name.find('/', start);
++    if (close == std::string::npos || slash == std::string::npos || slash >= close || slash == start)
++        return false;
++    package = name.substr(start, slash - start);
++    activity = name.substr(slash + 1, close - slash - 1);
++    return true;
++}
++} // namespace
++
++/* A SurfaceView (a video, a camera preview, a game's surface) is a layer of
++ * its own. Its name has the package and activity of the window it belongs
++ * to, but not the "TID:" of that window's layer, so as a raw name it reached
++ * no window in the per-app window mode; that mode still claims every layer
++ * as an overlay, so SurfaceFlinger left it to the composer and nothing drew
++ * it (a video played with sound and no picture). It counts as a layer of
++ * the task whose window layer in the same frame has the same package and
++ * activity, or else the same package, the nearest in z-order. */
++void split_layer_names_helper::adopt_surface_views() {
++    for (size_t l = 0; l < layer_infos.size(); l++) {
++        std::string package, activity;
++        if (layer_infos[l].type != LayerSplitType::RawName
++                || !surface_view_owner(layer_infos[l].aid, package, activity))
++            continue;
++        const layer_info *owner = nullptr;
++        bool owner_same_activity = false;
++        size_t owner_distance = 0;
++        for (size_t o = 0; o < layer_infos.size(); o++) {
++            const auto &candidate = layer_infos[o];
++            if (candidate.type != LayerSplitType::TID || candidate.aid != package)
++                continue;
++            const bool same_activity = candidate.component == activity;
++            const size_t distance = o > l ? o - l : l - o;
++            if (!owner || (same_activity && !owner_same_activity)
++                    || (same_activity == owner_same_activity && distance < owner_distance)) {
++                owner = &candidate;
++                owner_same_activity = same_activity;
++                owner_distance = distance;
++            }
++        }
++        if (owner)
++            layer_infos[l] = {LayerSplitType::TID, owner->aid, owner->tid, owner->component};
++    }
++}
++
+ void split_layer_names_helper::setup(waydroid_hwc_composer_device_1 *pdev, const hwc_layer_1 *layers, size_t count_of_layers) {
+     layer_infos.reserve(count_of_layers);
+     for (size_t l = 0; l < count_of_layers; l++) {
+@@ -129,6 +184,7 @@ void split_layer_names_helper::setup(waydroid_hwc_composer_device_1 *pdev, const
+         }();
+         layer_infos.push_back(split_layer_name(name));
+     }
++    adopt_surface_views();
+ }
+ 
+ const std::string& layer_info::key() const {
+diff --git a/hwcomposer/modes/waydroid_mode.h b/hwcomposer/modes/waydroid_mode.h
+index a93cb50..0b7112e 100644
+--- a/hwcomposer/modes/waydroid_mode.h
++++ b/hwcomposer/modes/waydroid_mode.h
+@@ -97,6 +97,7 @@ class split_layer_names_helper {
+     std::vector<layer_info> layer_infos;
+ 
+     static layer_info split_layer_name(const std::string &layer_name);
++    void adopt_surface_views();
+ 
+   public:
+     void setup(waydroid_hwc_composer_device_1 *pdev, const hwc_layer_1 *layers, size_t count_of_layers);
+-- 
+2.53.0
+

@@ -1,0 +1,49 @@
+From fe2814d867e03583d1a61918ea0a46a111954817 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 21:50:21 +0900
+Subject: [PATCH] hwcomposer: a new input region for each frame
+
+Every frame a window's input region starts empty and the window's layers
+add their rectangles to it. It was emptied by subtracting everything from
+the region object of the frame before. Mir does not implement
+wl_region.subtract (it logs a warning and ignores it), so there the region
+kept the rectangles of every frame: the window's input region grew each
+frame, and the warning went to the log each frame.
+
+The region object is replaced by a new, empty one instead;
+wl_surface.set_input_region copies a region, so the old one can be
+destroyed at once. A window whose connection has no compositor bound
+still subtracts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/wayland-hwc.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index d4d27ae..50da3ad 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -931,8 +931,18 @@ void window::reset_per_set_state() {
+      * dropping it every frame left snapshot_inactive_app_window with nothing
+      * to snapshot from the second frame a card is absent onwards -- so its
+      * wait for the WMS snapshot file could never make progress. */
++    /* Each frame the input region starts empty and the window's layers add
++     * their rectangles. A new region rather than subtracting everything from
++     * the last one: Mir does not implement wl_region.subtract (it logs a
++     * warning and ignores it), so there the region kept every frame's
++     * rectangles. set_input_region copies a region, so the old one can go. */
+     if (input_region) {
+-        wl_region_subtract(input_region, 0, 0, INT_MAX, INT_MAX);
++        if (conn && conn->compositor) {
++            wl_region_destroy(input_region);
++            input_region = wl_compositor_create_region(conn->compositor);
++        } else {
++            wl_region_subtract(input_region, 0, 0, INT_MAX, INT_MAX);
++        }
+     }
+ }
+ 
+-- 
+2.53.0
+

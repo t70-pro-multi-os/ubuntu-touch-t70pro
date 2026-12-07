@@ -1,0 +1,63 @@
+From ae46e6f0080110b00a8816db7f46f942402829be Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sat, 5 Dec 2026 01:28:15 +0900
+Subject: [PATCH] hwcomposer: log why a connection ended
+
+The compositor closes the connection of a client that raised a protocol
+error, or that it cannot send to, and the hwcomposer reconnects; a client
+that ends each new connection at once reconnects every half second. The log
+said only that the client was disconnected, with the errno of the read. It
+says now whether the compositor raised a protocol error, with its code and
+the interface and id of the object it names, or closed the connection
+without one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/wayland-hwc.cpp | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index d8bd61e..e113a6f 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -4020,6 +4020,25 @@ void reconnect_display(struct display *display) {
+     wl_conn_reconnect(display->ctl.get());
+ }
+ 
++/* Why a connection ended: a protocol error that the compositor raised
++ * (libwayland logs its message through wayland_log_handler as it arrives;
++ * here are its code and the object it names), or the socket's error when the
++ * compositor closed the connection without one, as it does with a client
++ * that it cannot send to. */
++static void log_connection_end(struct wl_conn *conn, int dispatch_errno) {
++    const char *which = conn->is_ctl ? "ctl" : "task";
++    const int err = wl_display_get_error(conn->display);
++    if (err == EPROTO) {
++        const struct wl_interface *interface = nullptr;
++        uint32_t id = 0;
++        const uint32_t code = wl_display_get_protocol_error(conn->display, &interface, &id);
++        ALOGE("%s connection ended by protocol error %u on %s@%u", which, code,
++              interface ? interface->name : "(destroyed object)", id);
++    } else {
++        ALOGE("%s connection ended: %s", which, strerror(err ? err : dispatch_errno));
++    }
++}
++
+ static void* wl_conn_thread(void* data) {
+     auto* conn = static_cast<struct wl_conn *>(data);
+ 
+@@ -4028,8 +4047,11 @@ static void* wl_conn_thread(void* data) {
+     while (true) {
+         if (wl_display_dispatch(conn->display) != -1)
+             continue;
++        const int dispatch_errno = errno;
+ 
+         conn->wl_alive = false;
++        if (!conn->stopping)
++            log_connection_end(conn, dispatch_errno);
+ 
+         /* Torn down on purpose, or a task connection whose session is simply
+          * gone: exit and let the joiner clean up. Only ctl is reconnected. */
+-- 
+2.53.0
+

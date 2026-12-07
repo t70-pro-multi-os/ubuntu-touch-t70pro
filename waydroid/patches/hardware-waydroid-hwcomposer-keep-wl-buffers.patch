@@ -1,0 +1,215 @@
+From 503838571225b8240e3e6d77f7b9e2510b7ff4e2 Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Wed, 2 Dec 2026 21:52:42 +0900
+Subject: [PATCH] hwcomposer: keep wl_buffers across geometry changes
+
+The wl_buffer cache, keyed by gralloc handle, was emptied at every
+HWC_GEOMETRY_CHANGED, since a new buffer can get the handle of a freed
+one. Android 16's SurfaceFlinger sets that flag for most frames, so a new
+wl_buffer was made for nearly every layer of nearly every frame, and the
+compositor imported each of them again.
+
+An entry now also holds the allocation's id (IMapper BufferId) and
+stands for the buffer behind its handle only while the metadata and that
+id match. At a geometry change only entries without an id go, as all did
+before; an entry no layer has used for 300 compositions goes as well, so
+the imports of freed buffers are not kept. The rules are in
+buffer_cache.h. persist.waydroid.keep_wl_buffers=false (read when the
+composer starts) empties the cache at every geometry change again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/buffer_cache.h | 57 +++++++++++++++++++++++++++++++++++++++
+ hwcomposer/hwcomposer.cpp | 46 ++++++++++++++++++++++++++-----
+ hwcomposer/wayland-hwc.h  |  7 +++++
+ 3 files changed, 103 insertions(+), 7 deletions(-)
+ create mode 100644 hwcomposer/buffer_cache.h
+
+diff --git a/hwcomposer/buffer_cache.h b/hwcomposer/buffer_cache.h
+new file mode 100644
+index 0000000..9b68142
+--- /dev/null
++++ b/hwcomposer/buffer_cache.h
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (C) 2026 The Waydroid Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#pragma once
++
++#include <cstdint>
++
++/* The rules of a connection's wl_buffer cache (wl_conn::buffer_map), which is
++ * keyed by gralloc handle. A handle can be reused for another buffer once the
++ * first is freed, so an entry stands for the buffer now behind its handle
++ * only while the metadata and the allocation's id (IMapper's BufferId) match;
++ * an entry without an id (the mapper gave none) cannot be checked that way.
++ * Entries no layer has used for kIdleFrames compositions go, so the cache
++ * does not keep the imports of freed buffers alive. */
++namespace buffer_cache {
++
++constexpr uint64_t kIdleFrames = 300;
++
++template <typename Buffer, typename Metadata>
++bool same_buffer(const Buffer &cached, const Metadata &metadata, uint64_t alloc_id) {
++    return cached.metadata == metadata && cached.alloc_id == alloc_id;
++}
++
++template <typename Map>
++void evict_idle(Map &map, uint64_t frame) {
++    for (auto it = map.begin(); it != map.end();) {
++        if (frame - it->second->last_used > kIdleFrames)
++            it = map.erase(it);
++        else
++            ++it;
++    }
++}
++
++template <typename Map>
++void evict_unidentified(Map &map) {
++    for (auto it = map.begin(); it != map.end();) {
++        if (!it->second->alloc_id)
++            it = map.erase(it);
++        else
++            ++it;
++    }
++}
++
++} // namespace buffer_cache
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 9f9a876..2a018b9 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -44,9 +44,11 @@
+ 
+ #define ATRACE_TAG ATRACE_TAG_GRAPHICS
+ #include <cutils/trace.h>
++#include <ui/GraphicBufferMapper.h>
+ #include <utils/Trace.h>
+ 
+ #include "WaydroidClipboard.h"
++#include "buffer_cache.h"
+ #include "WaydroidWindow.h"
+ #include "gralloc_handler.h"
+ #include "egl-tools.h"
+@@ -88,13 +90,31 @@ namespace {
+         return src;
+     }
+ 
+-    std::shared_ptr<buffer> find_cached_buffer(waydroid_hwc_composer_device_1 *pdev, const buffer_metadata &metadata, buffer_handle_t handle) {
++    /* Cached wl_buffers outlive geometry changes (persist.waydroid.keep_wl_buffers,
++     * default on): A16's SurfaceFlinger flags most frames HWC_GEOMETRY_CHANGED,
++     * and emptying the cache on each one made a new wl_buffer of every layer
++     * for nearly every frame, which the compositor then imported again. A
++     * reused handle is caught by the allocation's id instead (buffer_cache.h).
++     * Read once; the container's restart applies a change. */
++    bool keep_wl_buffers() {
++        static const bool keep = property_get_bool("persist.waydroid.keep_wl_buffers", true);
++        return keep;
++    }
++
++    uint64_t allocation_id(buffer_handle_t handle) {
++        uint64_t id = 0;
++        if (!keep_wl_buffers() || android::GraphicBufferMapper::get().getBufferId(handle, &id) != android::OK)
++            return 0;
++        return id;
++    }
++
++    std::shared_ptr<buffer> find_cached_buffer(waydroid_hwc_composer_device_1 *pdev, const buffer_metadata &metadata,
++                                               buffer_handle_t handle, uint64_t alloc_id) {
+         auto it = pdev->display->ctl->buffer_map.find(handle);
+         if (it != pdev->display->ctl->buffer_map.end()) {
+-            /* FIXME We can't be sure that our cached buffer actually refers to the buffer corresponding to the given handle
+-             * It's possible that a new buffer got the same handle after the old one was destroyed
+-             * At least check for the metadata to match. This way this situation is hopefully unlikely */
+-            if (it->second->metadata != metadata) {
++            /* A new buffer can get the handle of a freed one: the metadata, and
++             * the allocation's id where the mapper gives one, must match. */
++            if (!buffer_cache::same_buffer(*it->second, metadata, alloc_id)) {
+                 pdev->display->ctl->buffer_map.erase(it);
+             } else {
+                 return it->second;
+@@ -131,7 +151,8 @@ namespace {
+                   pos, pdev->display->layer_handles_ext.size());
+             return nullptr;
+         }
+-        std::shared_ptr<buffer> buf = find_cached_buffer(pdev, metadata, layer->handle);
++        const uint64_t alloc_id = allocation_id(layer->handle);
++        std::shared_ptr<buffer> buf = find_cached_buffer(pdev, metadata, layer->handle, alloc_id);
+ 
+         if (!buf) {
+             std::unique_ptr<buffer> result;
+@@ -143,6 +164,7 @@ namespace {
+                 ALOGE("failed to create a wayland buffer");
+                 return nullptr;
+             }
++            result->alloc_id = alloc_id;
+             auto emplace_result = pdev->display->ctl->buffer_map.emplace(layer->handle, std::shared_ptr<buffer>(std::move(result)));
+             assert(emplace_result.second);
+             buf = emplace_result.first->second;
+@@ -153,6 +175,8 @@ namespace {
+                       creates, pdev->display->ctl->buffer_map.size());
+         }
+ 
++        buf->last_used = pdev->display->ctl->buffer_frame;
++
+         /* SHM buffers (the pointer's, with wl_cursor on Mir) are copies, so
+          * refresh one only when its frame changed: with the pointer shown,
+          * every composition used to read it back, once per frame. Wait for
+@@ -883,7 +907,15 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+             ALOGI("geometry changed #%u with same layer set: %s (map=%zu)",
+                   geom_count, names.c_str(), pdev->display->ctl->buffer_map.size());
+         }
+-        pdev->display->ctl->buffer_map.clear();
++        /* Kept entries are checked by the allocation's id on lookup; those
++         * without one go here, as every entry did before. */
++        if (keep_wl_buffers())
++            buffer_cache::evict_unidentified(pdev->display->ctl->buffer_map);
++        else
++            pdev->display->ctl->buffer_map.clear();
++    }
++    if (pdev->should_compose && keep_wl_buffers()) {
++        buffer_cache::evict_idle(pdev->display->ctl->buffer_map, ++pdev->display->ctl->buffer_frame);
+     }
+ 
+     auto& mode = pdev->selected_mode;
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 001bb8d..d517780 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -153,6 +153,11 @@ struct buffer {
+     bool shm_filled = false;
+     int size = 0;
+ 
++    /* The allocation's id (IMapper BufferId), 0 when the mapper gave none,
++     * and the composition that last used this buffer (buffer_cache.h). */
++    uint64_t alloc_id = 0;
++    uint64_t last_used = 0;
++
+     ~buffer();
+ };
+ 
+@@ -247,6 +252,8 @@ struct wl_conn {
+ 
+     /* A wl_buffer belongs to the connection it was created on. */
+     std::unordered_map<buffer_handle_t, std::shared_ptr<buffer>> buffer_map;
++    /* Compositions counted for buffer_map's idle eviction (buffer_cache.h). */
++    uint64_t buffer_frame = 0;
+ 
+     /* Surfaces and seat objects of this connection. */
+     std::map<struct wl_surface *, struct layerFrame> layers;
+-- 
+2.53.0
+

@@ -1,0 +1,59 @@
+From 5da9a72c3a1e6c9756842bccde3a2d2ddbc2615c Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sat, 5 Dec 2026 00:35:22 +0900
+Subject: [PATCH] media: the software AV1 decoder offered for small sizes only
+
+The ffmpeg codec2 store's AV1 decoder decodes on the CPU, and its list
+gives sizes up to 2048x2048 without a rate. Players then took it for
+1080p and larger AV1 streams rather than a host's hardware decoder for
+another format, and decoded them on the CPU.
+
+media_codecs_performance_c2.xml, read after the codec lists, updates the
+codec to sizes up to 1280x1280 and 1280x720 at 30 frames a second.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ configs/media_codecs_performance_c2.xml | 18 ++++++++++++++++++
+ device.mk                               |  1 +
+ 2 files changed, 19 insertions(+)
+ create mode 100644 configs/media_codecs_performance_c2.xml
+
+diff --git a/configs/media_codecs_performance_c2.xml b/configs/media_codecs_performance_c2.xml
+new file mode 100644
+index 0000000..07a122f
+--- /dev/null
++++ b/configs/media_codecs_performance_c2.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8" ?>
++<!-- The container's software AV1 decoder (the ffmpeg codec2 store, on the
++     CPU) for small sizes only. Its own list gives sizes up to 2048x2048 and
++     no rate, so players took it for 1080p and larger AV1 streams rather than
++     a host's hardware decoder for another format. Read after the codec lists
++     (media_codecs_c2.xml), this updates the codec: up to 1280x1280, and
++     1280x720 at 30 frames a second. -->
++<MediaCodecs>
++    <Decoders>
++        <MediaCodec name="c2.ffmpeg.av1.decoder" type="video/av01" update="true">
++            <Limit name="size" min="2x2" max="1280x1280" />
++            <Limit name="block-size" value="16x16" />
++            <Limit name="block-count" range="1-6400" />
++            <Limit name="blocks-per-second" range="1-108000" />
++            <Limit name="performance-point-1280x720" value="30" />
++        </MediaCodec>
++    </Decoders>
++</MediaCodecs>
+diff --git a/device.mk b/device.mk
+index 8a325f5..45e6feb 100644
+--- a/device.mk
++++ b/device.mk
+@@ -211,6 +211,7 @@ PRODUCT_PACKAGES += \
+ # Media
+ PRODUCT_COPY_FILES += \
+     $(LOCAL_PATH)/configs/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml \
++    $(LOCAL_PATH)/configs/media_codecs_performance_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_performance_c2.xml \
+     $(LOCAL_PATH)/configs/media_profiles.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml \
+     frameworks/av/media/libstagefright/data/media_codecs_google_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_google_c2.xml \
+     frameworks/av/media/libstagefright/data/media_codecs_google_c2_audio.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_google_c2_audio.xml \
+-- 
+2.53.0
+

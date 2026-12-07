@@ -1,0 +1,101 @@
+From e24640de03c665c8b0d849c4735a508ecb3ee0da Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sat, 5 Dec 2026 14:39:07 +0900
+Subject: [PATCH] hwcomposer: a layer's crop in surface coordinates for every
+ transform
+
+A layer with a transform is attached with that buffer transform, and its
+source crop becomes the wp_viewport source. HWC gives the crop in the
+pixels of the buffer as it is stored; wp_viewport takes its source in
+surface coordinates, after the buffer transform. The crop was only
+transposed for the transforms with a quarter turn and passed as it was
+for the others, which is right for a crop that covers the buffer or sits
+in its middle, and for FLIP_V_ROT_90. For any other crop, such as a
+decoder's picture without the padding rows and columns of its buffer, the
+viewport named other pixels: the padding at one edge and not the picture's
+last rows at the other.
+
+The crop is now carried through the transform as HWC applies it, the flips
+first and then the quarter turn clockwise, with the buffer's width and
+height, as the scene path's transform_crop() does.
+
+FLIP_H and FLIP_V were given each other's buffer transform:
+wl_output.transform's flipped is a flip around the vertical axis, left to
+right, which is FLIP_H, and flipped-180 is the flip top to bottom, FLIP_V.
+The transforms with a quarter turn were already right.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ hwcomposer/hwcomposer.cpp  | 26 +++++++++++++++++++++-----
+ hwcomposer/wayland-hwc.cpp |  6 ++++--
+ 2 files changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index 82cdc48..54f7401 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -78,13 +78,28 @@ namespace {
+     /* See hwc_open: one wayland connection per streamed task. */
+     constexpr bool kPerTaskConns = true;
+ 
+-    hwc_frect_t rect_apply_transform(hwc_frect_t src, uint32_t transform) {
+-        /* Transform bits are defined so that for both 90° and 270° this bit is set */
++    /* A layer's source crop, which HWC gives in the pixels of the buffer as
++     * it is stored (width x height), in the coordinates wp_viewport wants
++     * its source in: the surface's, that is, the buffer after the layer's
++     * transform. HWC applies the flips first and then turns the picture a
++     * quarter clockwise: a row the crop leaves out at the buffer's bottom is
++     * at the surface's left after the turn, and at its top after both flips. */
++    hwc_frect_t rect_apply_transform(hwc_frect_t src, uint32_t transform, float width, float height) {
++        if (transform & HWC_TRANSFORM_FLIP_H) {
++            const float left = width - src.right, right = width - src.left;
++            src.left = left;
++            src.right = right;
++        }
++        if (transform & HWC_TRANSFORM_FLIP_V) {
++            const float top = height - src.bottom, bottom = height - src.top;
++            src.top = top;
++            src.bottom = bottom;
++        }
+         if (transform & HWC_TRANSFORM_ROT_90) {
+             return hwc_frect_t {
+-                .left = src.top,
++                .left = height - src.bottom,
+                 .top = src.left,
+-                .right = src.bottom,
++                .right = height - src.top,
+                 .bottom = src.right
+             };
+         }
+@@ -601,7 +616,8 @@ static int apply_hwc_layer_to_surface_context(waydroid_hwc_composer_device_1 *pd
+     surface_context.set_buffer_transform(hwc_transform_to_buffer_transform(hwc_layer->transform));
+     // Scaling can only be supported correctly with wp_viewport
+     if (surface_context.viewport) {
+-        surface_context.set_crop(rect_apply_transform(hwc_layer->sourceCropf, hwc_layer->transform));
++        surface_context.set_crop(rect_apply_transform(hwc_layer->sourceCropf, hwc_layer->transform,
++                                                      buf->metadata.width, buf->metadata.height));
+         surface_context.set_display_frame(hwc_layer->displayFrame, pdev->display->scale);
+     } else {
+         surface_context.set_buffer_scale(pdev->display->scale);
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index e113a6f..ce4b52e 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -858,10 +858,12 @@ BufferTransform hwc_transform_to_buffer_transform(uint32_t hwc_transform) {
+     switch (hwc_transform) {
+         case 0:
+             return BufferTransform::Normal;
++        /* wl_output.transform's flipped is a flip around the vertical axis,
++         * left to right: HWC's FLIP_H. Top to bottom is that and a half turn. */
+         case HWC_TRANSFORM_FLIP_H:
+-            return BufferTransform::Flip_Rot_180;
+-        case HWC_TRANSFORM_FLIP_V:
+             return BufferTransform::Flip;
++        case HWC_TRANSFORM_FLIP_V:
++            return BufferTransform::Flip_Rot_180;
+         case HWC_TRANSFORM_ROT_90:
+             return BufferTransform::Rot_90;
+         case HWC_TRANSFORM_ROT_180:
+-- 
+2.53.0
+

@@ -1,0 +1,133 @@
+From 73e0616ec28e9c20c2a8344c1bf6946ebedbf10d Mon Sep 17 00:00:00 2001
+From: lexia lim <limlexia@gmail.com>
+Date: Sat, 5 Dec 2026 01:28:15 +0900
+Subject: [PATCH] hwcomposer: an idle wl_buffer goes after two seconds
+
+The cache dropped a wl_buffer once 300 compositions had passed without a
+layer using it. While the screen is still no composition runs, and the
+compositor keeps every cached buffer imported, with its memory: the pool of
+a video decoder that Android freed when its video ended stays alive on the
+host. An entry goes once no composition has used it for two seconds. The
+sweep runs after the composition's commits, so the buffers that composition
+used stay.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ hwcomposer/buffer_cache.h | 18 ++++++++++++------
+ hwcomposer/hwcomposer.cpp | 11 +++++++----
+ hwcomposer/wayland-hwc.h  | 10 ++++++----
+ 3 files changed, 25 insertions(+), 14 deletions(-)
+
+diff --git a/hwcomposer/buffer_cache.h b/hwcomposer/buffer_cache.h
+index 9b68142..298b425 100644
+--- a/hwcomposer/buffer_cache.h
++++ b/hwcomposer/buffer_cache.h
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ 
++#include <chrono>
+ #include <cstdint>
+ 
+ /* The rules of a connection's wl_buffer cache (wl_conn::buffer_map), which is
+@@ -23,21 +24,26 @@
+  * first is freed, so an entry stands for the buffer now behind its handle
+  * only while the metadata and the allocation's id (IMapper's BufferId) match;
+  * an entry without an id (the mapper gave none) cannot be checked that way.
+- * Entries no layer has used for kIdleFrames compositions go, so the cache
+- * does not keep the imports of freed buffers alive. */
++ * Entries no layer has used for kIdleTime go: the compositor keeps each
++ * cached buffer imported, and with it the memory of a buffer Android has
++ * freed (a video decoder's pool once its video ends), also while the screen
++ * is still and nothing is composed. A decoder or a layer's queue comes back
++ * to each of its buffers well within that time. */
+ namespace buffer_cache {
+ 
+-constexpr uint64_t kIdleFrames = 300;
++constexpr std::chrono::milliseconds kIdleTime{2000};
+ 
+ template <typename Buffer, typename Metadata>
+ bool same_buffer(const Buffer &cached, const Metadata &metadata, uint64_t alloc_id) {
+     return cached.metadata == metadata && cached.alloc_id == alloc_id;
+ }
+ 
+-template <typename Map>
+-void evict_idle(Map &map, uint64_t frame) {
++/* now: the time of the composition that has just stamped the buffers its
++ * layers use. */
++template <typename Map, typename TimePoint>
++void evict_idle(Map &map, TimePoint now) {
+     for (auto it = map.begin(); it != map.end();) {
+-        if (frame - it->second->last_used > kIdleFrames)
++        if (now - it->second->last_used > kIdleTime)
+             it = map.erase(it);
+         else
+             ++it;
+diff --git a/hwcomposer/hwcomposer.cpp b/hwcomposer/hwcomposer.cpp
+index a65898a..33a8493 100644
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -176,7 +176,7 @@ namespace {
+                       creates, pdev->display->ctl->buffer_map.size());
+         }
+ 
+-        buf->last_used = pdev->display->ctl->buffer_frame;
++        buf->last_used = pdev->display->ctl->buffer_frame_time;
+ 
+         /* SHM buffers (the pointer's, with wl_cursor on Mir) are copies, so
+          * refresh one only when its frame changed: with the pointer shown,
+@@ -916,9 +916,7 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+         else
+             pdev->display->ctl->buffer_map.clear();
+     }
+-    if (pdev->should_compose && keep_wl_buffers()) {
+-        buffer_cache::evict_idle(pdev->display->ctl->buffer_map, ++pdev->display->ctl->buffer_frame);
+-    }
++    pdev->display->ctl->buffer_frame_time = std::chrono::steady_clock::now();
+     sweep_release_fences(pdev->display->ctl.get());
+ 
+     auto& mode = pdev->selected_mode;
+@@ -955,6 +953,11 @@ static int hwc_set(struct hwc_composer_device_1* dev,size_t numDisplays,
+     }
+     wl_display_flush(pdev->display->ctl->display);
+ 
++    /* After the commits, so that the buffers this composition used are
++     * stamped with its time and stay. */
++    if (pdev->should_compose && keep_wl_buffers())
++        buffer_cache::evict_idle(pdev->display->ctl->buffer_map, pdev->display->ctl->buffer_frame_time);
++
+     sw_sync_timeline_inc(pdev->timeline_fd, 1);
+     contents->retireFenceFd = sw_sync_fence_create(pdev->timeline_fd, "hwc_contents_release", ++pdev->next_sync_point);
+ 
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index cebe692..a1a8910 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -160,9 +160,10 @@ struct buffer {
+     int size = 0;
+ 
+     /* The allocation's id (IMapper BufferId), 0 when the mapper gave none,
+-     * and the composition that last used this buffer (buffer_cache.h). */
++     * and the time of the composition that last used this buffer
++     * (buffer_cache.h). */
+     uint64_t alloc_id = 0;
+-    uint64_t last_used = 0;
++    std::chrono::steady_clock::time_point last_used{};
+ 
+     /* Release fences of its attachments (release_fence.cpp); none for SHM
+      * buffers, which are copies. */
+@@ -262,8 +263,9 @@ struct wl_conn {
+ 
+     /* A wl_buffer belongs to the connection it was created on. */
+     std::unordered_map<buffer_handle_t, std::shared_ptr<buffer>> buffer_map;
+-    /* Compositions counted for buffer_map's idle eviction (buffer_cache.h). */
+-    uint64_t buffer_frame = 0;
++    /* The time of the current composition, stamped on the buffers its layers
++     * use, for buffer_map's idle eviction (buffer_cache.h). */
++    std::chrono::steady_clock::time_point buffer_frame_time{};
+ 
+     /* The release timelines of this connection's wl_buffers, for
+      * wl_buffer.release (dispatch thread) and the buffers' owners (compose
+-- 
+2.53.0
+
