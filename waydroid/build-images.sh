@@ -2,7 +2,8 @@
 # Waydroid images for an Android 16 (HALIUM_16) host, from the Halium 16 tree
 # (LineageOS 23.2): Waydroid's own lineage-23.2 manifests and patches at
 # android_vendor_waydroid 3258696f1c06ad9d304220ad977f6f4331d65cfa, the Halium patches taken off for the build.
-#   waydroid/build-images.sh sync|build|restore
+#   waydroid/build-images.sh sync|prepare|build|restore
+#   waydroid/build-images.sh prepare       apply the patches before an m build
 #   waydroid/build-images.sh images        after build: the images again, in
 #                                          the tree as it is (a change made
 #                                          there since; the patches are not
@@ -178,6 +179,7 @@
 # Mesa (WayDroid-ATV/android_external_mesa3d). On an arm64 build host its
 # build-time compilers come from waydroid/mesa-host-tools.sh.
 set -euo pipefail
+action=${1:?sync, prepare, build, images, m or restore}
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 patches="$here/patches"
 tree=$(realpath -- "${T70_HALIUM_TREE:-$HOME/halium-16}")
@@ -306,7 +308,7 @@ out_dir=$(realpath -m -- "$OUT_DIR")
 # host/build-halium.sh hides vendor/securevideoblit from Soong when it ends;
 # the same here, for a run of it that was killed before it could.
 [ ! -d vendor/securevideoblit ] || : > vendor/securevideoblit/.find-ignore
-case "${1:?sync, build, images, m or restore}" in
+case "$action" in
 sync)
     # Without the projects of other local manifests (the GSI build's
     # t70-gsi-extra.xml): those stay in place for the restore, and repo
@@ -426,7 +428,7 @@ PY3
     switch_paths
     repo sync -c -j8 --force-sync --no-tags --no-clone-bundle $paths
     ;;
-build)
+build|prepare)
     # Back to the manifest's revisions: the Halium patches off, and the
     # Waydroid ones an earlier run applied, which do not apply twice.
     stash_host
@@ -587,7 +589,9 @@ build)
     if grep -qE '^\s+Conflicts\s+\S+\.patch' "$state/waydroid16-patches.log"; then
         echo "Waydroid patches conflict:"; grep -E '^\s+Conflicts\s+\S+\.patch' "$state/waydroid16-patches.log"; exit 1
     fi
-    build_images
+    if [ "$action" = build ]; then
+        build_images
+    fi
     ;;
 images)
     build_images

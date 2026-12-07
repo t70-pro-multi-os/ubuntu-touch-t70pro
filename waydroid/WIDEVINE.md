@@ -143,7 +143,8 @@ boot with a different platform key. For a release build, sign the Android
 target-files package with the project's approved release keys before
 extracting its system image. [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds)
 
-With the Waydroid product checkout prepared by `build-images.sh`, build its
+Use `build-images.sh sync` and `build-images.sh prepare` to prepare the
+Waydroid product checkout before building specific targets. Build its
 target-files and matching OTA tools using Android's `user` build variant.
 Use Android's `OUT_DIR` to keep these build outputs in a dedicated directory
 while using the existing source checkout.
