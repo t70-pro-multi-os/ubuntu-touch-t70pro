@@ -141,6 +141,9 @@
 #   hardware-waydroid-hwcomposer-validate-plane-fds.patch
 #                  select the dma-bufs in each handle, skipping metadata fds,
 #                  and require them to match the mapper's plane layout
+#   hardware-waydroid-hwcomposer-linear-p010.patch
+#                  use the verified linear layout for standard Android P010
+#                  when the allocator omits its DRM FourCC
 #   vendor-extra-init-mesa-on-android-vendor-hosts.patch
 #                  waydroid-init takes a host for Halium only with the host's
 #                  vendor bound over /vendor_extra (the bare directory is in
@@ -535,6 +538,8 @@ build)
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-scene-release.patch
     grep -qF 'pdev->task_streams = !protected_overlay_enabled()' hardware/waydroid/hwcomposer/hwcomposer.cpp \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-overlay-mode.patch
+    grep -qF 'missing verified linear P010 plane layout' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-linear-p010.patch
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it
