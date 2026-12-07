@@ -250,15 +250,16 @@ Build the native package on an Arch Linux ARM64 machine with the distribution's
 normal `makepkg` tool and dependencies. The recipe installs under
 `/opt/t70-mesa`, preserving Arch's system Mesa files. Pass the archive made
 from the target's Meson staging tree, its SHA-256, a package version, and an
-existing output directory:
+existing output directory. Pass a final release number when rebuilding the
+same Mesa version with packaging changes. The default is `1`.
 
 ```sh
 mkdir -p out
 host/build-arch-package.sh \
   /path/to/t70-mesa-linux-arm64.tar.gz \
   2e37a991815f505beca026413a7fc70dacad6a09f2d62dc9afde335784a0a2df \
-  27.0.0.r20261206.g98d14f2b4bd4 out
-sudo pacman -U out/t70-mesa-private-27.0.0.r20261206.g98d14f2b4bd4-1-aarch64.pkg.tar.zst
+  27.0.0.r20261206.g98d14f2b4bd4 out 2
+sudo pacman -U out/t70-mesa-private-27.0.0.r20261206.g98d14f2b4bd4-2-aarch64.pkg.tar.zst
 t70-mesa-run -- vulkaninfo --summary
 ```
 
@@ -294,7 +295,9 @@ Build the native package on Fedora ARM64 with rpmbuild installed. Use a
 Mesa archive built against Fedora's runtime libraries and staged at
 /opt/t70-mesa. The RPM installs the private tree there and records the
 Fedora GLVND and Vulkan loader dependencies, preserving Fedora's system
-Mesa packages:
+Mesa packages. Pass a final release number when rebuilding the same Mesa
+version with packaging changes. The default is `1`, with the distribution's
+suffix applied by rpmbuild.
 
 ~~~sh
 archive=t70-mesa-linux-arm64-fedora.tar.gz
@@ -303,8 +306,8 @@ sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
 version=27.0.0~git20261206.98d14f2b4bd4
 mkdir -p out
 host/build-rpm-package.sh \
-  "$archive" "$sha256" "$version" out
-sudo dnf install "out/t70-mesa-private-$version-1.fc44.aarch64.rpm"
+  "$archive" "$sha256" "$version" out 2
+sudo dnf install "out/t70-mesa-private-$version-2.fc44.aarch64.rpm"
 t70-mesa-run -- vulkaninfo --summary
 ~~~
 

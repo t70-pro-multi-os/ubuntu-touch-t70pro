@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 pkgname=t70-mesa-private
 pkgver=@PKGVER@
-pkgrel=1
+pkgrel=@PKGREL@
 pkgdesc='Private-prefix Panfrost, PanVK and Zink build for ARM64'
 arch=('aarch64')
 url='https://mesa3d.org/'
