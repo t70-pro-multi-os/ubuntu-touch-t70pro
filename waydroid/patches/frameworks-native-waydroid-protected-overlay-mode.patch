@@ -1,0 +1,19 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] surfaceflinger: keep task capture off for protected overlay sessions
+
+Match the composer at startup so a protected-overlay session uses
+normal multi-window composition and avoids unused task capture.
+
+--- a/services/surfaceflinger/WaydroidTaskStreams.cpp
++++ b/services/surfaceflinger/WaydroidTaskStreams.cpp
+@@ -240,7 +240,9 @@
+ }
+ 
+ bool WaydroidTaskStreams::enabledByProp() {
+-    return base::GetBoolProperty(std::string("persist.waydroid.task_streams"), false);
++    // Match the HWC choice and avoid capturing into unprotected task buffers.
++    return !base::GetBoolProperty(std::string("persist.waydroid.protected_overlay"), false) &&
++            base::GetBoolProperty(std::string("persist.waydroid.task_streams"), false);
+ }
+ 
+ sp<IBinder> WaydroidTaskStreams::inputToken(int32_t card) {

@@ -126,6 +126,10 @@
 #                  hold protected window attachments until Wayland releases them
 #   hardware-waydroid-hwcomposer-protected-scene-release.patch
 #                  use compositor release events for protected task scenes
+#   frameworks-native-waydroid-protected-overlay-mode.patch and
+#   hardware-waydroid-hwcomposer-protected-overlay-mode.patch
+#                  use the regular multi-window layer path when protected
+#                  overlays are enabled, avoiding unprotected task capture
 #   hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
 #                  gralloc "android" without android_wlegl on the compositor
 #                  (the host's GPU runs a mainline driver, Lomiri draws with
@@ -470,6 +474,7 @@ build)
     # Pen: the tablet pipe's tilt and hover distance ranges, which Waydroid's
     # EventHub left at 0..0 (no tilt, no distance for a pen in Android)
     git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-tablet-axes.patch
+    git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-protected-overlay-mode.patch
     # Widevine: the host's HAL (TrustKernel TEE, the device's keybox) through
     # the host binder, at level 3 so that apps decrypt into buffers the
     # container can show. vendor/extra is not reset by the sync above.
@@ -528,6 +533,8 @@ build)
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-release.patch
     grep -q 'pending_scene_attachments' hardware/waydroid/hwcomposer/wayland-hwc.h \
         || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-scene-release.patch
+    grep -qF 'pdev->task_streams = !protected_overlay_enabled()' hardware/waydroid/hwcomposer/hwcomposer.cpp \
+        || git -C hardware/waydroid am -q "$patches"/hardware-waydroid-hwcomposer-protected-overlay-mode.patch
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it

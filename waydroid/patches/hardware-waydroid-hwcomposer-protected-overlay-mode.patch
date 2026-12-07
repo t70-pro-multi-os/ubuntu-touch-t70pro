@@ -1,0 +1,21 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: keep protected overlays on normal composition
+
+Use the existing multi-window layer path when protected overlays are
+enabled. Task-stream composition drops protected pixels in its
+unprotected render targets and suppresses physical composition.
+
+--- a/hwcomposer/hwcomposer.cpp
++++ b/hwcomposer/hwcomposer.cpp
+@@ -1264,7 +1264,10 @@
+ 
+     pdev->gralloc_handler = gralloc_handler(pdev->display);
+     pdev->multi_windows = property_get_bool("persist.waydroid.multi_windows", false);
+-    pdev->task_streams = property_get_bool("persist.waydroid.task_streams", false);
++    // Task streams use unprotected capture targets. Keep protected layers
++    // on the normal HWC overlay path when protected output is enabled.
++    pdev->task_streams = !protected_overlay_enabled() &&
++            property_get_bool("persist.waydroid.task_streams", false);
+     /* Bring-up switch for per-task connections, flipped by hand and rebuilt.
+      * It cannot be a property: a new waydroid.* name is a fingerprint guest
+      * apps can read, and persist.waydroid.task_streams cannot carry a level
