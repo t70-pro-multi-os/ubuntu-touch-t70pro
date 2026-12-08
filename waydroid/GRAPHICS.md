@@ -1,16 +1,19 @@
 # Waydroid graphics on the T70: the vendor's driver or Mesa
 
-The T70 starts with one of two GPU kernel drivers (`/etc/writable/t70pro/gpu`):
-the vendor's `mali_kbase` with the stock Mali user space (libhybris, the
-Android composer), or mainline `panfrost` with Mesa and KMS. Waydroid follows
-the kernel: it has a vendor image for each and takes the one that fits at
-every start. Nothing here has run on the device yet; what was checked, and
-how, is at the end.
+The Mesa-only T70 release starts Panfrost and KMS, and Waydroid uses the
+paired Mesa vendor with MediaTek's allocator and media HALs.
+`/usr/share/t70pro/mesa-only` selects this policy and gives protected KMS
+planes a default of on. An explicit `kms-planes off` is retained.
+
+Images without that policy support both `mali_kbase` with the stock Mali
+stack and Panfrost with Mesa. They select a driver using
+`/etc/writable/t70pro/gpu` and choose a matching Waydroid vendor at startup.
 
 ## The two vendor images
 
-Both come from the same tree and the same patches (`build-images.sh`,
-`T70_WAYDROID_GRAPHICS`), and both go with the same `system.img`.
+Both variants come from the same checkout and use the shared Android system
+image. `build-images.sh` defaults to building `system.img` and
+`vendor-mesa.img`. Set `T70_WAYDROID_GRAPHICS=both` for a dual-mode build.
 
 | | `vendor.img` | `vendor-mesa.img` |
 |---|---|---|
@@ -38,7 +41,9 @@ data (the image's waydroid-init does the same there).
 
 ## How a start chooses (waydroid-packaging 0027)
 
-`[waydroid] graphics` in `/var/lib/waydroid/waydroid.cfg`:
+On a Mesa-only T70 release the effective setting is `mesa`. On dual-mode
+Halium releases, `[waydroid] graphics` in `/var/lib/waydroid/waydroid.cfg`
+accepts:
 
 - `auto` (default): `host` when a vendor GPU device node is there
   (`/dev/mali0`). Else, with a render node of a driver Mesa has (panfrost's
@@ -58,9 +63,10 @@ data (the image's waydroid-init does the same there).
   It is the fallback for a MediaTek allocator that does not work without
   `mali_kbase` and `ged`: the interface still comes up.
 
-`waydroid status` prints the mode (`Graphics:`). Both vendor images stay
-installed (`waydroid upgrade` fetches the Mesa one when it is needed or
-already there), so switching the GPU driver needs no network.
+`waydroid status` prints the mode (`Graphics:`). Mesa-only T70 releases
+use the `MAINLINE` vendor channel while retaining the `HALIUM_16` services.
+Dual-mode releases can keep both vendor images installed so switching
+GPU drivers needs no network.
 
 With Mesa the host tools also take back what the image declares and
 panfrost does not have: the Android Extension Pack feature (geometry and

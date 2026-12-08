@@ -187,10 +187,9 @@
 #                  ~/Applications and ~/Downloads (read without running them)
 #                  and lomiri-appimage-run, which makes them executable
 #   filemanager    the File Manager click from t70-pro-multi-os/lomiri-filemanager-app
-#                  (upstream main, Qt 5), in place of the OpenStore's 1.1.4: it
-#                  finds removable media where Ubuntu 26.04's udisks2 mounts
-#                  them, /run/media/<user> (upstream 778ce428); 1.1.4 looks in
-#                  /media/<user> only, so SD cards and USB drives do not show
+#                  (upstream main, Qt 5), with both Ubuntu 26.04's /run/media/<user>
+#                  and the older /media/<user> mount roots. It tracks Linux
+#                  mount-table notifications for SD cards and USB drives.
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
@@ -516,7 +515,7 @@ build() {
 # afterwards, as mk-build-deps does for the Debian packages), installed into
 # a staging directory, packed by click build. The AppArmor manifests get the
 # framework's policy version where they leave it to the build environment
-# ($ENV{APPARMOR_POLICY}, which clickable fills in).
+# ($ENV{APPARMOR_POLICY} or "@APPARMOR_POLICY@", which Clickable fills in).
 click_policy=2604.1
 # build_click <src> <build dependencies> [cmake arguments] [libraries to carry]
 build_click() {
@@ -536,8 +535,9 @@ build_click() {
         for l in $carry; do cp -a /usr/lib/\$t/\$l /build/$src/stage/lib/\$t/; done"
     for f in "$work/$src/stage"/*.apparmor; do
         [ -e "$f" ] || continue
-        sudo sed -i 's/\$ENV{APPARMOR_POLICY}/'"$click_policy"'/' "$f"
-        if grep -q 'ENV{' "$f"; then echo "$f: unfilled placeholder" >&2; exit 1; fi
+        sudo sed -i -e 's/\$ENV{APPARMOR_POLICY}/'"$click_policy"'/' \
+            -e 's/"@APPARMOR_POLICY@"/'"$click_policy"'/' "$f"
+        if grep -Eq 'ENV\{|@APPARMOR_POLICY@' "$f"; then echo "$f: unfilled placeholder" >&2; exit 1; fi
     done
     in_chroot sh -ec "cd /build; click build /build/$src/stage
         apt-get purge -y -q $src-click-build-deps
@@ -694,6 +694,12 @@ for p in "${packages[@]}"; do
             changelog="$work/waydroid/debian/changelog"
             {
                 cat <<'CHANGELOG'
+waydroid (1.6.3-0ubports1+t70pro29) unstable; urgency=medium
+
+  * Select the paired Mesa vendor on Mesa-only T70 images.
+
+ -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 09:00:00 +0900
+
 waydroid (1.6.3-0ubports1+t70pro28) unstable; urgency=medium
 
   * Reuse the matching Waydroid vendor image and retain overlays on no-op updates.
@@ -766,6 +772,10 @@ CHANGELOG
             # tarball UBports packages): the packaging's replaces it.
             rm -rf "$work/ayatana-indicator-sound/debian"
             cp -a "$work/sound-indicator-packaging/debian" "$work/ayatana-indicator-sound/"
+            git -C "$work/ayatana-indicator-sound" apply "$here/patches/ayatana-indicator-sound/changelog.patch"
+            sound_patch=2007-remember-media-volume-by-output.patch
+            cp "$here/patches/ayatana-indicator-sound/$sound_patch" "$work/ayatana-indicator-sound/debian/patches/"
+            printf '%s\n' "$sound_patch" >> "$work/ayatana-indicator-sound/debian/patches/series"
             (cd "$work/ayatana-indicator-sound" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build ayatana-indicator-sound ;;
         ayatana-indicator-bluetooth)
@@ -841,6 +851,7 @@ CHANGELOG
             build lomiri-appimage ;;
         filemanager)
             fetch lomiri-filemanager-app "$filemanager_url" "$filemanager_rev" "$work/filemanager"
+            git -C "$work/filemanager" apply "$here"/patches/filemanager/*.patch
             build_click filemanager "$filemanager_build_deps" -DQT_MAJOR_VERSION=5 ;;
         openstore)
             fetch openstore-app "$openstore_url" "$openstore_rev" "$work/openstore"
@@ -856,6 +867,21 @@ done
 mkdir -p "$repo"
 if compgen -G "$work/*.deb" > /dev/null; then cp "$work"/*.deb "$repo"/; fi
 if compgen -G "$work/*.click" > /dev/null; then mkdir -p "$repo/clicks"; cp "$work"/*.click "$repo/clicks/"; fi
+# The rootfs installer processes every Click in this directory, including old
+# versions produced by an earlier run of this script.
+for click in "$work"/filemanager.ubports_*_arm64.click; do
+    [ -f "$click" ] || continue
+    version="${click##*/filemanager.ubports_}"
+    version="${version%_arm64.click}"
+    for previous in "$repo"/clicks/filemanager.ubports_*_arm64.click; do
+        [ -f "$previous" ] || continue
+        previous_version="${previous##*/filemanager.ubports_}"
+        previous_version="${previous_version%_arm64.click}"
+        if dpkg --compare-versions "$previous_version" lt "$version"; then
+            rm -f -- "$previous"
+        fi
+    done
+done
 # A flat repository that apt can pin by its Release file (o=t70pro).
 (cd "$repo" && dpkg-scanpackages --multiversion . > Packages 2>/dev/null && gzip -9kf Packages &&
     { printf 'Origin: t70pro\nLabel: t70pro\nSuite: t70pro\nCodename: t70pro\nDate: %s\nSHA256:\n' \

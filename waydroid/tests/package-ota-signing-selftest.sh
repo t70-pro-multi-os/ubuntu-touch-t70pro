@@ -173,6 +173,14 @@ mv -- "$work/saved-vendor-mesa.img" "$work/signed/vendor-mesa.img"
 printf 'different Mesa vendor\n' >> "$work/signed/vendor-mesa.img"
 fail_paired_package substituted
 
+"$waydroid/export-signed-images.sh" --mesa-only "$work/mesa.zip" "$approved" "$work/mesa-only" > "$work/log"
+test ! -e "$work/mesa-only/vendor.img"
+grep -Fxq 'mesa vendor' "$work/mesa-only/vendor-mesa.img"
+T70_WAYDROID_PLATFORM_SIGNER_SHA256=$approved \
+    "$waydroid/package-ota.sh" "$work/mesa-only" https://example.invalid "$work/mesa-channel" > "$work/log"
+test ! -e "$work/mesa-channel/vendor/waydroid_arm64/HALIUM_16.json"
+test -s "$work/mesa-channel/vendor/waydroid_arm64/MAINLINE.json"
+
 printf '%s\n' "$aosp" > "$images/system.img"
 printf 'unpaired vendor\n' > "$images/vendor-mesa.img"
 T70_FIXTURE_SYSTEM_VARIANT=userdebug T70_FIXTURE_VENDOR_TAGS=test-keys \

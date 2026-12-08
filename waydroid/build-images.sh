@@ -163,17 +163,16 @@
 #                  asks for on Mali-G57 (Valhall with the job manager)
 #
 # Two vendor images (T70_WAYDROID_GRAPHICS, for build):
-#   host  (default) system.img and vendor.img: the host's EGL, gralloc and
+#   host  system.img and vendor.img: the host's EGL, gralloc and
 #         HALs (libhybris hosts: the stock Mali driver). No Mesa.
-#   mesa  vendor-mesa.img only: Mesa for a host whose GPU runs a mainline
+#   mesa  (default) system.img and vendor-mesa.img: Mesa for a host whose GPU runs a mainline
 #         kernel driver (panfrost: GLES by panfrost, Vulkan by PanVK), the
 #         minigbm allocator on the render node, buffers to the compositor as
 #         dma-bufs. Waydroid's MAINLINE vendor type; it goes with the same
 #         system.img.
 #   both  the two, Mesa first.
-# T70_WAYDROID_VENDOR_ONLY=1 leaves system.img as it is (host and both then
-# build vendor.img alone): for a change in the vendor image only, such as the
-# hwcomposer.
+# T70_WAYDROID_VENDOR_ONLY=1 leaves system.img as it is, for a change in the
+# vendor image only, such as the hwcomposer.
 # T70_WAYDROID_BUILD_VARIANT=user selects the production Android variant.
 # The development variant is userdebug.
 # Mesa is t70-pro-multi-os/mesa (mesa_rev below): upstream main with PanVK
@@ -186,7 +185,7 @@ here="$(cd -- "$(dirname -- "$0")" && pwd)"
 patches="$here/patches"
 tree=$(realpath -- "${T70_HALIUM_TREE:-$HOME/halium-16}")
 state="${T70_WAYDROID_STATE:-$HOME}"
-graphics="${T70_WAYDROID_GRAPHICS:-host}"
+graphics="${T70_WAYDROID_GRAPHICS:-mesa}"
 vendor_only="${T70_WAYDROID_VENDOR_ONLY:-0}"
 variant="${T70_WAYDROID_BUILD_VARIANT:-userdebug}"
 case "$graphics" in host|mesa|both) ;; *) echo "T70_WAYDROID_GRAPHICS: host, mesa or both" >&2; exit 1 ;; esac
@@ -309,7 +308,11 @@ build_images() {
     }
     if [ "$graphics" != host ]; then
         mesa_tools_arm64
-        vendor true vendorimage
+        if [ "$graphics" = mesa ] && [ "$vendor_only" != 1 ]; then
+            vendor true systemimage vendorimage
+        else
+            vendor true vendorimage
+        fi
         mv "$o/vendor.img" "$o/vendor-mesa.img"
         ls -l "$o/vendor-mesa.img"
     fi
@@ -626,6 +629,9 @@ build|prepare)
     # Keep the host's millihertz precision in the guest vsync period.
     grep -Fq "Keep fractional hertz" hardware/waydroid/hwcomposer/hwcomposer.cpp \
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-fractional-vsync-period.patch
+    # Retire the old touch writer on resize and serialize writes with the reset.
+    grep -qF 'write_touch_events(struct display*' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
+        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-close-touch-fifo-on-resize.patch
     grep -q '"gralloc_dmabuf_fds.h"' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-validate-plane-fds.patch
     grep -q 'query_buffer_protection' hardware/waydroid/hwcomposer/gralloc_handler.h \

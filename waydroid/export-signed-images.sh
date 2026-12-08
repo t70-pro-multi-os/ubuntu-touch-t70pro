@@ -8,8 +8,14 @@ fail() {
     exit 1
 }
 
-[[ $# -eq 3 || $# -eq 4 ]] || fail 'usage: export-signed-images.sh HOST_TARGET_FILES PLATFORM_SHA256 NEW_IMAGES_DIR [MESA_TARGET_FILES]'
-host_archive=$(realpath -- "$1")
+vendor_name=vendor.img
+if [[ ${1:-} == --mesa-only ]]; then
+    vendor_name=vendor-mesa.img
+    shift
+fi
+[[ $# -eq 3 || ( $# -eq 4 && $vendor_name == vendor.img ) ]] || \
+    fail 'usage: export-signed-images.sh [--mesa-only] TARGET_FILES PLATFORM_SHA256 NEW_IMAGES_DIR [MESA_TARGET_FILES]'
+archive=$(realpath -- "$1")
 expected=$2
 output=$(realpath -m -- "$3")
 mesa_archive=${4:-}
@@ -58,14 +64,14 @@ verify_vendor() {
         || fail "expected an Android user release-keys build in ${1##*/}"
 }
 
-extract_image "$host_archive" system.img "$scratch/images/system.img"
+extract_image "$archive" system.img "$scratch/images/system.img"
 "$here/verify-platform-signer.sh" "$scratch/images/system.img" "$expected"
 system_prop=$(dump.erofs --cat --path=/system/build.prop "$scratch/images/system.img") \
     || fail 'could not read system /system/build.prop'
 verify_waydroid_release_build system "$system_prop" \
     || fail 'expected an Android user release-keys build in system.img'
-extract_image "$host_archive" vendor.img "$scratch/images/vendor.img"
-verify_vendor "$scratch/images/vendor.img"
+extract_image "$archive" vendor.img "$scratch/images/$vendor_name"
+verify_vendor "$scratch/images/$vendor_name"
 if [[ -n $mesa_archive ]]; then
     extract_image "$mesa_archive" system.img "$scratch/mesa-system.img"
     cmp -s "$scratch/images/system.img" "$scratch/mesa-system.img" \

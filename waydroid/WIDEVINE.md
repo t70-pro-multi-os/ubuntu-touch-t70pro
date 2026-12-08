@@ -151,12 +151,12 @@ while using the existing source checkout.
 [Android build variants](https://source.android.com/docs/setup/build/building)
 
 ```sh
-OUT_DIR=/path/to/waydroid-out T70_WAYDROID_BUILD_VARIANT=user T70_WAYDROID_GRAPHICS=host \
+OUT_DIR=/path/to/waydroid-out T70_WAYDROID_BUILD_VARIANT=user T70_WAYDROID_GRAPHICS=mesa \
   waydroid/build-images.sh m target-files-package otatools-package dist
 ```
 
-If you also build a Mesa vendor image, keep the host target-files before
-running the same command with `T70_WAYDROID_GRAPHICS=mesa`. Keep the product
+If you also build the stock graphics variant, keep the Mesa target-files
+before running the same command with `T70_WAYDROID_GRAPHICS=host`. Keep the product
 configuration, including the GAPPS selection, consistent across both builds.
 Use `sign_target_files_apks` from the matching OTA tools with the project's
 approved APK, APEX and applicable AVB key mappings. [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds)
@@ -165,10 +165,11 @@ Export the signed Waydroid images with:
 
 ```sh
 platform_sha=$(openssl x509 -in /path/to/platform.x509.pem -outform DER | sha256sum | cut -d ' ' -f 1)
-waydroid/export-signed-images.sh signed-host-target_files.zip "$platform_sha" ./signed-images
+waydroid/export-signed-images.sh --mesa-only signed-mesa-target_files.zip "$platform_sha" ./signed-images
 ```
 
-For a paired build, append `signed-mesa-target_files.zip` to the export command.
+For a paired build, run
+`waydroid/export-signed-images.sh signed-host-target_files.zip "$platform_sha" ./signed-images signed-mesa-target_files.zip`.
 The export expands Android sparse images when needed, checks the system APK
 signature, and reads the build properties from the EROFS system image and ext4
 vendor images. Each image must report the Android `user` variant and

@@ -7,7 +7,7 @@
 # own frame and has the SoC's secure blitter convert it for the display
 # first (/usr/share/t70pro/gfx-mode-kms-planes.env).
 #
-#   /etc/writable/t70pro/kms-planes   off (the default) | on
+#   /etc/writable/t70pro/kms-planes   off | on (the default on Mesa-only images)
 #                                     (t70pro-gpu-mode kms-planes on|off)
 #
 #   kms-planes check      whether the installed Mir can do this: its
@@ -67,8 +67,11 @@ word() {
 }
 
 wanted() {
-    [ "$(word "$setting")" = on ] &&
-        /usr/libexec/t70pro/gfx-mode is kms &&
+    choice=$(word "$setting")
+    if [ -z "$choice" ] && [ -f /usr/share/t70pro/mesa-only ]; then
+        choice=on
+    fi
+    [ "$choice" = on ] && /usr/libexec/t70pro/gfx-mode is kms &&
         [ "$(word /run/t70pro/gpu-session)" != headless ]
 }
 

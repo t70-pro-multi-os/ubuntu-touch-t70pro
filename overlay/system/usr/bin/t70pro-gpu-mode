@@ -6,7 +6,7 @@
 #
 #   t70pro-gpu-mode                      show this boot's mode and the next one's
 #   t70pro-gpu-mode kbase                stock MediaTek stack, Lomiri on Android's
-#                                        composer (the default)
+#                                        composer (older images)
 #   t70pro-gpu-mode panfrost             panfrost on every boot from now on
 #   t70pro-gpu-mode panfrost-once        panfrost on the next boot only; the boot
 #                                        after it is kbase again, whatever happens
@@ -44,7 +44,7 @@
 #                                        atomic-kms platform and the SoC's
 #                                        secure blitter
 #                                        (/usr/libexec/t70pro/kms-planes); off
-#                                        (the default): Mir's gbm-kms
+#                                        (default on older images): Mir's gbm-kms
 #                                        platform, such buffers stay black.
 #                                        For the next boots, and in a panfrost
 #                                        boot for the Lomiri that starts next
@@ -64,23 +64,32 @@
 # once and for the boots after.
 set -eu
 conf=/etc/writable/t70pro
+mesa_only=/usr/share/t70pro/mesa-only
 max_param=/sys/module/panfrost/parameters/devfreq_max_mhz
 gpu_devfreq=/sys/class/devfreq/13000000.gpu
 
 usage() { sed -n '4,64p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 show() {
+    next_mode=$(head -n 1 "$conf/gpu" 2> /dev/null || echo kbase)
+    next_tests=$(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)
+    plane_default=off
+    if [ -f "$mesa_only" ]; then
+        next_mode=panfrost
+        [ "$next_tests" != run-reboot ] || next_tests=run
+        plane_default=on
+    fi
     echo "this boot: $(cat /run/t70pro/gpu-mode 2> /dev/null || echo kbase)" \
         "(gfx-mode $(cat /run/t70pro/gfx-mode 2> /dev/null || echo hwc))," \
         "session $(cat /run/t70pro/gpu-session 2> /dev/null || echo lomiri)," \
         "kms-planes $([ -e /run/t70pro/kms-planes.env ] && echo on || echo off)"
-    echo "next boot: $(head -n 1 "$conf/gpu" 2> /dev/null || echo kbase)," \
+    echo "next boot: $next_mode," \
         "session $(head -n 1 "$conf/gpu-session" 2> /dev/null || echo lomiri)," \
-        "tests $(head -n 1 "$conf/gpu-test" 2> /dev/null || echo off)," \
+        "tests $next_tests," \
         "rpm $(head -n 1 "$conf/gpu-rpm" 2> /dev/null || echo auto)," \
         "gpu-max $(head -n 1 "$conf/gpu-max" 2> /dev/null || echo safe)," \
         "gpu-floor $(head -n 1 "$conf/gpu-floor" 2> /dev/null || echo cap)," \
-        "kms-planes $(head -n 1 "$conf/kms-planes" 2> /dev/null || echo off)"
+        "kms-planes $(head -n 1 "$conf/kms-planes" 2> /dev/null || echo "$plane_default")"
     if [ -r "$gpu_devfreq/max_freq" ]; then
         echo "GPU now: $(cat "$gpu_devfreq/cur_freq" 2> /dev/null) Hz," \
             "from $(cat "$gpu_devfreq/min_freq" 2> /dev/null) Hz" \
@@ -102,6 +111,14 @@ put() {
     show
 }
 
+if [ -f "$mesa_only" ]; then
+    case "${1:-}" in
+        kbase|panfrost-once)
+            echo 'This image uses Mesa on every boot.' >&2
+            exit 1 ;;
+        panfrost) show; exit ;;
+    esac
+fi
 if [ -n "${1:-}" ] && [ "$(id -u)" != 0 ]; then
     exec sudo "$0" "$@"
 fi

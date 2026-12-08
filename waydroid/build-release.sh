@@ -6,9 +6,8 @@
 #     --development    build and package for testing without an approved signer
 #     --gapps          Google apps (T70_WAYDROID_GAPPS=1, channel type GAPPS)
 #     --graphics       which vendor images to build (T70_WAYDROID_GRAPHICS,
-#                      waydroid/build-images.sh): host (default) system.img
-#                      and vendor.img; mesa only vendor-mesa.img, added to
-#                      the system.img and vendor.img already in <images dir>;
+#                      waydroid/build-images.sh): mesa (default) system.img
+#                      and vendor-mesa.img; host system.img and vendor.img;
 #                      both all three
 #     --vendor-only    leave system.img as it is (T70_WAYDROID_VENDOR_ONLY=1):
 #                      the one already in <images dir> stays
@@ -24,7 +23,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 type=VANILLA
-graphics=host
+graphics=mesa
 development=
 while :; do
     case "${1:-}" in
@@ -68,22 +67,20 @@ elif ! waydroid/build-images.sh build; then
     result="failed: build"
 else
     o=$(cd -- "$tree" && realpath -m -- "$OUT_DIR/target/product/$product")
-    # The images this run built go next to the ones <images dir> keeps from
-    # an earlier run (system.img with --vendor-only or --graphics mesa,
-    # vendor.img with --graphics mesa, vendor-mesa.img with --graphics host).
-    built=
-    [ "$graphics" = mesa ] || built="vendor.img"
-    [ "$graphics" = mesa ] || [ "${T70_WAYDROID_VENDOR_ONLY:-0}" = 1 ] || built="system.img $built"
-    [ "$graphics" = host ] || built="$built vendor-mesa.img"
+    vendors=()
+    [ "$graphics" = mesa ] || vendors+=(vendor.img)
+    [ "$graphics" = host ] || vendors+=(vendor-mesa.img)
+    built=("${vendors[@]}")
     system=$images/system.img
-    if [[ $graphics != mesa && ${T70_WAYDROID_VENDOR_ONLY:-0} != 1 ]]; then
+    if [[ ${T70_WAYDROID_VENDOR_ONLY:-0} != 1 ]]; then
+        built=(system.img "${built[@]}")
         system=$o/system.img
     fi
     if [[ -n $signer ]] && ! waydroid/verify-platform-signer.sh "$system" "$signer"; then
         result="failed: platform signer"
     else
         mkdir -p "$images"
-        for f in $built; do
+        for f in "${built[@]}"; do
             if [ ! -s "$o/$f" ]; then
                 result="failed: no $f"
                 break
@@ -92,11 +89,11 @@ else
                 break
             fi
         done
-        for f in system.img vendor.img; do
+        for f in system.img "${vendors[@]}"; do
             [ -s "$images/$f" ] || result="failed: no $f in $images"
         done
     fi
-    [ "$result" != ok ] || sha256sum "$images"/*.img
+    [ "$result" != ok ] || (cd "$images" && sha256sum system.img "${vendors[@]}")
 fi
 step restore
 waydroid/build-images.sh restore || { [ "$result" = ok ] && result="failed: restore"; }

@@ -1,0 +1,296 @@
+Description: Remember the multimedia volume for each output
+ Track the selected sink and port, retain the per-output media level in the
+ user's existing sound settings, and restore it through the multimedia role.
+ Keep the current hearing-protection threshold for automatic restores.
+ Keep the +t70pro6 behavior for streams with a custom restore ID.
+Forwarded: not-needed
+
+diff --git a/data/org.ayatana.indicator.sound.gschema.xml b/data/org.ayatana.indicator.sound.gschema.xml
+index 4d0388f..ef0f7fd 100644
+--- a/data/org.ayatana.indicator.sound.gschema.xml
++++ b/data/org.ayatana.indicator.sound.gschema.xml
+@@ -30,6 +30,11 @@
+       <summary>Volume of each app</summary>
+       <description>The fraction (0 to 1) of the volume an app's streams follow (media for streams without a role or with a desktop role, notifications for event sounds), by the app's PulseAudio application.id, or its application.name when it has none (the names module-stream-restore keeps volumes by). Set in Settings > Sound; an app not listed plays at the volume it follows.</description>
+     </key>
++    <key name="output-media-volumes" type="a{su}">
++      <default>{}</default>
++      <summary>Media volumes for audio outputs</summary>
++      <description>The last PulseAudio multimedia volume for each sink and its active output port.</description>
++    </key>
+     <key name="global-mute" type="b">
+       <default>false</default>
+       <summary>Initial setting for global mute (mute all) on the menu </summary>
+diff --git a/src/volume-control-pulse.vala b/src/volume-control-pulse.vala
+index f546f6f..a3b7c1c 100644
+--- a/src/volume-control-pulse.vala
++++ b/src/volume-control-pulse.vala
+@@ -68,6 +68,14 @@ public class VolumeControlPulse : VolumeControl
+     private bool _scanning_outputs = false;
+     private bool _rescan_outputs = false;
+     private uint _phone_volume_steps = 0;
++    private const string OUTPUT_VOLUMES_KEY = "output-media-volumes";
++    private string _media_output_id = "";
++    private bool _output_volume_enabled = false;
++    private bool _media_volume_refreshing = false;
++    private bool _media_volume_refresh_pending = false;
++    private uint _media_output_generation = 0;
++    private bool _scan_active_output_headphones = false;
++    private bool _active_output_headphones = false;
+ 
+     /* Streams outside Ubuntu Touch's four roles follow them, as Android maps
+      * every audio usage to one of its volume streams: event sounds (a
+@@ -133,6 +141,7 @@ public class VolumeControlPulse : VolumeControl
+         var schema = SettingsSchemaSource.get_default ().lookup ("org.ayatana.indicator.sound", true);
+         if (schema != null && schema.has_key ("app-volumes")) {
+             _app_settings = new GLib.Settings ("org.ayatana.indicator.sound");
++            _output_volume_enabled = schema.has_key (OUTPUT_VOLUMES_KEY);
+             _app_settings.changed["app-volumes"].connect (() => {
+                 app_volumes_changed ();
+                 if (_pulse_use_stream_restore) {
+@@ -388,7 +397,12 @@ public class VolumeControlPulse : VolumeControl
+                     uint32 v = rvolume;
+                     /* Filters run in GDBus' worker thread. */
+                     Idle.add (() => {
+-                        role_volume_changed (role, v);
++                        if (connection == _pconn) {
++                            if (role == "multimedia" && _output_volume_enabled && _active_output_id != "")
++                                refresh_output_media_volume ();
++                            else
++                                role_volume_changed (role, v);
++                        }
+                         return Source.REMOVE;
+                     });
+                 }
+@@ -608,6 +622,10 @@ public class VolumeControlPulse : VolumeControl
+         if (role == "phone" || i.has_volume == 0 || i.volume_writable == 0)
+             return;
+         bool kept = role != null && (role in _valid_roles || role in _derived_alert_roles || role in _derived_multimedia_roles);
++        // A stream using a custom restore ID does not follow its role entry.
++        unowned string? restore_id = i.proplist.gets ("module-stream-restore.id");
++        if (kept && restore_id != null && restore_id != "sink-input-by-media-role:" + role)
++            kept = false;
+         double factor = app_factor (app_key_of (i.proplist));
+         if (kept && factor >= 1.0)
+             return;
+@@ -641,24 +659,122 @@ public class VolumeControlPulse : VolumeControl
+         _role_volumes[role] = volume;
+         role_volumes_changed ();
+         if (role == "alert") {
+-            sync_derived_entries.begin (_derived_alert_roles, volume);
++            sync_derived_entries.begin ("alert", _derived_alert_roles, volume);
+         } else if (role == "multimedia") {
+-            sync_derived_entries.begin (_derived_multimedia_roles, volume);
++            sync_derived_entries.begin ("multimedia", _derived_multimedia_roles, volume);
+             sync_app_entries.begin ();
+         }
+         follow_all ();
+     }
+ 
++    private void refresh_output_media_volume ()
++    {
++        if (!_output_volume_enabled || !_pulse_use_stream_restore || _active_output_id == "")
++            return;
++
++        if (_media_volume_refreshing || _scanning_outputs || _rescan_outputs)
++            _media_volume_refresh_pending = true;
++        else
++            update_output_media_volume.begin ();
++    }
++
++    private async void update_output_media_volume ()
++    {
++        _media_volume_refreshing = true;
++        do {
++            _media_volume_refresh_pending = false;
++            var output_id = _active_output_id;
++            var generation = _media_output_generation;
++            var connection = _pconn;
++            var entry = _objp_role_multimedia;
++            if (output_id == "" || connection == null || entry == null)
++                break;
++
++            try {
++                // Refresh from the server rather than attributing a queued
++                // VolumeUpdated from the previous port to the new output.
++                var reply = yield connection.call ("org.PulseAudio.Ext.StreamRestore1.RestoreEntry", entry,
++                        "org.freedesktop.DBus.Properties", "Get",
++                        new Variant ("(ss)", "org.PulseAudio.Ext.StreamRestore1.RestoreEntry", "Volume"),
++                        null, DBusCallFlags.NONE, -1);
++                if (connection != _pconn || generation != _media_output_generation)
++                    continue;
++                if (_scanning_outputs || _rescan_outputs) {
++                    _media_volume_refresh_pending = true;
++                    break;
++                }
++
++                var channels = reply.get_child_value (0).get_variant ().iterator ();
++                uint32 channel = 0, volume = 0;
++                if (!channels.next ("(uu)", &channel, &volume))
++                    continue;
++
++                var saved = _app_settings.get_value (OUTPUT_VOLUMES_KEY);
++                uint32 previous = 0;
++                bool known = saved.lookup (output_id, "u", out previous);
++                if (output_id != _media_output_id) {
++                    var target = previous;
++                    if (!known) {
++                        // Preserve an existing speaker setting on migration.
++                        // New outputs start at touch-stream-restore.table's
++                        // default multimedia level.
++                        target = saved.n_children () == 0 && !_active_output_headphones
++                                 ? volume : PulseAudio.Volume.sw_from_dB (-16.4);
++                    }
++                    target = uint.min (target, double_to_volume (_options.max_volume));
++                    // Restore a safe level regardless of which app is playing.
++                    // The existing warning still handles manual increases.
++                    if (_active_output_headphones && _options.loud_warning_enabled)
++                        target = uint.min (target, _options.loud_volume);
++
++                    if (target != volume) {
++                        var builder = new VariantBuilder (new VariantType ("a(uu)"));
++                        builder.add ("(uu)", channel, target);
++                        yield connection.call ("org.PulseAudio.Ext.StreamRestore1.RestoreEntry", entry,
++                                "org.freedesktop.DBus.Properties", "Set",
++                                new Variant ("(ssv)", "org.PulseAudio.Ext.StreamRestore1.RestoreEntry",
++                                             "Volume", builder.end ()),
++                                null, DBusCallFlags.NONE, -1);
++                        if (connection != _pconn || generation != _media_output_generation)
++                            continue;
++                        volume = target;
++                    }
++                    _media_output_id = output_id;
++                }
++
++                if (!known || previous != volume) {
++                    var builder = new VariantBuilder (new VariantType ("a{su}"));
++                    var outputs = saved.iterator ();
++                    string id;
++                    uint32 stored;
++                    while (outputs.next ("{su}", out id, out stored)) {
++                        if (id != output_id)
++                            builder.add ("{su}", id, stored);
++                    }
++                    builder.add ("{su}", output_id, volume);
++                    _app_settings.set_value (OUTPUT_VOLUMES_KEY, builder.end ());
++                }
++                role_volume_changed ("multimedia", volume);
++            } catch (GLib.Error e) {
++                warning ("unable to update multimedia volume for the active output (%s)", e.message);
++            }
++        } while (_media_volume_refresh_pending && !_scanning_outputs && !_rescan_outputs);
++        _media_volume_refreshing = false;
++    }
++
+     /* The derived roles' entries take their base role's volume, applied to
+      * their streams playing now too. */
+-    private async void sync_derived_entries (string[] roles, uint32 volume)
++    private async void sync_derived_entries (string base_role, string[] roles, uint32 volume)
+     {
++        var connection = _pconn;
+         foreach (unowned string r in roles) {
++            if (connection != _pconn || _role_volumes[base_role] != volume)
++                return;
+             var builder = new VariantBuilder (new VariantType ("a(uu)"));
+             builder.add ("(uu)", 0, volume);
+             string name = "sink-input-by-media-role:" + r;
+             try {
+-                yield _pconn.call ("org.PulseAudio.Ext.StreamRestore1", "/org/pulseaudio/stream_restore1",
++                yield connection.call ("org.PulseAudio.Ext.StreamRestore1", "/org/pulseaudio/stream_restore1",
+                         "org.PulseAudio.Ext.StreamRestore1", "AddEntry",
+                         new Variant ("(ssa(uu)bb)", name, "", builder, false, true),
+                         null, DBusCallFlags.NONE, -1);
+@@ -675,10 +791,11 @@ public class VolumeControlPulse : VolumeControl
+         if (!_role_volumes.has_key ("multimedia"))
+             return;
+         uint32 base_volume = _role_volumes["multimedia"];
++        var connection = _pconn;
+         string id_prefix = "sink-input-by-application-id:";
+         string name_prefix = "sink-input-by-application-name:";
+         try {
+-            var reply = yield _pconn.call ("org.PulseAudio.Ext.StreamRestore1", "/org/pulseaudio/stream_restore1",
++            var reply = yield connection.call ("org.PulseAudio.Ext.StreamRestore1", "/org/pulseaudio/stream_restore1",
+                     "org.freedesktop.DBus.Properties", "Get",
+                     new Variant ("(ss)", "org.PulseAudio.Ext.StreamRestore1", "Entries"),
+                     null, DBusCallFlags.NONE, -1);
+@@ -687,8 +804,10 @@ public class VolumeControlPulse : VolumeControl
+             VariantIter iter = entries.iterator ();
+             Variant? entry = null;
+             while ((entry = iter.next_value ()) != null) {
++                if (connection != _pconn || _role_volumes["multimedia"] != base_volume)
++                    return;
+                 string path = entry.get_string ();
+-                var name_reply = yield _pconn.call ("org.PulseAudio.Ext.StreamRestore1.RestoreEntry", path,
++                var name_reply = yield connection.call ("org.PulseAudio.Ext.StreamRestore1.RestoreEntry", path,
+                         "org.freedesktop.DBus.Properties", "Get",
+                         new Variant ("(ss)", "org.PulseAudio.Ext.StreamRestore1.RestoreEntry", "Name"),
+                         null, DBusCallFlags.NONE, -1);
+@@ -702,9 +821,11 @@ public class VolumeControlPulse : VolumeControl
+                     key = name.substring (name_prefix.length);
+                 if (key == null)
+                     continue;
++                if (connection != _pconn || _role_volumes["multimedia"] != base_volume)
++                    return;
+                 var builder = new VariantBuilder (new VariantType ("a(uu)"));
+                 builder.add ("(uu)", 0, (uint32) Math.round (base_volume * app_factor (key)));
+-                yield _pconn.call ("org.PulseAudio.Ext.StreamRestore1.RestoreEntry", path,
++                yield connection.call ("org.PulseAudio.Ext.StreamRestore1.RestoreEntry", path,
+                         "org.freedesktop.DBus.Properties", "Set",
+                         new Variant ("(ssv)", "org.PulseAudio.Ext.StreamRestore1.RestoreEntry", "Volume", builder.end ()),
+                         null, DBusCallFlags.NONE, -1);
+@@ -1273,6 +1394,7 @@ public class VolumeControlPulse : VolumeControl
+         }
+         _scan_outputs = {};
+         _scan_active_output_id = "";
++        _scan_active_output_headphones = false;
+         _scan_default_sink = i.default_sink_name ?? "";
+         c.get_sink_info_list (outputs_sink_info_cb);
+     }
+@@ -1320,6 +1442,13 @@ public class VolumeControlPulse : VolumeControl
+          * nor the parking port or the combined ones for ringtones. */
+         bool droid = sink.driver != null && sink.driver.contains ("droid");
+         bool is_default = (sink.name == _scan_default_sink);
++        if (is_default) {
++            var kind = calculate_active_output (sink);
++            _scan_active_output_headphones = kind == VolumeControl.ActiveOutput.HEADPHONES
++                                              || kind == VolumeControl.ActiveOutput.USB_HEADPHONES
++                                              || kind == VolumeControl.ActiveOutput.HDMI_HEADPHONES
++                                              || kind == VolumeControl.ActiveOutput.BLUETOOTH_HEADPHONES;
++        }
+         unowned string? active_port = (sink.active_port != null) ? sink.active_port->name : null;
+         VolumeControl.Output[] ports = {};
+         string[] port_names = {};
+@@ -1355,7 +1484,8 @@ public class VolumeControlPulse : VolumeControl
+ 
+     private void publish_outputs ()
+     {
+-        bool changed = (_scan_outputs.length != _outputs.length) || (_scan_active_output_id != _active_output_id);
++        bool output_changed = _scan_active_output_id != _active_output_id;
++        bool changed = (_scan_outputs.length != _outputs.length) || output_changed;
+ 
+         for (int n = 0; !changed && n < _scan_outputs.length; n++)
+             changed = (_scan_outputs[n].id != _outputs[n].id) || (_scan_outputs[n].label != _outputs[n].label);
+@@ -1363,6 +1493,14 @@ public class VolumeControlPulse : VolumeControl
+         _outputs = (owned) _scan_outputs;
+         _scan_outputs = {};
+         _active_output_id = _scan_active_output_id;
++        _active_output_headphones = _scan_active_output_headphones;
++
++        if (output_changed) {
++            _media_output_generation++;
++            _media_output_id = "";
++        }
++        if (_media_volume_refresh_pending || _media_output_id != _active_output_id)
++            refresh_output_media_volume ();
+ 
+         if (changed)
+             this.outputs_changed ();
+@@ -1542,6 +1680,8 @@ public class VolumeControlPulse : VolumeControl
+         /* In case of a reconnect */
+         _pulse_use_stream_restore = false;
+         _pa_volume_sig_count = 0;
++        _active_output_id = "";
++        _media_output_id = "";
+ 
+         _pconn = create_pulse_dbus_connection();
+         if (_pconn == null)

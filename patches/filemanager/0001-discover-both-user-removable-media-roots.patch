@@ -1,0 +1,225 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ cmake_minimum_required(VERSION 3.12)
+-project(lomiri-filemanager-app VERSION 1.1.4 LANGUAGES CXX)
++project(lomiri-filemanager-app VERSION 1.1.4.1 LANGUAGES CXX)
+ 
+ set(CMAKE_AUTOMOC ON)
+ set(CMAKE_CXX_STANDARD 17)
+diff --git a/src/app/qml/backend/FolderListModel.qml b/src/app/qml/backend/FolderListModel.qml
+--- a/src/app/qml/backend/FolderListModel.qml
++++ b/src/app/qml/backend/FolderListModel.qml
+@@ -159,8 +159,9 @@
+             addAllowedDirectory(places.locationPictures)
+             addAllowedDirectory(places.locationVideos)
+ 
+-            // Add default allowed paths: user's external media (i.e. "/media/USER/**")
+-            addAllowedDirectory(places.userMountLocation)
++            const mountLocations = places.userMountLocations
++            for (let i = 0; i < mountLocations.length; i++)
++                addAllowedDirectory(mountLocations[i])
+         }
+ 
+         function __checkIfIsWritable() {
+diff --git a/src/plugin/placesmodel/placesmodel.cpp b/src/plugin/placesmodel/placesmodel.cpp
+--- a/src/plugin/placesmodel/placesmodel.cpp
++++ b/src/plugin/placesmodel/placesmodel.cpp
+@@ -25,6 +25,8 @@
+ #include <QCoreApplication>
+ #include <QStandardPaths>
+ #include <QDebug>
++#include <pwd.h>
++#include <unistd.h>
+ 
+ namespace {
+ const QString userSavedLocationsName("userSavedLocations");
+@@ -35,10 +37,11 @@
+     QAbstractListModel(parent)
+     , m_going_to_rescanMtab(false)
+ {
+-    m_userMountLocation = "/media/" + qgetenv("USER");
+-    if (!QDir(m_userMountLocation).exists()) {
+-        // new location for UT 26.04
+-        m_userMountLocation = "/run" + m_userMountLocation;
++    const struct passwd *account = getpwuid(getuid());
++    if (account) {
++        const QString user = QString::fromLocal8Bit(account->pw_name);
++        m_userMountLocations << QStringLiteral("/run/media/") + user
++                             << QStringLiteral("/media/") + user;
+     }
+ 
+     // For example /run/user/1000
+@@ -104,13 +107,20 @@
+ 
+     m_newUserMountsWatcher->addPath(m_mtabParser.path());
+ 
+-    /*
+-     it looks like QFileSystemWatcher does not work for /etc/mtab sometimes, lets use /media/<user> as well
+-     See:
+-        https://forum.qt.io/topic/8566/qfilesystemwatcher-not-working-with-etc-mtab
+-        https://bugs.launchpad.net/ubuntu-filemanager-app/+bug/1444367
+-    */
+-    m_newUserMountsWatcher->addPath(m_userMountLocation);
++    for (const QString &location : m_userMountLocations) {
++        if (QDir(location).exists())
++            m_newUserMountsWatcher->addPath(location);
++    }
++
++    // Linux reports mount table changes through POLLPRI, including the first
++    // mount when udisks has yet to create the user's media directory.
++    m_mountNotifications.setFileName(QStringLiteral("/proc/self/mounts"));
++    if (m_mountNotifications.open(QIODevice::ReadOnly)) {
++        m_mountNotifier.reset(new QSocketNotifier(m_mountNotifications.handle(), QSocketNotifier::Exception));
++        connect(m_mountNotifier.data(), &QSocketNotifier::activated, this, [this] {
++            mtabChanged(m_mountNotifications.fileName());
++        });
++    }
+ 
+     qDebug() << Q_FUNC_INFO << "Start watching mtab file for new mounts, using:"
+              << m_newUserMountsWatcher->files() << "and" << m_newUserMountsWatcher->directories();
+@@ -124,8 +134,10 @@
+         QTimer::singleShot(100, this, &PlacesModel::rescanMtab);
+     }
+     // Since old mtab file is replaced with new contents, must readd filesystem watcher
+-    m_newUserMountsWatcher->removePath(path);
+-    m_newUserMountsWatcher->addPath(path);
++    if (path == m_mtabParser.path()) {
++        m_newUserMountsWatcher->removePath(path);
++        m_newUserMountsWatcher->addPath(path);
++    }
+ }
+ 
+ void PlacesModel::rescanMtab()
+@@ -174,9 +186,11 @@
+         qDebug() << Q_FUNC_INFO << "Ignoring mounts with filesystem name 'none'";
+         return false;
+     }
+-    if (isSubDirectory(m_userMountLocation, e.dir)) {
+-        qDebug() << Q_FUNC_INFO << "Is user mount location";
+-        return true;
++    for (const QString &location : m_userMountLocations) {
++        if (isSubDirectory(location, e.dir)) {
++            qDebug() << Q_FUNC_INFO << "Is user mount location";
++            return true;
++        }
+     }
+     foreach (const QString &runtimeLocation, m_runtimeLocations) {
+         if (isSubDirectory(runtimeLocation, e.dir)) {
+@@ -190,13 +204,8 @@
+ 
+ bool PlacesModel::isSubDirectory(const QString &dir, const QString &path) const
+ {
+-    QFileInfo dirFi = QFileInfo(dir);
+-    QFileInfo pathFi = QFileInfo(path);
+-
+-    QString absDir = dirFi.absolutePath();
+-    QString absPath = pathFi.absolutePath();
+-
+-    return absPath.startsWith(QString(absDir + "/"));
++    return QDir::isAbsolutePath(dir) && QDir::isAbsolutePath(path) &&
++           QDir::cleanPath(path).startsWith(QDir::cleanPath(dir) + QLatin1Char('/'));
+ }
+ 
+ QString PlacesModel::standardLocation(QStandardPaths::StandardLocation location) const
+@@ -251,9 +260,9 @@
+     return QLatin1String("smb://");
+ }
+ 
+-QString PlacesModel::userMountLocation() const
+-{
+-    return m_userMountLocation;
++QStringList PlacesModel::userMountLocations() const
++{
++    return m_userMountLocations;
+ }
+ 
+ int PlacesModel::rowCount(const QModelIndex &parent) const
+diff --git a/src/plugin/placesmodel/placesmodel.h b/src/plugin/placesmodel/placesmodel.h
+--- a/src/plugin/placesmodel/placesmodel.h
++++ b/src/plugin/placesmodel/placesmodel.h
+@@ -24,7 +24,10 @@
+ #include <QAbstractListModel>
+ #include <QStandardPaths>
+ #include <QSettings>
++#include <QFile>
+ #include <QFileSystemWatcher>
++#include <QScopedPointer>
++#include <QSocketNotifier>
+ #include <QTimer>
+ #include <QSet>
+ 
+@@ -44,7 +47,7 @@
+     Q_PROPERTY(QString locationPictures READ locationPictures CONSTANT)
+     Q_PROPERTY(QString locationVideos READ locationVideos CONSTANT)
+     Q_PROPERTY(QString locationSamba READ locationSamba CONSTANT)
+-    Q_PROPERTY(QString userMountLocation READ userMountLocation CONSTANT)
++    Q_PROPERTY(QStringList userMountLocations READ userMountLocations CONSTANT)
+ 
+ public:
+     explicit PlacesModel(QObject *parent = 0);
+@@ -57,7 +60,7 @@
+     QString locationPictures() const;
+     QString locationVideos() const;
+     QString locationSamba() const;
+-    QString userMountLocation() const;
++    QStringList userMountLocations() const;
+ 
+     int rowCount(const QModelIndex &parent = QModelIndex() ) const override;
+     QVariant data(const QModelIndex &index, int role) const override;
+@@ -101,7 +104,9 @@
+ 
+     QMtabParser m_mtabParser;
+     QStringList m_runtimeLocations;
+-    QString m_userMountLocation;
++    QStringList m_userMountLocations;
++    QFile m_mountNotifications;
++    QScopedPointer<QSocketNotifier> m_mountNotifier;
+     bool isMtabEntryUserMount(const QMtabEntry &entry) const;
+     bool isSubDirectory(const QString &dir, const QString &path) const;
+     QString standardLocation(QStandardPaths::StandardLocation location) const;
+diff --git a/src/plugin/test_placesmodel/placesmodeltest.cpp b/src/plugin/test_placesmodel/placesmodeltest.cpp
+--- a/src/plugin/test_placesmodel/placesmodeltest.cpp
++++ b/src/plugin/test_placesmodel/placesmodeltest.cpp
+@@ -53,6 +53,7 @@
+     void addExistentDefaultPlace(); // should fail
+     void removeDefaultPlace();
+     void addRemovedDefaultPlace();
++    void recognizeUserMediaMounts();
+ private:
+     SaveSettings *m_saved_settings;
+ };
+@@ -206,6 +207,32 @@
+     QCOMPARE(places2.m_userRemovedLocations.indexOf(QDir::homePath()), -1);
+ }
+ 
++void PlacesmodelTest::recognizeUserMediaMounts()
++{
++    PlacesModel places;
++    QCOMPARE(places.userMountLocations().size(), 2);
++    const QString current = places.userMountLocations().at(0);
++    const QString legacy = places.userMountLocations().at(1);
++    QVERIFY(current.startsWith("/run/media/"));
++    QCOMPARE(current, QStringLiteral("/run") + legacy);
++
++    QMtabEntry mount;
++    mount.fsName = "/dev/mmcblk0p1";
++    mount.dir = current + "/Drive with spaces";
++    QVERIFY(places.isMtabEntryUserMount(mount));
++    mount.dir = legacy + "/Legacy Drive";
++    QVERIFY(places.isMtabEntryUserMount(mount));
++    mount.dir = current + "-other/External Drive";
++    QVERIFY(!places.isMtabEntryUserMount(mount));
++    mount.dir = legacy + "/../other/External Drive";
++    QVERIFY(!places.isMtabEntryUserMount(mount));
++    mount.dir = current;
++    QVERIFY(!places.isMtabEntryUserMount(mount));
++    mount.dir = current + "/External Drive";
++    mount.fsName = "none";
++    QVERIFY(!places.isMtabEntryUserMount(mount));
++}
++
+ QTEST_MAIN(PlacesmodelTest)
+ 
+ #include "placesmodeltest.moc"

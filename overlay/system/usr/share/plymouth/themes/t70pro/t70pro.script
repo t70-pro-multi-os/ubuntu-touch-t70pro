@@ -1,0 +1,31 @@
+Window.SetBackgroundTopColor(0.08, 0.025, 0.09);
+Window.SetBackgroundBottomColor(0.08, 0.025, 0.09);
+
+artwork = Image("ubuntu_touch_logo_dark.png");
+logo = Sprite();
+screen.width = 0;
+screen.height = 0;
+
+fun centre_logo() {
+    width = Window.GetWidth();
+    height = Window.GetHeight();
+    if (width <= 0 || height <= 0 || (width == screen.width && height == screen.height))
+        return;
+
+    screen.width = width;
+    screen.height = height;
+    scale = width * 0.55 / artwork.GetWidth();
+    height_scale = height * 0.18 / artwork.GetHeight();
+    if (height_scale < scale)
+        scale = height_scale;
+    if (scale > 1)
+        scale = 1;
+
+    image = artwork.Scale(artwork.GetWidth() * scale, artwork.GetHeight() * scale);
+    logo.SetImage(image);
+    logo.SetPosition(Window.GetX() + (width - image.GetWidth()) / 2,
+                     Window.GetY() + (height - image.GetHeight()) / 2, 0);
+}
+
+centre_logo();
+Plymouth.SetRefreshFunction(centre_logo);

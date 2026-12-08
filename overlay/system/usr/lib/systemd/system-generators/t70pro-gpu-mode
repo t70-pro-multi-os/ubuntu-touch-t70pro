@@ -9,8 +9,9 @@
 #
 # Written with t70pro-gpu-mode (/usr/bin). /etc/writable is bind-mounted by
 # the initramfs (writable-paths, "synced"), so it is there when generators
-# run; the /var/lib writable paths come later, from fstab. A missing or
-# unknown value means kbase: the stock MediaTek stack, unchanged. A rerun
+# run; the /var/lib writable paths come later, from fstab. Mesa-only images
+# select Panfrost regardless of the saved GPU mode. Older images select
+# kbase for a missing or unknown value. A rerun
 # (systemctl daemon-reload, which mount-halium-overlay does during boot)
 # keeps what t70pro-gpu-mode.service published for this boot in /run/t70pro:
 # by then it has turned panfrost-once back into kbase in /etc/writable.
@@ -56,6 +57,7 @@ set -u
 normal=${1:?} early=${2:?}
 conf=/etc/writable/t70pro
 published=/run/t70pro
+mesa_only=/usr/share/t70pro/mesa-only
 
 word() {
     w=$(head -n 1 "$1" 2> /dev/null) || w=
@@ -78,6 +80,10 @@ case "$mode" in
 panfrost|panfrost-once) ;;
 *) mode=kbase ;;
 esac
+if [ -f "$mesa_only" ]; then
+    mode=panfrost
+    [ "$tests" != run-reboot ] || tests=run
+fi
 case "$session" in
 headless) ;;
 *) session=lomiri ;;
@@ -126,9 +132,8 @@ Requisite=lxc-android-config.service
 After=lxc-android-config.service
 EOF
     done
-    # Waydroid runs in this mode too: its session picks the Mesa vendor
-    # image by itself when there is no vendor GPU node (waydroid.cfg
-    # graphics = auto: mesa with the MediaTek allocator, mesa-gbm without).
+    # Waydroid runs with the paired Mesa vendor and the MediaTek allocator
+    # on Mesa-only images. Older images can select graphics automatically.
 else
     mask lxc-android-config.service waydroid-container.service device-hacks.service \
         bluebinder.service
@@ -154,6 +159,10 @@ else
     ln -sf /dev/null "$early/lightdm.service.d/20-t70-hwcomposer.conf"
     ln -sf /usr/share/t70pro/gfx-kms/lightdm.service.conf \
         "$normal/lightdm.service.d/30-t70-gfx-kms.conf"
+    # The local KMS seat does not start the nested compositor's boot spinner.
+    mkdir -p "$normal/plymouth-start.service.d"
+    ln -sf /usr/share/t70pro/gfx-kms/plymouth-start.service.conf \
+        "$normal/plymouth-start.service.d/30-t70-gfx-kms.conf"
 fi
 
 mkdir -p "$normal/sysinit.target.wants" "$normal/multi-user.target.wants"

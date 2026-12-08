@@ -1,0 +1,272 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: close the touch FIFO writer on display hotplug
+
+Resetting the Android touchscreen FIFO replaced the cached writer without
+closing it. Repeated display changes leaked one fd for each FIFO that
+had been opened. Serialize nonblocking touch writes with the FIFO reset
+so closing a cached writer cannot send an event to a reused descriptor.
+
+---
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -324,7 +324,11 @@
+ reset_input_pipe(struct display *display, int input_type)
+ {
+     std::scoped_lock lock(display->input_mutex);
+-    display->input_fd[input_type] = -1;
++    int &fd = display->input_fd[input_type];
++    if (fd != -1) {
++        close(fd);
++        fd = -1;
++    }
+     remove(INPUT_PIPE_NAME[input_type]);
+     ensure_input_pipe(input_type);
+ }
+@@ -1342,22 +1346,42 @@
+     return layers.emplace_back(surface, viewport, subsurface);
+ }
+ 
++/* The caller holds input_mutex across any access to the touch writer. */
++static int
++ensure_pipe_locked(struct display* display, int input_type)
++{
++    int &fd = display->input_fd[input_type];
++    if (fd == -1) {
++        fd = open(INPUT_PIPE_NAME[input_type], O_WRONLY | O_NONBLOCK);
++        if (fd == -1) {
++            ALOGE("Failed to open pipe to InputFlinger: %s", strerror(errno));
++            return -1;
++        }
++    }
++    return 0;
++}
++
+ static int
+ ensure_pipe(struct display* display, int input_type)
+ {
+-    if (display->input_fd[input_type] == -1) {
+-        /* Two connections' dispatch threads can reach this at once; without
+-         * the lock one of the two opens leaks. */
+-        std::scoped_lock lock(display->input_mutex);
+-        if (display->input_fd[input_type] != -1)
+-            return 0;
+-        display->input_fd[input_type] = open(INPUT_PIPE_NAME[input_type], O_WRONLY | O_NONBLOCK);
+-        if (display->input_fd[input_type] == -1) {
+-            ALOGE("Failed to open pipe to InputFlinger: %s", strerror(errno));
+-            return -1;
+-        }
+-    }
+-    return 0;
++    std::scoped_lock lock(display->input_mutex);
++    return ensure_pipe_locked(display, input_type);
++}
++
++/* Resize can close the writer and unlink the FIFO on another thread. Keep
++ * the nonblocking write under the same lock so it cannot use a reused fd. */
++static void
++write_touch_events(struct display* display, const struct input_event* events, size_t size)
++{
++    std::scoped_lock lock(display->input_mutex);
++    if (ensure_pipe_locked(display, INPUT_TOUCH))
++        return;
++
++    const ssize_t written = write(display->input_fd[INPUT_TOUCH], events, size);
++    if (written < 0)
++        ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++    else if (static_cast<size_t>(written) != size)
++        ALOGE("Short write to the InputFlinger touch pipe: %zd of %zu bytes", written, size);
+ }
+ 
+ #define ADD_EVENT(type_, code_, value_)            \
+@@ -2542,7 +2566,7 @@
+     struct input_event event[6];
+     struct timespec rt;
+     int x, y;
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     if (ensure_pipe(display, INPUT_TOUCH))
+         return;
+@@ -2574,9 +2598,7 @@
+     ADD_EVENT(EV_ABS, ABS_MT_PRESSURE, 50);
+     ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-    res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-    if (res < sizeof(event))
+-        ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++    write_touch_events(display, event, sizeof(event));
+ }
+ 
+ static void
+@@ -2587,7 +2609,7 @@
+     struct display *display = conn->dpy;
+     struct input_event event[3];
+     struct timespec rt;
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     auto &t = conn->task_touch;
+     if (t.state == wl_conn::task_touch::TASK) {
+@@ -2622,9 +2644,7 @@
+         ADD_EVENT(EV_ABS, ABS_MT_TRACKING_ID, -1);
+         ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-        res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-        if (res < sizeof(event))
+-            ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++        write_touch_events(display, event, sizeof(event));
+     }
+ }
+ 
+@@ -2637,7 +2657,7 @@
+     struct input_event event[6];
+     struct timespec rt;
+     int x, y;
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     auto &t = conn->task_touch;
+     if (t.state == wl_conn::task_touch::TASK) {
+@@ -2674,9 +2694,7 @@
+         ADD_EVENT(EV_ABS, ABS_MT_PRESSURE, 50);
+         ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-        res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-        if (res < sizeof(event))
+-            ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++        write_touch_events(display, event, sizeof(event));
+     }
+ }
+ 
+@@ -2695,7 +2713,7 @@
+     struct display *display = conn->dpy;
+     struct input_event event[6];
+     struct timespec rt;
+-    unsigned int res, n;
++    unsigned int n;
+     int i, id;
+ 
+     if (conn->task_touch.state == wl_conn::task_touch::TASK) {
+@@ -2733,9 +2751,7 @@
+             ADD_EVENT(EV_ABS, ABS_MT_TRACKING_ID, -1);
+             ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-            res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-            if (res < sizeof(event))
+-                ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++            write_touch_events(display, event, sizeof(event));
+         }
+     }
+ }
+@@ -2747,7 +2763,7 @@
+     struct display *display = conn->dpy;
+     struct input_event event[5];
+     struct timespec rt;
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     int touch_id = get_touch_id(conn, id);
+     // Might not exist if we discarded the down event due to a NULL surface
+@@ -2765,9 +2781,7 @@
+         ADD_EVENT(EV_ABS, ABS_MT_TOUCH_MINOR, wl_fixed_to_int(minor));
+         ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-        res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-        if (res < sizeof(event))
+-            ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++        write_touch_events(display, event, sizeof(event));
+     }
+ }
+ 
+@@ -2804,7 +2818,7 @@
+     struct display *display = conn->dpy;
+     struct input_event event[12];
+     struct timespec rt;
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     if (conn->gesturePoints[0] == -1)
+         return;
+@@ -2840,9 +2854,7 @@
+     ADD_EVENT(EV_ABS, ABS_MT_PRESSURE, 50);
+     ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-    res = write(display->input_fd[INPUT_TOUCH], &event, n * sizeof(input_event));
+-    if (res < n * sizeof(input_event))
+-        ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++    write_touch_events(display, event, n * sizeof(input_event));
+ }
+ 
+ static void
+@@ -2850,7 +2862,7 @@
+     struct display *display = conn->dpy;
+     struct input_event event[3];
+     struct timespec rt;
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     if (conn->gesturePoints[0] == -1)
+         return;
+@@ -2870,9 +2882,7 @@
+     flush_touch_id(conn, display->touch_id[conn->gesturePoints[0]].id);
+     conn->gesturePoints[0] = -1;
+ 
+-    res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-    if (res < sizeof(event))
+-        ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++    write_touch_events(display, event, sizeof(event));
+ }
+ 
+ static void
+@@ -2901,7 +2911,7 @@
+     struct input_event event[11];
+     struct timespec rt;
+     double zoom_scale = wl_fixed_to_double(scale);
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     if (conn->gesturePoints[0] == -1 || conn->gesturePoints[1] == -1)
+         return;
+@@ -2931,9 +2941,7 @@
+ 
+         ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-        res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-        if (res < sizeof(event))
+-            ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++        write_touch_events(display, event, sizeof(event));
+ 
+         n = 0;
+     }
+@@ -2952,9 +2960,7 @@
+ 
+     ADD_EVENT(EV_SYN, SYN_REPORT, 0);
+ 
+-    res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-    if (res < sizeof(event))
+-        ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++    write_touch_events(display, event, sizeof(event));
+ }
+ 
+ static void
+@@ -2965,7 +2971,7 @@
+     struct input_event event[6];
+     struct timespec rt;
+     int touch_id[2];
+-    unsigned int res, n = 0;
++    unsigned int n = 0;
+ 
+     if (conn->gesturePoints[0] == -1 || conn->gesturePoints[1] == -1)
+         return;
+@@ -2990,9 +2996,7 @@
+     flush_touch_id(conn, display->touch_id[conn->gesturePoints[1]].id);
+     conn->gesturePoints[0] = conn->gesturePoints[1] = -1;
+ 
+-    res = write(display->input_fd[INPUT_TOUCH], &event, sizeof(event));
+-    if (res < sizeof(event))
+-        ALOGE("Failed to write event for InputFlinger: %s", strerror(errno));
++    write_touch_events(display, event, sizeof(event));
+ }
+ 
+ static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = {

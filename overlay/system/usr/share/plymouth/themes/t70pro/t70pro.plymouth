@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Ubuntu Touch
+Description=Ubuntu Touch boot splash for the T70 Pro KMS seat
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/ubuntutouch-artwork
+ScriptFile=/usr/share/plymouth/themes/t70pro/t70pro.script

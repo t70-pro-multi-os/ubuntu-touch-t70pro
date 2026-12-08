@@ -3,9 +3,9 @@
 #
 # Waydroid OTA channels from the images waydroid/build-images.sh builds:
 #   waydroid/package-ota.sh [--development] <images dir> <base URL> [out dir]
-# <images dir> holds system.img and vendor.img (out/target/product/waydroid_arm64_only,
-# or a copy of them), and vendor-mesa.img if the Mesa vendor image was built
-# (T70_WAYDROID_GRAPHICS=mesa or both); <base URL> is where the out dir will
+# <images dir> holds system.img and at least one of vendor.img or vendor-mesa.img.
+# T70_WAYDROID_GRAPHICS=mesa packages only the Mesa vendor from a shared directory.
+# <base URL> is where the out dir will
 # be served from.
 # The out dir (default out/waydroid-ota) then holds the two channels in the
 # layout Waydroid's initializer requests (tools/actions/initializer.py):
@@ -48,7 +48,7 @@ if [[ $development == 0 && -z $signer ]]; then
     echo 'Release OTA requires T70_WAYDROID_PLATFORM_SIGNER_SHA256. Use --development for a test image.' >&2
     exit 1
 fi
-images=$(realpath "${1:?images dir with system.img and vendor.img}")
+images=$(realpath "${1:?images directory}")
 base=${2:?base URL the out dir is served from}
 base=${base%/}
 out=$(realpath -m "${3:-out/waydroid-ota}")
@@ -58,17 +58,23 @@ rom=lineage
 # (waydroid init -s GAPPS asks for that channel file).
 system_type=${T70_WAYDROID_SYSTEM_TYPE:-VANILLA}
 case "$system_type" in VANILLA|GAPPS) ;; *) echo "system type: VANILLA or GAPPS" >&2; exit 1 ;; esac
-vendor_types="HALIUM_16 MAINLINE"
-
-for f in system.img vendor.img; do
-    [ -f "$images/$f" ] || { echo "no $images/$f" >&2; exit 1; }
-done
+[ -f "$images/system.img" ] || { echo "no $images/system.img" >&2; exit 1; }
+host=
+mesa=
+vendor_types=MAINLINE
+if [[ ${T70_WAYDROID_GRAPHICS:-} != mesa && -f $images/vendor.img ]]; then
+    host=$images/vendor.img
+    vendor_types="HALIUM_16 MAINLINE"
+fi
+[ ! -f "$images/vendor-mesa.img" ] || mesa=$images/vendor-mesa.img
+if [[ -z $host && -z $mesa ]]; then
+    echo "no selected vendor image in $images" >&2
+    exit 1
+fi
 if [[ -n $signer ]]; then
     here=$(cd -- "$(dirname -- "$0")" && pwd -P)
     "$here/verify-platform-signer.sh" "$images/system.img" "$signer"
 fi
-mesa=
-[ ! -f "$images/vendor-mesa.img" ] || mesa=$images/vendor-mesa.img
 command -v dump.erofs > /dev/null || { echo "dump.erofs (erofs-utils) is needed" >&2; exit 1; }
 command -v debugfs > /dev/null || { echo "debugfs (e2fsprogs) is needed" >&2; exit 1; }
 
@@ -76,9 +82,12 @@ command -v debugfs > /dev/null || { echo "debugfs (e2fsprogs) is needed" >&2; ex
 prop() { sed -n "s/^$1=//p" | head -1; }
 system_prop=$(dump.erofs --cat --path=/system/build.prop "$images/system.img")
 product_prop=$(dump.erofs --cat --path=/system/product/etc/build.prop "$images/system.img" 2>/dev/null || true)
-vendor_prop=$(debugfs -R "cat /build.prop" "$images/vendor.img" 2>/dev/null)
 system_time=$(prop ro.system.build.date.utc <<< "$system_prop")
-vendor_time=$(prop ro.vendor.build.date.utc <<< "$vendor_prop")
+if [ -n "$host" ]; then
+    vendor_prop=$(debugfs -R "cat /build.prop" "$host" 2>/dev/null)
+    vendor_time=$(prop ro.vendor.build.date.utc <<< "$vendor_prop")
+    [ -n "$vendor_time" ] || { echo "could not read the build date of $host" >&2; exit 1; }
+fi
 mesa_time=
 if [ -n "$mesa" ]; then
     mesa_prop=$(debugfs -R "cat /build.prop" "$mesa" 2>/dev/null)
@@ -94,14 +103,14 @@ if [[ $development == 0 ]]; then
         fi
     }
     require_release_build system.img system "$system_prop"
-    require_release_build vendor.img vendor "$vendor_prop"
+    [[ -z $host ]] || require_release_build vendor.img vendor "$vendor_prop"
     if [[ -n $mesa ]]; then
         require_release_build vendor-mesa.img vendor "$mesa_prop"
     fi
     if [[ -n $mesa || -e $images/SHA256SUMS || -L $images/SHA256SUMS ]]; then
         image_names=(./system.img)
         [[ -z $mesa ]] || image_names+=(./vendor-mesa.img)
-        image_names+=(./vendor.img)
+        [[ -z $host ]] || image_names+=(./vendor.img)
         if [[ ! -r $images/SHA256SUMS ]] ||
             ! (cd "$images" && sha256sum "${image_names[@]}") | \
                 cmp -s - "$images/SHA256SUMS"; then
@@ -112,7 +121,7 @@ if [[ $development == 0 ]]; then
 fi
 version=$(prop ro.lineage.build.version <<< "$product_prop")
 [ -n "$version" ] || version=$(prop ro.system.build.version.release <<< "$system_prop")
-for v in system_time vendor_time version; do
+for v in system_time version; do
     [ -n "${!v}" ] || { echo "could not read $v from the images" >&2; exit 1; }
 done
 day() { date -u -d "@$1" +%Y%m%d; }
