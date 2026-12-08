@@ -19,7 +19,7 @@
 #    level, secure codec and the video layer's gralloc usage, Waydroid's
 #    hwcomposer log, and a frame from mirscreencast (protected video shows
 #    black there by design: it is composed by the display, not by GL);
-# 4. always turns the switches off again and restarts the session.
+# 4. restores the previous switches and restarts the session.
 # It also reads, for the panfrost configuration's design, what this round
 # alone can show: the format the Codec2 decoder writes (its log in the
 # host's Android) and the kernel's lines of the secure display path; and,
@@ -29,30 +29,104 @@
 # lines; needs the vendor image with the gralloc-dmabuf patch). The second
 # pass restarts the Waydroid session and plays the title again: with
 # TITLE_URL by itself, else start it once more when the log says so.
-# Reads and switch files only: no flashing, no partitions, no settings.
+# The round collects diagnostics and temporarily changes playback switches.
 set -u
 title_url="${1:-}"
 play_seconds="${PLAY_SECONDS:-120}"
 toggle=/var/lib/lomiri-system-compositor/hwc2-device-composition
 out="/home/phablet/l1-round-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$out"
-exec > "$out/round.log" 2>&1
 log() { echo "== $(date +%T) $*"; }
 w() { waydroid shell -- "$@" 2>&1; }
 as_phablet() { su phablet -c "XDG_RUNTIME_DIR=/run/user/32011 $*"; }
 
+# Waydroid's shell does not return the guest command's exit status.
+guest_property() {
+    guest_command=$1
+    shift
+    lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- "/system/bin/$guest_command" "$@"
+}
+
+capture_property() {
+    # Keep any trailing newlines in the value until it has been validated.
+    line_end='
+.'
+    previous=$(guest_property getprop "$1" && printf '.') || return 1
+    case "$previous" in
+        *"$line_end") previous=${previous%"$line_end"} ;;
+        *) return 1 ;;
+    esac
+    case "$previous" in
+        ''|0|1|n|y|no|yes|off|on|false|true)
+            printf '%s' "$previous"
+            ;;
+        *)
+            printf 'Unsupported value for %s\n' "$1" >&2
+            return 1
+            ;;
+    esac
+}
+
+overlay_property=persist.waydroid.protected_overlay
+widevine_property=persist.waydroid.widevine_l1
+formats_property=persist.waydroid.log_buffer_formats
+if ! ready=$(guest_property getprop ro.persistent_properties.ready) ||
+    [ "$ready" != true ] ||
+    ! saved_overlay=$(capture_property "$overlay_property") ||
+    ! saved_widevine=$(capture_property "$widevine_property") ||
+    ! saved_formats=$(capture_property "$formats_property"); then
+    echo "Could not capture the current Waydroid playback settings" >&2
+    exit 1
+fi
+if [ ! -f "$toggle" ] && { [ -e "$toggle" ] || [ -L "$toggle" ]; }; then
+    echo "Unexpected overlay switch file type at $toggle" >&2
+    exit 1
+fi
+
+mkdir -p "$out" || exit 1
+exec > "$out/round.log" 2>&1
+created_toggle=false
+changed_overlay=false
+changed_widevine=false
+changed_formats=false
+
+restore_property() {
+    # Android treats an empty value like an unset property for boolean defaults.
+    guest_property setprop "$1" "$2" && return 0
+    log "could not restore $1"
+    return 1
+}
+
 finish() {
-    log "switching the overlay path off again"
-    rm -f "$toggle"
-    w setprop persist.waydroid.protected_overlay false
-    w setprop persist.waydroid.widevine_l1 false
-    w setprop persist.waydroid.log_buffer_formats false
-    as_phablet "waydroid session stop" >/dev/null 2>&1
-    systemctl restart lightdm
+    status=$?
+    trap - EXIT
+    trap '' HUP INT TERM
+    failed=0
+    log "restoring the previous playback settings"
+    if "$created_toggle"; then
+        rm -f "$toggle" || failed=1
+    fi
+    if "$changed_overlay"; then
+        restore_property "$overlay_property" "$saved_overlay" || failed=1
+    fi
+    if "$changed_widevine"; then
+        restore_property "$widevine_property" "$saved_widevine" || failed=1
+    fi
+    if "$changed_formats"; then
+        restore_property "$formats_property" "$saved_formats" || failed=1
+    fi
+    if "$changed_overlay"; then
+        as_phablet "waydroid session stop" >/dev/null 2>&1
+        systemctl restart lightdm || failed=1
+    fi
     chown -R phablet:phablet "$out"
     log "done; results in $out"
+    [ "$status" -ne 0 ] || status=$failed
+    exit "$status"
 }
 trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 log "versions"
 dpkg-query -W -f '${Package} ${Version}\n' \
@@ -60,10 +134,15 @@ dpkg-query -W -f '${Package} ${Version}\n' \
     'qtmir-*' libhybris libhybris-common1 waydroid 2>&1 > "$out/versions.txt"
 
 log "switches on"
-mkdir -p "$(dirname "$toggle")"
-touch "$toggle"
-w setprop persist.waydroid.protected_overlay true
-w setprop persist.waydroid.widevine_l1 true
+if [ ! -f "$toggle" ]; then
+    mkdir -p "$(dirname "$toggle")" || exit 1
+    (set -C; : > "$toggle") || exit 1
+    created_toggle=true
+fi
+changed_overlay=true
+guest_property setprop "$overlay_property" true || exit 1
+changed_widevine=true
+guest_property setprop "$widevine_property" true || exit 1
 w getprop persist.waydroid.protected_overlay
 w getprop persist.waydroid.widevine_l1
 as_phablet "waydroid session stop" >/dev/null 2>&1
@@ -119,7 +198,8 @@ w logcat -d > "$out/waydroid-logcat-end.txt"
 # mapper about each kind of buffer (format, modifier, planes, exporting
 # heap). It runs last: a fault in that path must not cost L1's own results.
 log "second pass: buffer formats (persist.waydroid.log_buffer_formats)"
-w setprop persist.waydroid.log_buffer_formats true
+changed_formats=true
+guest_property setprop "$formats_property" true || exit 1
 as_phablet "waydroid session stop" >/dev/null 2>&1
 sleep 3
 as_phablet "waydroid session start" >/dev/null 2>&1 &

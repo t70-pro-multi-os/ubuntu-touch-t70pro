@@ -15,7 +15,7 @@ capture_netflix_levels() {
         printf '%s\n' '태블릿에서 Waydroid를 먼저 열어 주세요.' >&2
         return 1
     fi
-    local filter=$1 user_id package_line uid start end since
+    local filter=$1 user_id package_line uid start end since property value
     user_id=$(guest /system/bin/am get-current-user | tr -d '\r')
     [[ $user_id =~ ^[0-9]+$ ]] || return 1
     package_line=$(guest /system/bin/cmd package list packages -U --user "$user_id" com.netflix.mediaclient | tr -d '\r')
@@ -24,6 +24,13 @@ capture_netflix_levels() {
         return 1
     fi
     uid=${BASH_REMATCH[1]}
+
+    for property in ro.build.tags ro.waydroid.protected_display_ready \
+        persist.waydroid.widevine_l1 persist.waydroid.protected_overlay; do
+        value=$(guest /system/bin/getprop "$property" | tr -d '\r')
+        printf '%s=%s\n' "$property" "${value:-<unset>}"
+    done
+    guest /system/bin/sha256sum /system/lib64/libmediadrm.so | tr -d '\r'
 
     printf '%s\n' 'Netflix 앱을 새로 열기 전에 여기서 Enter를 누르세요.'
     read -r -t 90 || return 1
