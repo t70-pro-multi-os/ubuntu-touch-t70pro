@@ -9,6 +9,11 @@ Vulkan loader. The `core24` base supplies glibc 2.39. Use a Mesa archive
 built against Noble's libraries. The verified archive requires glibc
 symbols through `GLIBC_2.38`.
 
+Apps also use the content provider's X11, Wayland, VA-API, VDPAU and XML
+libraries. The recipe stages these client libraries and checks their SONAMEs
+before packing. Core 24 keeps Noble's `libxml2.so.2` and ICU 74. Core 26 uses
+Resolute's `libxml2.so.16`.
+
 Use [Mesa staging](mesa-staging.md) with `--prefix=/opt/t70-mesa`,
 `--libdir=lib64`, `-Dvulkan-icd-dir=share/vulkan/icd.d`, and
 `-Dvulkan-manifest-per-architecture=true`. Keep GLVND, X11 DRI, Wayland,

@@ -28,18 +28,31 @@ VULKAN = PREFIX / "share/vulkan/icd.d/panfrost_icd.aarch64.json"
 EGL = PREFIX / "share/glvnd/egl_vendor.d/50_mesa.json"
 CORE26_PREFIX = Path("mesa-2604/usr")
 ARM64_LIBDIR = Path("lib/aarch64-linux-gnu")
-RUNTIME_PACKAGES = (
-    "libbsd0", "libdisplay-info1", "libdrm-common", "libdrm2", "libegl1", "libexpat1",
+COMMON_RUNTIME_PACKAGES = (
+    "libbsd0", "libdrm-common", "libdrm2", "libegl1", "libexpat1",
     "libffi8", "libgcc-s1", "libgl1", "libgles2", "libglvnd0", "libglx0", "libmd0",
-    "libstdc++6", "libudev1", "libvulkan1", "libwayland-client0", "libwayland-egl1",
-    "libwayland-server0", "libx11-6", "libx11-data", "libx11-xcb1", "libxau6", "libxcb1",
-    "libxcb-dri3-0", "libxcb-glx0", "libxcb-present0", "libxcb-randr0", "libxcb-shm0",
-    "libxcb-sync1", "libxcb-xfixes0", "libxdmcp6", "libxext6", "libxshmfence1", "libxxf86vm1",
-    "libzstd1", "zlib1g",
+    "libsensors5", "libstdc++6", "libudev1", "libva2", "libva-drm2", "libva-wayland2",
+    "libva-x11-2", "libvdpau1", "libvulkan1", "libwayland-client0", "libwayland-cursor0",
+    "libwayland-egl1", "libwayland-server0", "libx11-6", "libx11-data", "libx11-xcb1", "libxau6",
+    "libxcb1", "libxcb-dri2-0", "libxcb-dri3-0", "libxcb-glx0", "libxcb-present0", "libxcb-randr0",
+    "libxcb-shm0", "libxcb-sync1", "libxcb-xfixes0", "libxdamage1", "libxdmcp6", "libxext6",
+    "libxfixes3", "libxshmfence1", "libxxf86vm1", "libzstd1", "zlib1g",
 )
-CORE26_RUNTIME_PACKAGES = tuple(
-    "libdisplay-info3" if package == "libdisplay-info1" else package for package in RUNTIME_PACKAGES
+RUNTIME_PACKAGES = {
+    "core24": (*COMMON_RUNTIME_PACKAGES, "libdisplay-info1", "libglapi-mesa", "libicu74", "liblzma5", "libxml2"),
+    "core26": (*COMMON_RUNTIME_PACKAGES, "libdisplay-info3", "libxml2-16"),
+}
+# The stock graphics content supplies these to linked apps independently of
+# the Mesa driver's own DT_NEEDED entries. Keep the base's real SONAMEs.
+COMMON_CLIENT_SONAMES = (
+    "libXdamage.so.1", "libXfixes.so.3", "libsensors.so.5", "libva.so.2", "libva-drm.so.2",
+    "libva-wayland.so.2", "libva-x11.so.2", "libvdpau.so.1", "libwayland-cursor.so.0", "libxcb-dri2.so.0",
 )
+CLIENT_SONAMES = {
+    "core24": (*COMMON_CLIENT_SONAMES, "libglapi.so.0", "libicudata.so.74", "libicui18n.so.74",
+               "libicuuc.so.74", "liblzma.so.5", "libxml2.so.2"),
+    "core26": (*COMMON_CLIENT_SONAMES, "libxml2.so.16"),
+}
 
 WRAPPER = """#!/bin/sh
 set -eu
@@ -132,8 +145,7 @@ slots:
 def stage_runtime(provider, libdir, work, base="core24"):
     downloads = work / "debs"
     downloads.mkdir()
-    packages = CORE26_RUNTIME_PACKAGES if base == "core26" else RUNTIME_PACKAGES
-    subprocess.run(["apt-get", "download", *packages], cwd=downloads, check=True)
+    subprocess.run(["apt-get", "download", *RUNTIME_PACKAGES[base]], cwd=downloads, check=True)
     closure = work / "runtime"
     for package in sorted(downloads.glob("*.deb")):
         subprocess.run(["dpkg-deb", "--extract", str(package), str(closure)], check=True)
@@ -150,6 +162,13 @@ def stage_runtime(provider, libdir, work, base="core24"):
     for link in provider.rglob("*"):
         if link.is_symlink() and (not link.exists() or not link.resolve().is_relative_to(provider)):
             raise ValueError(f"invalid provider symlink: {link.relative_to(provider)}")
+    check_client_runtime(libdir, base)
+
+
+def check_client_runtime(libdir, base):
+    missing = [library for library in CLIENT_SONAMES[base] if not (libdir / library).is_file()]
+    if missing:
+        raise ValueError(f"missing {base} client runtime libraries: {', '.join(missing)}")
 
 
 def build_provider(archive, output, sha256, version, base="core24"):

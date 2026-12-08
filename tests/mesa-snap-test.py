@@ -82,26 +82,54 @@ class ProviderTests(unittest.TestCase):
             self.assertTrue(manifest.is_relative_to(prefix / "share"))
             self.assertEqual(json.loads(manifest.read_text())["ICD"]["library_path"], libname)
 
-    def test_core26_runtime_assets_and_package_names(self):
-        library = STAGE(self.archive, self.provider, self.work, self.checksum, "1", "core26")
+    def test_runtime_assets_and_package_names(self):
+        common_packages = ("libwayland-cursor0", "libxdamage1", "libxfixes3", "libxcb-dri2-0",
+                           "libva2", "libva-drm2", "libva-wayland2", "libva-x11-2", "libvdpau1",
+                           "libsensors5")
+        cases = (
+            ("core24", ("libdisplay-info1", "libglapi-mesa", "libicu74", "liblzma5", "libxml2"), "libxml2-16"),
+            ("core26", ("libdisplay-info3", "libxml2-16"), "libxml2"),
+        )
 
-        def commands(args, **kwargs):
-            if args[:2] == ["apt-get", "download"]:
-                self.assertIn("libdisplay-info3", args)
-                self.assertNotIn("libdisplay-info1", args)
-                (kwargs["cwd"] / "fixture.deb").touch()
-            else:
-                self.assertEqual(args[:2], ["dpkg-deb", "--extract"])
-                closure = Path(args[-1])
-                for dirname in ("usr/lib/aarch64-linux-gnu", "usr/share/libdrm", "usr/share/X11/locale"):
-                    (closure / dirname).mkdir(parents=True)
-                (closure / "usr/lib/aarch64-linux-gnu/libfixture.so.1").touch()
+        for base, packages, incompatible_xml in cases:
+            with self.subTest(base=base):
+                work = self.work / base
+                work.mkdir()
+                provider = work / "provider"
+                library = STAGE(self.archive, provider, work, self.checksum, "1", base)
 
-        with patch.object(subprocess, "run", side_effect=commands):
-            STAGE_RUNTIME(self.provider, library, self.work, "core26")
-        self.assertTrue((library / "libfixture.so.1").exists())
-        self.assertTrue((self.provider / "mesa-2604/usr/share/libdrm").is_dir())
-        self.assertTrue((self.provider / "mesa-2604/usr/share/X11/locale").is_dir())
+                def commands(args, **kwargs):
+                    if args[:2] == ["apt-get", "download"]:
+                        for package in (*common_packages, *packages):
+                            self.assertIn(package, args)
+                        self.assertNotIn(incompatible_xml, args)
+                        (kwargs["cwd"] / "fixture.deb").touch()
+                    else:
+                        self.assertEqual(args[:2], ["dpkg-deb", "--extract"])
+                        closure = Path(args[-1])
+                        for dirname in ("usr/lib/aarch64-linux-gnu", "usr/share/libdrm", "usr/share/X11/locale"):
+                            (closure / dirname).mkdir(parents=True)
+                        for soname in MODULE["CLIENT_SONAMES"][base]:
+                            (closure / "usr/lib/aarch64-linux-gnu" / soname).touch()
+
+                with patch.object(subprocess, "run", side_effect=commands):
+                    STAGE_RUNTIME(provider, library, work, base)
+                for soname in ("libXdamage.so.1", "libXfixes.so.3", "libwayland-cursor.so.0"):
+                    self.assertTrue((library / soname).is_file())
+                share = provider / "mesa-2604/usr/share" if base == "core26" else provider
+                self.assertTrue((share / "libdrm").is_dir())
+                self.assertTrue((share / "X11/locale").is_dir())
+
+    def test_client_runtime_rejects_missing_and_wrong_soname(self):
+        library = STAGE(self.archive, self.provider, self.work, self.checksum, "1")
+        for soname in MODULE["CLIENT_SONAMES"]["core24"]:
+            (library / soname).touch()
+        (library / "libxml2.so.2").unlink()
+        (library / "libxml2.so.16").touch()
+        (library / "libXdamage.so.1").unlink()
+        (library / "libXdamage.so.1").symlink_to("libXdamage.so.1.1.0")
+        with self.assertRaisesRegex(ValueError, r"core24.*libXdamage\.so\.1.*libxml2\.so\.2"):
+            MODULE["check_client_runtime"](library, "core24")
 
     def test_core26_rejects_noble_runtime(self):
         with patch.multiple("platform", system=lambda: "Linux", machine=lambda: "aarch64",
