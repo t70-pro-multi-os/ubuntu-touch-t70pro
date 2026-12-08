@@ -1,0 +1,71 @@
+Description: Pass through the host's standard Android SoC properties
+ The guest's Build.SOC_MANUFACTURER and Build.SOC_MODEL describe physical
+ hardware. Use the host's exact properties first. The T70 stock vendor does
+ not export them, so use MT6789 only when the device and live platform agree.
+ Keep explicit waydroid.cfg values.
+
+diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
+index 0bcdc1a..1aa0eab 100644
+--- a/tools/helpers/lxc.py
++++ b/tools/helpers/lxc.py
+@@ -524,6 +524,21 @@ def generate_session_lxc_config(args, session):
+     command = ["mv", config_nodes_tmp_path, lxc_path]
+     tools.helpers.run.user(args, command)
+ 
++def t70_host_has_mt6789(args):
++    try:
++        compatible = Path("/proc/device-tree/compatible").read_bytes().lower().split(b"\0")
++        if b"mediatek,mt6789" in compatible:
++            return True
++    except OSError:
++        pass
++
++    try:
++        vendor = tools.helpers.props.host_get(args, "ro.vendor.mediatek.platform").strip().casefold()
++        board = tools.helpers.props.host_get(args, "ro.board.platform").strip().casefold()
++    except (OSError, UnicodeError):
++        return False
++    return vendor == board == "mt6789"
++
+ def make_base_props(args, cfg=None):
+     def find_hal(hardware):
+         hardware_props = [
+@@ -684,9 +699,12 @@ def make_base_props(args, cfg=None):
+     if mainline:
+         props.append("ro.vndk.lite=true")
+ 
++    vendor_device = ""
+     for product in ["brand", "device", "manufacturer", "model", "name"]:
+         prop_product = tools.helpers.props.host_get(
+             args, "ro.product.vendor." + product)
++        if product == "device":
++            vendor_device = prop_product.strip().casefold()
+         if prop_product != "":
+             props.append("ro.product.waydroid." + product + "=" + prop_product)
+         else:
+@@ -707,6 +725,25 @@ def make_base_props(args, cfg=None):
+     # persist.waydroid.multi_windows false" still overrides it below.
+     props.append("persist.waydroid.multi_windows=true")
+ 
++    # Android Build.SOC_* describes host hardware in every graphics mode.
++    # Let explicit Waydroid properties take precedence over inferred defaults.
++    missing_soc = {}
++    for key, fallback in (("ro.soc.manufacturer", "MediaTek"), ("ro.soc.model", "MT6789")):
++        if key in cfg["properties"]:
++            continue
++        try:
++            value = tools.helpers.props.host_get(args, key).strip()
++        except (OSError, UnicodeError):
++            value = ""
++        if (value.casefold() not in ("", "unknown", "none", "null", "n/a")
++                and value.isprintable() and "=" not in value):
++            props.append(key + "=" + value)
++        else:
++            missing_soc[key] = fallback
++    # The T70 stock vendor identifies MT6789 but does not set ro.soc.*.
++    if missing_soc and vendor_device == "t70pro" and t70_host_has_mt6789(args):
++        props.extend(key + "=" + value for key, value in missing_soc.items())
++
+     # now append/override with values in [properties] section of waydroid.cfg
+     for k, v in cfg["properties"].items():
+         for idx, elem in enumerate(props):

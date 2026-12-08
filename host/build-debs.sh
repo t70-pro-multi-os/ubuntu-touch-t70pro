@@ -694,6 +694,12 @@ for p in "${packages[@]}"; do
             changelog="$work/waydroid/debian/changelog"
             {
                 cat <<'CHANGELOG'
+waydroid (1.6.3-0ubports1+t70pro30) unstable; urgency=medium
+
+  * Report the host SoC manufacturer and model in the guest.
+
+ -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 12:15:00 +0900
+
 waydroid (1.6.3-0ubports1+t70pro29) unstable; urgency=medium
 
   * Select the paired Mesa vendor on Mesa-only T70 images.
