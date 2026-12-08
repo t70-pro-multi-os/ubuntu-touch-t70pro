@@ -95,6 +95,14 @@ Ubuntu 26.04 runtime. Add `--base core26` to the build command. The resulting
 Core 26 Firefox Snap already declare this plug and their launchers use the
 provider at `$SNAP/gpu-2604/mesa-2604/usr`.
 
+Select the Core 26 interface explicitly when previewing or applying a connection.
+Use the exact slot shown by `snap connections firefox` for `--replace`.
+
+```sh
+/usr/libexec/t70pro/snap-gpu-connect firefox --base core26 --replace mesa-2604:gpu-2604
+sudo /usr/libexec/t70pro/snap-gpu-connect firefox --base core26 --replace mesa-2604:gpu-2604 --apply
+```
+
 The ARM64 provider was tested with a simulated Mali-G57 render node using the
 relocated EGL and Vulkan command chain. A Store installation requires the
 Store's revision assertion for the provider build.
