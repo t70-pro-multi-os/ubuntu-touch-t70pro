@@ -177,6 +177,21 @@ Later builds: reboot to the UBports recovery on slot A, `adb reboot sideload`,
 (the recovery has no OTA keys). Only slot A's OS partitions are written; the
 firmware partitions, slot B and userdata are never touched.
 
+Pass the project release public certificate and its pinned DER SHA-256 to the
+boot-image build to enable automatic verification of signed recovery updates.
+
+```sh
+T70_RECOVERY_OTA_CERT=/path/to/releasekey.x509.pem \
+    T70_RECOVERY_OTA_CERT_SHA256="$release_certificate_sha256" \
+    T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img \
+    ./build.sh -b workdir out
+```
+
+Use the certificate fingerprint from the signed release's build record. The
+build checks for the exact one-certificate trust archive in the recovery
+fragment before packaging it into `vendor_boot.img`. Deploying that recovery
+establishes trust for later OTA packages signed with the corresponding private key.
+
 Waydroid on the tablet: copy the channel to /home/phablet/waydroid-ota, then
 `sudo waydroid init -f -c file:///home/phablet/waydroid-ota/system -v file:///home/phablet/waydroid-ota/vendor -s GAPPS`
 (without `-s GAPPS` for the vanilla build).

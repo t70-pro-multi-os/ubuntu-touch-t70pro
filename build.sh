@@ -7,6 +7,8 @@
 #   host/build-kleaf.sh                    (once, and when the kernel changes)
 #   ./build.sh [-b workdir] [output directory]
 # T70_KLEAF_DIST names a Kleaf dist dir other than deviceinfo's.
+# T70_RECOVERY_OTA_CERT and T70_RECOVERY_OTA_CERT_SHA256 select the one
+# public certificate trusted by the recovery built in this invocation.
 set -e
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 BUILD_DIR=workdir
@@ -17,6 +19,16 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+t70_ota_work=
+if [ -n "${T70_RECOVERY_OTA_CERT:-}${T70_RECOVERY_OTA_CERT_SHA256:-}" ]; then
+    : "${T70_RECOVERY_OTA_CERT:?Set the recovery OTA public certificate}"
+    : "${T70_RECOVERY_OTA_CERT_SHA256:?Set the SHA-256 of the certificate in DER form}"
+    t70_ota_work=$(mktemp -d)
+    trap 'rm -rf -- "$t70_ota_work"' EXIT
+    python3 -I "$here/tools/make-recovery-ota-trust.py" \
+        "$T70_RECOVERY_OTA_CERT" "$T70_RECOVERY_OTA_CERT_SHA256" "$t70_ota_work/otacerts.zip"
+fi
 
 # The kernel, every module and the device tree come from the Kleaf dist; the
 # build tools take it as a prebuilt kernel (deviceinfo_kernel_prebuilt_dir).
@@ -83,4 +95,11 @@ fi
 BUILD_TOOLS="${BUILD_TOOLS:-https://git.hanast.dev/lexia/halium-generic-adaptation-build-tools.git}"
 BUILD_TOOLS_BRANCH="${BUILD_TOOLS_BRANCH:-t70pro}"
 [ -d build ] || git clone -b "$BUILD_TOOLS_BRANCH" "$BUILD_TOOLS" build
-./build/build.sh "${args[@]}"
+if [ -n "$t70_ota_work" ]; then
+    mkdir "$t70_ota_work/build"
+    (set -o pipefail; git -C build archive HEAD | tar -xf - -C "$t70_ota_work/build")
+    git -C "$t70_ota_work/build" apply "$here/patches/adaptation-tools/0001-install-recovery-ota-trust.patch"
+    T70_RECOVERY_OTA_TRUST_ZIP="$t70_ota_work/otacerts.zip" "$t70_ota_work/build/build.sh" "${args[@]}"
+else
+    ./build/build.sh "${args[@]}"
+fi
