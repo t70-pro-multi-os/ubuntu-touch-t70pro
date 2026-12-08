@@ -26,7 +26,7 @@ CLOCK = re.compile(
     r"[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}) ([+-][0-9]{4})"
 )
 STAMP = r"[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}"
-EVENT = r"mediadrm\.(session_opened|errored)"
+EVENT = r"mediadrm\.(created|session_opened|errored)"
 ROW_PREFIX = re.compile(rf"\s*[0-9]+: \{{{EVENT}(?:,|\b)")
 ROW = re.compile(
     rf"\s*[0-9]+: \{{{EVENT}, \(({STAMP})\), "
@@ -35,11 +35,13 @@ ROW = re.compile(
 PACKAGE = re.compile(rf"package:{re.escape(APP)} uid:([1-9][0-9]{{0,9}})")
 FIELDS = {
     "scheme", "uuid_msb", "uuid_lsb", "requested_security_level",
-    "opened_security_level", "api", "error_code",
+    "opened_security_level", "api", "error_code", "security_level",
 }
 APIS = {
     "createPlugin", "openSession", "getSecurityLevel", "getKeyRequest",
     "provideKeyResponse", "requiresSecureDecoder", "requiresSecureDecoderLevel",
+    "getProvisionRequest", "provideProvisionResponse", "getHdcpLevels",
+    "getPropertyString", "setPropertyString", "isCryptoSchemeSupported",
 }
 
 
@@ -90,6 +92,9 @@ def summarize_event(event, payload):
     if scheme != WIDEVINE_SCHEME or uuid != WIDEVINE_UUID:
         raise ValueError("DRM scheme and UUID disagree")
 
+    if event == "created":
+        return "drm_plugin_created"
+
     if event == "session_opened":
         request = fields.get("requested_security_level", "")
         opened = fields.get("opened_security_level", "")
@@ -104,7 +109,11 @@ def summarize_event(event, payload):
     code = fields.get("error_code", "")
     if not re.fullmatch(r"[0-9]{1,3}", code):
         raise ValueError("Unrecognized Widevine error code")
-    return f"drm_error api={api} error_code={code}"
+    level = fields.get("security_level")
+    if level is not None and not re.fullmatch(r"[0-5]", level):
+        raise ValueError("Unrecognized Widevine error session level")
+    session = f" session_level={level}" if level is not None else ""
+    return f"drm_error api={api} error_code={code}{session}"
 
 
 def analyze(start_arg, end_arg, lines):

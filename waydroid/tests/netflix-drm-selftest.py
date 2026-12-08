@@ -98,11 +98,25 @@ class MediaMetricsFilter(unittest.TestCase):
             "drm_error api=requiresSecureDecoderLevel error_code=4 events=1",
         )
 
+    def test_keeps_plugin_and_provisioning_events_without_private_fields(self):
+        self.verify(
+            self.observe(
+                row("created", "frontend=1"),
+                errored("setPropertyString", 7),
+                errored("getProvisionRequest", 36),
+                row("errored", "api=provideKeyResponse, error_code=20, security_level=1"),
+            ),
+            "drm_plugin_created events=1",
+            "drm_error api=setPropertyString error_code=7 events=1",
+            "drm_error api=getProvisionRequest error_code=36 events=1",
+            "drm_error api=provideKeyResponse error_code=20 session_level=1 events=1",
+        )
+
     def test_filters_foreign_uids_nonwidevine_and_unrelated_events(self):
         self.verify(
             self.observe(
                 opened(5, 5, uid=10555), errored(uid=10555),
-                errored("closeSession"), row("created", "filler=1"),
+                errored("closeSession"), row("unrelated", "filler=1"),
                 opened(uuid=(1, 2), scheme="ClearKey"), opened(1, 1),
             ),
             "session_opened requested=1 opened=1 events=1",
@@ -139,6 +153,8 @@ class MediaMetricsFilter(unittest.TestCase):
             (opened(uuid=(1, 2)), "scheme and UUID disagree"),
             (row("session_opened", "requested_security_level=6, requested_security_level=1"), "Duplicate"),
             (errored(code="SYNTHETIC_PRIVATE"), "Unrecognized Widevine error code"),
+            (row("errored", "api=provideKeyResponse, error_code=20, security_level=6"),
+             "Unrecognized Widevine error session level"),
         ]
         for payload, reason in problems:
             with self.subTest(reason=reason):
