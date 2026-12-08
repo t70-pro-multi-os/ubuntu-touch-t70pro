@@ -1,0 +1,115 @@
+diff --git a/snap/snapcraft.yaml b/snap/snapcraft.yaml
+--- a/snap/snapcraft.yaml
++++ b/snap/snapcraft.yaml
+@@ -21,6 +21,10 @@
+     plugin: rust
+     source: https://github.com/hykilpikonna/hyfetch.git
+     source-tag: '2.1.1'
++    override-pull: |
++      craftctl default
++      git -C "$CRAFT_PART_SRC" apply --whitespace=error-all \
++        "$CRAFT_PROJECT_DIR/snap/patches/hyfetch-wayland-renderer.patch"
+     # The gnome extension injects an LD_LIBRARY_PATH pointing into the
+     # gnome-46-2404-sdk snap for every part. The classically-confined
+     # rustup build-snap's binary is incompatible with that SDK's glibc
+@@ -35,9 +39,11 @@
+       hyfetch: usr/bin/hyfetch
+     stage-packages:
+       - bind9-dnsutils
++      - mesa-utils-bin
+       - pciutils
+     prime:
+       - usr/bin/hyfetch
++      - usr/bin/eglinfo.*-linux-gnu
+       - usr/lib/*/libpci.so*
+       - usr/lib/*/libbind9*.so
+       - usr/lib/*/libdns-9*.so
+@@ -47,6 +53,11 @@
+       - usr/lib/*/liblmdb.so.*
+       - usr/lib/*/libmaxminddb.so.*
+       - usr/lib/*/libns-9*.so
++    override-prime: |
++      craftctl default
++      eglinfo="eglinfo.$CRAFT_ARCH_TRIPLET_BUILD_FOR"
++      test -x "$CRAFT_PRIME/usr/bin/$eglinfo" || exit 1
++      ln -sfn "$eglinfo" "$CRAFT_PRIME/usr/bin/eglinfo"
+
+   vte:
+     source: https://gitlab.gnome.org/GNOME/vte.git
+diff --git a/snap/patches/hyfetch-wayland-renderer.patch b/snap/patches/hyfetch-wayland-renderer.patch
+new file mode 100644
+--- /dev/null
++++ b/snap/patches/hyfetch-wayland-renderer.patch
+@@ -0,0 +1,72 @@
++diff --git a/neofetch b/neofetch
++--- a/neofetch
+++++ b/neofetch
++@@ -3859,8 +3859,6 @@
++         "Linux")
++             # Read GPUs into array.
++-            if [[ "$gpu_backend" == "glxinfo" ]]; then
++-                gpu_cmd="$(glxinfo -B | grep -F 'OpenGL renderer string')"
++-                gpu_cmd="${gpu_cmd/OpenGL renderer string: }"
++-            else
+++            local gpu_cmd="" gpu_from_probe=""
+++            if [[ "$gpu_backend" != "glxinfo" ]] && command -v lspci &> /dev/null; then
++                 gpu_cmd="$(lspci -mm |
++                            awk -F '\"|\" \"|\\(' \
++@@ -3873,15 +3871,29 @@
++                                           print a[i]
++                                       }
++-                                  }}')"
++-
++-                if [[ "$gpu_cmd" == "" ]]; then
++-                    gpu_cmd="$(glxinfo -B | grep -F 'OpenGL renderer string')"
++-                    gpu_cmd="${gpu_cmd/OpenGL renderer string: }"
++-                fi
+++                               }}')"
++             fi
++
++-            # Fallback for systems without lspci/glxinfo (e.g. HarmonyOS's
++-            # sandboxed userland): ask the Vulkan loader for the device name.
++-            vulkan_gpu=""
+++            # Platform GPUs have no PCI display entry. Use the renderer of
+++            # this Wayland display, including a software renderer if selected.
+++            if [[ -z "$gpu_cmd" && "$gpu_backend" != "glxinfo" &&
+++                  ( -n "${WAYLAND_DISPLAY:-}" || -n "${WAYLAND_SOCKET:-}" ) ]] &&
+++                command -v eglinfo &> /dev/null && command -v timeout &> /dev/null; then
+++                gpu_cmd="$(timeout -k 1s 3s eglinfo -B 2>/dev/null | awk '
+++                    /^Wayland platform:[[:space:]]*$/ { wayland = 1; next }
+++                    wayland && / platform:[[:space:]]*$/ { exit }
+++                    wayland && /^OpenGL (core profile |compatibility profile |ES profile )?renderer:[[:space:]]*/ {
+++                        sub(/^[^:]*:[[:space:]]*/, "")
+++                        if (length($0)) { print; exit }
+++                    }')"
+++                gpu_from_probe=on
+++            fi
+++
+++            if [[ -z "$gpu_cmd" ]] && command -v glxinfo &> /dev/null; then
+++                gpu_cmd="$(glxinfo -B | grep -F 'OpenGL renderer string')"
+++                gpu_cmd="${gpu_cmd/OpenGL renderer string: }"
+++                gpu_from_probe=on
+++            fi
+++
+++            # Ask Vulkan if PCI and the display renderer returned no name.
++             if [[ -z "$gpu_cmd" ]] && command -v python3 &> /dev/null; then
++                 read -r -d '' py_vulkan <<'END'
++@@ -3935,5 +3947,5 @@
++ END
++                 gpu_cmd="$(python3 -c "$py_vulkan" 2>/dev/null)"
++-                [[ -n "$gpu_cmd" ]] && vulkan_gpu=on
+++                gpu_from_probe=on
++             fi
++
++@@ -4001,8 +4013,8 @@
++
++                     *)
++-                        # Keep names that came from the Vulkan probe;
++-                        # skip everything else that wasn't recognized.
++-                        [[ $vulkan_gpu == on ]] || continue
+++                        # Renderer and Vulkan names can come from non-PCI GPUs.
+++                        [[ $gpu_from_probe == on ]] || continue
++                         gpu="$(trim "$gpu")"
+++                        [[ -n "$gpu" ]] || continue
++                     ;;
++                 esac
