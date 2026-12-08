@@ -3,8 +3,9 @@
 #
 # t70pro-gpu-panfrost-libs.service, GPU mode panfrost: hides libhybris' EGL
 # (its glvnd vendor file, 10_libhybris.json) and Vulkan (the wrapper ICD,
-# hybris_vulkan_wrapper.aarch64.json) from every process, snaps included, so
-# EGL, GLES and Vulkan come from Mesa. libhybris' EGL needs the Mali driver,
+# hybris_vulkan_wrapper.aarch64.json) from the host's driver search paths.
+# Register the native PanVK ICD in the standard location so each client can
+# use its loader's discovery. libhybris' EGL needs the Mali driver,
 # and its Vulkan ICD dies on static TLS in processes not started for it.
 #
 # Each vendor directory gets a bind mount of a copy in /run without the files
@@ -13,6 +14,27 @@ set -u
 run=/run/t70pro/panfrost-libs
 hybris='libEGL_libhybris|libGLESv2_libhybris|libvulkan_wrapper|libhybris'
 status=0
+
+publish_panvk() {
+    libdir=$(/usr/libexec/t70pro/mesa-runtime libdir 2>/dev/null) || libdir=
+    /usr/bin/python3 - "$panvk" "$copy/${panvk##*/}" "$libdir" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+source, destination, libdir = sys.argv[1:]
+source = Path(source)
+manifest = json.loads(source.read_text())
+icd = manifest["ICD"]
+library = icd["library_path"]
+if "/" in library:
+    # Keep relative driver paths anchored to the original manifest directory.
+    icd["library_path"] = str(source.parent / library)
+elif libdir and (Path(libdir) / library).is_file():
+    icd["library_path"] = str(Path(libdir) / library)
+Path(destination).write_text(json.dumps(manifest, indent=4) + "\n")
+PY
+}
 
 hide() {
     dir=$1
@@ -23,6 +45,7 @@ hide() {
     fi
     copy=$run$dir
     hidden=
+    published=
     mkdir -p "$copy" || { status=1; return; }
     for f in "$dir"/*.json; do
         [ -f "$f" ] || continue
@@ -32,12 +55,22 @@ hide() {
             cp -p "$f" "$copy/" || { status=1; return; }
         fi
     done
-    if [ -z "$hidden" ]; then
+    if [ "$dir" = /usr/share/vulkan/icd.d ] && [ -n "$panvk" ] &&
+        [ "${panvk%/*}" != "$dir" ]; then
+        if publish_panvk; then
+            published=${panvk##*/}
+        else
+            echo "FAIL: could not register the native PanVK manifest $panvk" >&2
+            status=1
+        fi
+    fi
+    if [ -z "$hidden$published" ]; then
         echo "$dir: nothing of libhybris"
         return 0
     fi
     if mount --bind "$copy" "$dir"; then
-        echo "$dir: hidden$hidden"
+        [ -z "$hidden" ] || echo "$dir: hidden$hidden"
+        [ -z "$published" ] || echo "$dir: registered $published"
     else
         echo "FAIL: mount --bind $copy $dir" >&2
         status=1
@@ -48,6 +81,7 @@ hide() {
     echo "GPU mode is not panfrost; nothing to do"
     exit 0
 }
+panvk=$(/usr/libexec/t70pro/mesa-runtime vulkan) || panvk=
 for dir in /etc/glvnd/egl_vendor.d /usr/share/glvnd/egl_vendor.d \
         /etc/vulkan/icd.d /usr/share/vulkan/icd.d; do
     hide "$dir"

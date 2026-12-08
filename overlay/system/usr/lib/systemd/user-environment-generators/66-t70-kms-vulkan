@@ -1,7 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The user manager's Vulkan in graphics mode K: PanVK only
-# (/usr/libexec/t70pro/kms-vulkan). After the environment.d files and
-# 65-t70-gfx-mode, so its variables win; nothing in mode H.
-/usr/libexec/t70pro/kms-vulkan env
+# Session graphics preferences. The loader discovers its drivers in the
+# application's namespace, including the mounted GPU provider for Snaps.
+/usr/libexec/t70pro/kms-vulkan defaults
 exit 0

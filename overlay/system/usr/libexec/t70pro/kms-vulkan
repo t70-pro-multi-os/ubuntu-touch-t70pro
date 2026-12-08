@@ -3,25 +3,34 @@
 #
 # Vulkan in graphics mode K: select PanVK through mesa-runtime.
 #
-#   kms-vulkan env          mode K's Vulkan environment, VAR=value lines from
-#                           /usr/share/t70pro/gfx-mode-kms-vulkan.env; nothing
-#                           in mode H or when PanVK is not installed
+#   kms-vulkan defaults     graphics preferences without private driver paths
+#   kms-vulkan env          explicit PanVK driver paths and preferences
 #   kms-vulkan run CMD...   CMD with that environment (mode K only)
 #
-# For the user manager (66-t70-kms-vulkan), login shells
-# (/etc/profile.d/t70pro-kms-vulkan.sh) and the GPU tests
-# (gpu-panfrost-test); by hand, e.g. kms-vulkan run vkcube --wsi wayland.
+# The session uses defaults, so packaged applications can find the drivers
+# in their own namespaces. Diagnostics can pin the host driver explicitly.
 set -u
 envfile=/usr/share/t70pro/gfx-mode-kms-vulkan.env
 
-lines() {
-    /usr/libexec/t70pro/gfx-mode is kms || return 0
-    manifest=$(/usr/libexec/t70pro/mesa-runtime vulkan) || return 0
-    printf 'VK_DRIVER_FILES=%s\nVK_ICD_FILENAMES=%s\n' "$manifest" "$manifest"
+panvk_manifest() {
+    /usr/libexec/t70pro/gfx-mode is kms || return 1
+    /usr/libexec/t70pro/mesa-runtime vulkan
+}
+
+defaults() {
     grep -Ev '^[[:space:]]*(#|$)' "$envfile"
 }
 
+lines() {
+    manifest=$(panvk_manifest) || return 0
+    printf 'VK_DRIVER_FILES=%s\nVK_ICD_FILENAMES=%s\n' "$manifest" "$manifest"
+    defaults
+}
+
 case "${1:-}" in
+defaults)
+    panvk_manifest >/dev/null && defaults
+    exit 0 ;;
 env)
     lines ;;
 run)
@@ -41,6 +50,6 @@ run)
     fi
     exec "$@" ;;
 *)
-    echo "usage: kms-vulkan env | run CMD..." >&2
+    echo "usage: kms-vulkan defaults | env | run CMD..." >&2
     exit 2 ;;
 esac

@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Keep the compositor's private Mesa libraries out of the user manager.
+set -eu
+
+if /usr/libexec/t70pro/gfx-mode is kms; then
+    manifest=$(/usr/libexec/t70pro/mesa-runtime egl)
+    export __EGL_VENDOR_LIBRARY_FILENAMES="$manifest"
+    if libdir=$(/usr/libexec/t70pro/mesa-runtime libdir); then
+        export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+fi
+exec "$@"

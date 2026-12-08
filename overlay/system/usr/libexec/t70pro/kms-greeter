@@ -8,7 +8,7 @@
 # systemd user unit, so it does not get the user manager's environment that
 # 65-t70-gfx-mode gives Lomiri in the user session. Export the same
 # variables (/usr/share/t70pro/gfx-mode-kms.env: Mir's KMS display and evdev
-# input platforms, logind as the console, Mesa's EGL) and run COMMAND, the
+# input platforms and logind as the console) and run COMMAND, the
 # greeter of mode H (lomiri-greeter-wrapper, Lomiri in greeter mode). With
 # client buffers on the display's planes, also what the session's Lomiri
 # reads for that (/run/t70pro/kms-planes.env, /usr/libexec/t70pro/kms-planes),
@@ -18,11 +18,6 @@ env_file=/usr/share/t70pro/gfx-mode-kms.env
 [ "$#" -gt 0 ] || { echo "usage: kms-greeter COMMAND [ARG...]" >&2; exit 2; }
 # KEY=VALUE lines without quoting, as 65-t70-gfx-mode passes them to systemd.
 vars=$(grep -Ev '^[[:space:]]*(#|$)' "$env_file")
-mesa_egl=$(/usr/libexec/t70pro/mesa-runtime egl)
-export __EGL_VENDOR_LIBRARY_FILENAMES="$mesa_egl"
-if mesa_lib=$(/usr/libexec/t70pro/mesa-runtime libdir); then
-    export LD_LIBRARY_PATH="$mesa_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-fi
 vars="$vars
 $(/usr/libexec/t70pro/kms-planes env || true)"
 set -f
@@ -43,4 +38,4 @@ for profile in /etc/profile.d/hybris-static-tls.sh /etc/profile.d/ld_preload_tls
     [ -r "$profile" ] && . "$profile"
 done
 set -u
-exec "$@"
+exec /usr/libexec/t70pro/mesa-lomiri "$@"
