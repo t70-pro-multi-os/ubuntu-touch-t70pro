@@ -727,6 +727,7 @@ CHANGELOG
             build lomiri-ui-toolkit 'nocheck nodoc' 'nocheck nodoc' ;;
         lomiri)
             fetch lomiri "$lomiri_url" "$lomiri_rev" "$work/lomiri"
+            git -C "$work/lomiri" apply "$here"/patches/lomiri/*.patch
             # nocheck: the full QML suite takes hours; the suites the T70
             # changes touch (Drawer, Launcher, the stages, Shell, the home
             # screen) can be run on their own.

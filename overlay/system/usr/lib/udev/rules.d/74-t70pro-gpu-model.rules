@@ -1,0 +1,4 @@
+# The T70's platform GPU is not a PCI device. Publish its hardware model
+# on the actual Panfrost DRM minors for consumers of the udev database.
+SUBSYSTEM=="drm", ENV{DEVTYPE}=="drm_minor", KERNELS=="13000000.gpu", DRIVERS=="panfrost", \
+    ENV{ID_VENDOR_FROM_DATABASE}="Arm", ENV{ID_MODEL_FROM_DATABASE}="Mali-G57 MC2"

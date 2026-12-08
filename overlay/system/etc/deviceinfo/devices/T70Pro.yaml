@@ -8,7 +8,6 @@
 T70Pro:
   Vendor: Teclast
   PrettyName: T70 Pro
-  GpuName: Mali-G57 MC2
   DeviceType: tablet
   GridUnit: 14
   PrimaryOrientation: Landscape

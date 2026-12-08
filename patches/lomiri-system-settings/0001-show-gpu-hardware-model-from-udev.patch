@@ -1,0 +1,152 @@
+Description: Show the udev hardware database model for DRM render nodes
+ Keep the existing kernel GPU model lookups for kbase and KGSL. Read the
+ standard udev model property on DRM render nodes as a fallback.
+
+diff --git a/debian/changelog b/debian/changelog
+index d367236..e3671c9 100644
+--- a/debian/changelog
++++ b/debian/changelog
+@@ -1,3 +1,16 @@
++lomiri-system-settings (1.5.0+0~20261129100033.512+ubports26.04.1~1.gbp0c0472+t70pro20) unstable; urgency=medium
++
++  * About: read the udev hardware database model from DRM render nodes.
++
++ -- T70 Pro build <build@localhost>  Tue, 08 Dec 2026 12:00:00 +0900
++
++lomiri-system-settings (1.5.0+0~20261129100033.512+ubports26.04.1~1.gbp0c0472+t70pro19) unstable; urgency=medium
++
++  * About: show the GPU hardware model from DeviceInfo when the kernel
++    supplies no GPU model name.
++
++ -- T70 Pro build <build@localhost>  Tue, 08 Dec 2026 11:30:00 +0900
++
+ lomiri-system-settings (1.5.0+0~20261129100033.512+ubports26.04.1~1.gbp0c0472+t70pro18) unstable; urgency=medium
+ 
+   * Named for what they are, not after one device:
+diff --git a/plugins/about/CMakeLists.txt b/plugins/about/CMakeLists.txt
+index 2588da5..839aafa 100644
+--- a/plugins/about/CMakeLists.txt
++++ b/plugins/about/CMakeLists.txt
+@@ -6,6 +6,8 @@ include_directories(${CLICK_INCLUDE_DIRS})
+ include_directories(${CLICK_INCLUDE_DIRS})
+ add_definitions(-DQT_NO_KEYWORDS)
+ 
++pkg_check_modules(LIBUDEV REQUIRED IMPORTED_TARGET libudev)
++
+ if(DEVICEINFO_FOUND)
+     add_definitions(-DENABLE_DEVICEINFO)
+ endif()
+@@ -35,7 +37,8 @@ add_library(LomiriStorageAboutPanel MODULE
+ )
+ 
+ target_link_libraries(LomiriStorageAboutPanel Qt5::Qml Qt5::Quick Qt5::DBus
+-${ANDR_PROP_LDFLAGS} ${DEVICEINFO_LDFLAGS} ${GLIB_LDFLAGS} ${GIO_LDFLAGS} ${CLICK_LDFLAGS} LomiriSystemSettingsPrivate)
++${ANDR_PROP_LDFLAGS} ${DEVICEINFO_LDFLAGS} ${GLIB_LDFLAGS} ${GIO_LDFLAGS} ${CLICK_LDFLAGS}
++PkgConfig::LIBUDEV LomiriSystemSettingsPrivate)
+ 
+ set(DISTRIBUTOR_LOGO "" CACHE PATH "Path to distributor logo file.")
+ set(DARK_MODE_DISTRIBUTOR_LOGO ""
+diff --git a/plugins/about/PageComponent.qml b/plugins/about/PageComponent.qml
+index 465309b..6fa9f9c 100644
+--- a/plugins/about/PageComponent.qml
++++ b/plugins/about/PageComponent.qml
+@@ -197,7 +197,7 @@ ItemPage {
+             SettingsListItems.SingleValue {
+                 id: graphicsItem
+                 objectName: "graphicsItem"
+-                text: i18n.tr("Graphics")
++                text: i18n.tr("GPU model")
+                 value: SystemInfo.gpuName
+                 visible: value
+             }
+diff --git a/plugins/about/systeminfo.cpp b/plugins/about/systeminfo.cpp
+index 87b125c..e1b80b0 100644
+--- a/plugins/about/systeminfo.cpp
++++ b/plugins/about/systeminfo.cpp
+@@ -19,6 +19,7 @@
+ #include <QRegularExpression>
+ #include <QSysInfo>
+ #include <fstream>
++#include <libudev.h>
+ #include <memory>
+ #include <sstream>
+ #include <unistd.h>
+@@ -98,11 +99,8 @@ QString SystemInfo::prettyName()
+     return str;
+ }
+ 
+-// The GPU as its kernel driver names it. Mali GPUs on Android kernels use
+-// ARM's kbase driver, which is not a DRM driver, so tools that look in
+-// /sys/class/drm find only the display controller. kbase reports the GPU in
+-// its gpuinfo attribute ("Mali-G57 2 cores r0p1 0x90930010"), shown as ARM
+-// names the configuration ("Mali-G57 MC2"). Adreno: KGSL's gpu_model.
++// Prefer the model reported by the kernel. For example, kbase reports
++// "Mali-G57 2 cores r0p1 0x90930010", displayed as "Mali-G57 MC2".
+ static QString firstLine(const QString &path)
+ {
+     QFile file(path);
+@@ -111,6 +109,36 @@ static QString firstLine(const QString &path)
+     return QString::fromUtf8(file.readLine()).trimmed();
+ }
+ 
++static QString drmGpuName()
++{
++    const std::unique_ptr<udev, decltype(&udev_unref)> context(udev_new(), udev_unref);
++    if (!context)
++        return {};
++
++    const std::unique_ptr<udev_enumerate, decltype(&udev_enumerate_unref)> devices(
++        udev_enumerate_new(context.get()), udev_enumerate_unref);
++    if (!devices ||
++        udev_enumerate_add_match_subsystem(devices.get(), "drm") < 0 ||
++        udev_enumerate_add_match_sysname(devices.get(), "renderD*") < 0 ||
++        udev_enumerate_scan_devices(devices.get()) < 0)
++        return {};
++
++    udev_list_entry *entry;
++    udev_list_entry_foreach(entry, udev_enumerate_get_list_entry(devices.get())) {
++        const std::unique_ptr<udev_device, decltype(&udev_device_unref)> device(
++            udev_device_new_from_syspath(context.get(), udev_list_entry_get_name(entry)),
++            udev_device_unref);
++        if (!device)
++            continue;
++
++        const QString model = QString::fromUtf8(
++            udev_device_get_property_value(device.get(), "ID_MODEL_FROM_DATABASE")).trimmed();
++        if (!model.isEmpty())
++            return model;
++    }
++    return {};
++}
++
+ QString SystemInfo::gpuName()
+ {
+     const QString mali = firstLine(QStringLiteral("/sys/class/misc/mali0/device/gpuinfo"));
+@@ -121,7 +149,11 @@ QString SystemInfo::gpuName()
+             return QStringLiteral("%1 MC%2").arg(match.captured(1), match.captured(2));
+         return mali.section(QLatin1Char(' '), 0, 0);
+     }
+-    return firstLine(QStringLiteral("/sys/class/kgsl/kgsl-3d0/gpu_model"));
++    const QString adreno = firstLine(QStringLiteral("/sys/class/kgsl/kgsl-3d0/gpu_model"));
++    if (!adreno.isEmpty())
++        return adreno;
++
++    return drmGpuName();
+ }
+ 
+ bool SystemInfo::supportsRebootToRecovery()
+diff --git a/po/ko.po b/po/ko.po
+index cf15fc7..60805a8 100644
+--- a/po/ko.po
++++ b/po/ko.po
+@@ -103,8 +103,8 @@ msgid "Storage"
+ msgstr "저장 공간"
+ 
+ #: plugins/about/PageComponent.qml
+-msgid "Graphics"
+-msgstr "그래픽"
++msgid "GPU model"
++msgstr "GPU 모델"
+ 
+ #. TRANSLATORS: that's the free disk space, indicated in the most appropriate storage unit
+ #: plugins/about/PageComponent.qml:177

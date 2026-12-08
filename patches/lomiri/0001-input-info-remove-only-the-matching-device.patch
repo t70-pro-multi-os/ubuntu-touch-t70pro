@@ -1,0 +1,33 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] InputInfo: remove only the matching device node
+
+The udev monitor supplies an absolute device path. A prefix match
+removes event10 as well as event1, which can make the shell lose track
+of a physical keyboard that is still connected.
+
+---
+diff --git a/plugins/Lomiri/InputInfo/linux/qinputdeviceinfo_linux.cpp b/plugins/Lomiri/InputInfo/linux/qinputdeviceinfo_linux.cpp
+--- a/plugins/Lomiri/InputInfo/linux/qinputdeviceinfo_linux.cpp
++++ b/plugins/Lomiri/InputInfo/linux/qinputdeviceinfo_linux.cpp
+@@ -209,14 +209,13 @@
+ 
+ void QInputDeviceManagerPrivate::removeDevice(const QString &path)
+ {
+-    // this path is not a full evdev path
+-    Q_FOREACH (const QString devicePath, deviceMap.keys()) {
+-        if (devicePath.contains(path)) {
+-            qDebug() << "Input device removed:" << deviceMap.value(devicePath)->name() << devicePath << deviceMap.value(devicePath)->type();
+-            deviceMap.remove(devicePath);
+-            Q_EMIT deviceRemoved(devicePath);
+-        }
+-    }
++    auto const device = deviceMap.find(path);
++    if (device == deviceMap.end())
++        return;
++
++    qDebug() << "Input device removed:" << device.value()->name() << path << device.value()->type();
++    deviceMap.erase(device);
++    Q_EMIT deviceRemoved(path);
+ }
+ 
+ QInputDevice *QInputDeviceManagerPrivate::addUdevDevice(struct udev_device *udev)
