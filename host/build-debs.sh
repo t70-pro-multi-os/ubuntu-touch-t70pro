@@ -694,6 +694,13 @@ for p in "${packages[@]}"; do
             changelog="$work/waydroid/debian/changelog"
             {
                 cat <<'CHANGELOG'
+waydroid (1.6.3-0ubports1+t70pro31) unstable; urgency=medium
+
+  * Report Helio G100 on the verified T70 Pro when the host model is missing
+    or identifies the legacy Helio G99 board.
+
+ -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 20:00:00 +0900
+
 waydroid (1.6.3-0ubports1+t70pro30) unstable; urgency=medium
 
   * Report the host SoC manufacturer and model in the guest.

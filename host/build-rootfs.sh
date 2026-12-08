@@ -132,7 +132,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
     libfuse2t64 lomiri-appimage xdg-utils
     ubuntu-touch-korean wl-clipboard xclip
-    systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64
+    systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64 plymouth-label
     swapspace
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
     libdrm-tests drm-info

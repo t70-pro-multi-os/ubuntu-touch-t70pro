@@ -1,7 +1,9 @@
 Description: Pass through the host's standard Android SoC properties
  The guest's Build.SOC_MANUFACTURER and Build.SOC_MODEL describe physical
- hardware. Use the host's exact properties first. The T70 stock vendor does
- not export them, so use MT6789 only when the device and live platform agree.
+ hardware. Use host properties when present. For a verified MT6789 T70 Pro,
+ use Teclast's Helio G100 model when the host model is absent or reports
+ the known legacy MT8781 G99 name.
+ See https://en.teclast.com/T/T70Pro.
  Keep explicit waydroid.cfg values.
 
 diff --git a/tools/helpers/lxc.py b/tools/helpers/lxc.py
@@ -43,27 +45,30 @@ index 0bcdc1a..1aa0eab 100644
          if prop_product != "":
              props.append("ro.product.waydroid." + product + "=" + prop_product)
          else:
-@@ -707,6 +725,25 @@ def make_base_props(args, cfg=None):
+@@ -707,6 +725,28 @@ def make_base_props(args, cfg=None):
      # persist.waydroid.multi_windows false" still overrides it below.
      props.append("persist.waydroid.multi_windows=true")
  
 +    # Android Build.SOC_* describes host hardware in every graphics mode.
 +    # Let explicit Waydroid properties take precedence over inferred defaults.
++    is_t70_mt6789 = vendor_device == "t70pro" and t70_host_has_mt6789(args)
 +    missing_soc = {}
-+    for key, fallback in (("ro.soc.manufacturer", "MediaTek"), ("ro.soc.model", "MT6789")):
++    for key, fallback in (("ro.soc.manufacturer", "MediaTek"), ("ro.soc.model", "Helio G100")):
 +        if key in cfg["properties"]:
 +            continue
 +        try:
 +            value = tools.helpers.props.host_get(args, key).strip()
 +        except (OSError, UnicodeError):
 +            value = ""
++        if (is_t70_mt6789 and key == "ro.soc.model"
++                and value == "Helio_G99_Mediatek_MT8781V/CA"):
++            value = fallback
 +        if (value.casefold() not in ("", "unknown", "none", "null", "n/a")
 +                and value.isprintable() and "=" not in value):
 +            props.append(key + "=" + value)
 +        else:
 +            missing_soc[key] = fallback
-+    # The T70 stock vendor identifies MT6789 but does not set ro.soc.*.
-+    if missing_soc and vendor_device == "t70pro" and t70_host_has_mt6789(args):
++    if is_t70_mt6789:
 +        props.extend(key + "=" + value for key, value in missing_soc.items())
 +
      # now append/override with values in [properties] section of waydroid.cfg

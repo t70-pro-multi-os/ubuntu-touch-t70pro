@@ -69,10 +69,18 @@ def main(tree):
 
     stock = {"ro.product.vendor.device": "T70Pro",
              "ro.vendor.mediatek.platform": "MT6789", "ro.board.platform": "mt6789"}
-    expected_stock = [MANUFACTURER + "=MediaTek", MODEL + "=MT6789"]
+    expected_stock = [MANUFACTURER + "=MediaTek", MODEL + "=Helio G100"]
+    legacy_model = "Helio_G99_Mediatek_MT8781V/CA"
+    live = {**stock, MANUFACTURER: "Mediatek", MODEL: legacy_model}
     for mode in ("blob", "mesa", "mesa-gbm"):
         props = generated_properties(tree, mode, stock, {})
         assert [line for line in props if line.startswith("ro.soc.")] == expected_stock, mode
+        props = generated_properties(tree, mode, {**stock, MODEL: "MT6789"}, {})
+        assert props.count(MODEL + "=MT6789") == 1, mode
+        assert MODEL + "=Helio G100" not in props, mode
+        props = generated_properties(tree, mode, live, {})
+        assert [line for line in props if line.startswith("ro.soc.")] == [
+            MANUFACTURER + "=Mediatek", MODEL + "=Helio G100"], mode
 
     props = generated_properties(tree, "mesa", {"ro.product.vendor.device": "T70Pro"}, {},
                                  compatible=b"mediatek,MT6789\0")
@@ -82,6 +90,13 @@ def main(tree):
                 {"ro.product.vendor.device": "OtherDevice"}):
         props = generated_properties(tree, "mesa", {**stock, **bad}, {})
         assert not any(line.startswith("ro.soc.") for line in props), bad
+        props = generated_properties(tree, "mesa", {**live, **bad}, {})
+        assert [line for line in props if line.startswith("ro.soc.")] == [
+            MANUFACTURER + "=Mediatek", MODEL + "=" + legacy_model], bad
+
+    props = generated_properties(tree, "mesa", live, {MODEL: "Explicit choice"})
+    assert [line for line in props if line.startswith("ro.soc.")] == [
+        MANUFACTURER + "=Mediatek", MODEL + "=Explicit choice"]
 
     props = generated_properties(tree, "mesa", {**stock, **actual_soc}, {MODEL: "User choice", MANUFACTURER: ""})
     assert [line for line in props if line.startswith("ro.soc.")] == [
