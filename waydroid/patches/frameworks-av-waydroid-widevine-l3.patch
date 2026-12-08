@@ -14,15 +14,16 @@ index 650a589..7307ab9 100644
  #include <media/PluginMetricsReporting.h>
  #include <media/stagefright/foundation/ADebug.h>
  #include <media/stagefright/foundation/AString.h>
-@@ -505,6 +507,25 @@ DrmStatus DrmHalAidl::createPlugin(const uint8_t uuid[16], const String8& appPac
+@@ -505,6 +507,26 @@ DrmStatus DrmHalAidl::createPlugin(const uint8_t uuid[16], const String8& appPac
          }
      }
  
 +    // The host's actual protected display route can permit the HAL default.
 +    // An explicit override can still opt in for a host-composer test
 +    // with both persistent properties. The HAL decides the session's level.
-+    static const uint8_t kWidevineUuid[16] = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
-+                                              0xa3, 0xc8, 0x27, 0xdc, 0x1d, 0x21, 0xed};
++    static constexpr uint8_t kWidevineUuid[] = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
++                                                0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed};
++    static_assert(sizeof(kWidevineUuid) == 16);
 +    if (mInitCheck == OK && memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid)) == 0) {
 +        const bool protectedDisplay = property_get_bool("ro.waydroid.protected_display_ready", false);
 +        const bool allowL1 = property_get_bool("persist.waydroid.widevine_l1", protectedDisplay);

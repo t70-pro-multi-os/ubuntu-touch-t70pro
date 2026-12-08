@@ -513,10 +513,8 @@ build|prepare)
         grep -v "$p0020" "$state/waydroid16-patches.log" > "$state/waydroid16-patches.log.new" && mv "$state/waydroid16-patches.log.new" "$state/waydroid16-patches.log"
         echo "system/core 0020: applied the rebased patch"
     fi
-    # A single-app host window supplies the outer controls. Preserve the
-    # Android app handle in the complete Android UI and keep navigation intact.
-    git -C lineage-sdk am -q "$patches"/lineage-sdk-waydroid-single-app-window.patch
-    git -C frameworks/base am -q "$patches"/frameworks-base-waydroid-single-app-handle.patch
+    # Keep freeform captions without adding a handle to other Waydroid tasks.
+    git -C frameworks/base am -q "$patches"/frameworks-base-waydroid-hide-app-handle.patch
     # Game controllers: ueventd hands their event nodes to Android (Waydroid
     # drops every input device but a whitelist) and replays the ones already
     # connected, which cold boot cannot do on the container's read-only /sys.

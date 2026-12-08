@@ -1,0 +1,103 @@
+Description: Hide session infrastructure from File Manager devices
+ Do not classify the document portal or the GVfs FUSE bridge as a device.
+ Keep real mounts below the current user's runtime and removable-media roots.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ee339ea..121b3e2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ cmake_minimum_required(VERSION 3.12)
+-project(lomiri-filemanager-app VERSION 1.1.4.2 LANGUAGES CXX)
++project(lomiri-filemanager-app VERSION 1.1.4.3 LANGUAGES CXX)
+ 
+ set(CMAKE_AUTOMOC ON)
+ set(CMAKE_CXX_STANDARD 17)
+diff --git a/src/plugin/placesmodel/placesmodel.cpp b/src/plugin/placesmodel/placesmodel.cpp
+index 1912695..73dc90a 100644
+--- a/src/plugin/placesmodel/placesmodel.cpp
++++ b/src/plugin/placesmodel/placesmodel.cpp
+@@ -212,11 +212,19 @@ bool PlacesModel::isMtabEntryUserMount(const QMtabEntry &e) const
+             return true;
+         }
+     }
+-    foreach (const QString &runtimeLocation, m_runtimeLocations) {
+-        if (isSubDirectory(runtimeLocation, e.dir)) {
+-            qDebug() << Q_FUNC_INFO << "Is user mount location";
+-            return true;
+-        }
++    for (const QString &runtimeLocation : m_runtimeLocations) {
++        if (!isSubDirectory(runtimeLocation, e.dir))
++            continue;
++
++        const QString relative = QDir(runtimeLocation).relativeFilePath(QDir::cleanPath(e.dir));
++        // The document portal and the GVfs FUSE bridge are session services.
++        // Keep separate mounts such as SSHFS and SMB shares in the runtime directory.
++        if (e.type == QStringLiteral("fuse.portal") || e.type == QStringLiteral("fuse.gvfsd-fuse") ||
++            relative == QStringLiteral("doc") || relative.startsWith(QStringLiteral("doc/")) ||
++            relative == QStringLiteral("gvfs"))
++            return false;
++
++        return true;
+     }
+ 
+     return false;
+diff --git a/src/plugin/test_placesmodel/placesmodeltest.cpp b/src/plugin/test_placesmodel/placesmodeltest.cpp
+index 0702502..908795b 100644
+--- a/src/plugin/test_placesmodel/placesmodeltest.cpp
++++ b/src/plugin/test_placesmodel/placesmodeltest.cpp
+@@ -56,6 +56,7 @@ private Q_SLOTS:
+     void addRemovedDefaultPlace();
+     void recognizeUserMediaMounts();
+     void recognizeSharedMediaMounts();
++    void recognizeRuntimeMounts();
+ private:
+     SaveSettings *m_saved_settings;
+ };
+@@ -291,6 +292,46 @@ void PlacesmodelTest::recognizeSharedMediaMounts()
+     QCOMPARE(places.indexOfLocation(currentDrive), -1);
+ }
+ 
++void PlacesmodelTest::recognizeRuntimeMounts()
++{
++    PlacesModel places;
++    const QString runtime = QStringLiteral("/run/user/32011");
++    places.m_runtimeLocations = QStringList{runtime};
++    const auto mount = [](const QString &directory, const QString &type) {
++        QMtabEntry entry;
++        entry.dir = directory;
++        entry.fsName = type;
++        entry.type = type;
++        return entry;
++    };
++
++    const QList<QMtabEntry> sessionMounts = {
++        mount(runtime, "tmpfs"),
++        mount(runtime + "/doc", "fuse.portal"),
++        mount(runtime + "/doc/a1b2/app", "fuse"),
++        mount(runtime + "/alternate-portal", "fuse.portal"),
++        mount(runtime + "/gvfs", "fuse.gvfsd-fuse"),
++        mount(runtime + "/alternate-gvfs", "fuse.gvfsd-fuse"),
++        mount(runtime + "-other/Share", "cifs")
++    };
++    const QList<QMtabEntry> volumes = {
++        mount(runtime + "/doc-backup", "fuse.sshfs"),
++        mount(runtime + "/gvfs/Office Share", "cifs"),
++        mount(runtime + "/USB Disk", "exfat")
++    };
++    places.updateMounts(sessionMounts + volumes);
++
++    for (const QMtabEntry &entry : sessionMounts) {
++        QVERIFY(!places.isUserMountDirectory(entry.dir));
++        QCOMPARE(places.indexOfLocation(entry.dir), -1);
++    }
++    for (const QMtabEntry &entry : volumes) {
++        QVERIFY(places.isUserMountDirectory(entry.dir));
++        QVERIFY(places.indexOfLocation(entry.dir) >= 0);
++    }
++    QVERIFY(places.indexOfLocation(places.locationSamba()) >= 0);
++}
++
+ QTEST_MAIN(PlacesmodelTest)
+ 
+ #include "placesmodeltest.moc"
