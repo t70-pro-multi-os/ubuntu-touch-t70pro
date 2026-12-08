@@ -1,0 +1,195 @@
+Observe DRM level selection for the real Netflix app when log.tag.T70NetflixDrm is DEBUG. This patch follows the original Waydroid L3 policy from 4620fb8.
+
+diff --git a/drm/libmediadrm/DrmHalAidl.cpp b/drm/libmediadrm/DrmHalAidl.cpp
+index 58c6843..5754cb8 100644
+--- a/drm/libmediadrm/DrmHalAidl.cpp
++++ b/drm/libmediadrm/DrmHalAidl.cpp
+@@ -22,6 +22,7 @@
+ #include <map>
+ #include <android/binder_auto_utils.h>
+ #include <android/binder_manager.h>
++#include <android/log.h>
+ #include <cutils/properties.h>
+ #include <string.h>
+ #include <media/PluginMetricsReporting.h>
+@@ -513,12 +514,22 @@ DrmStatus DrmHalAidl::createPlugin(const uint8_t uuid[16], const String8& appPac
+     // as apps that force L3 do, unless persist.waydroid.widevine_l1 is set.
+     static const uint8_t kWidevineUuid[16] = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
+                                               0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed};
+-    if (mInitCheck == OK && memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid)) == 0 &&
+-        !property_get_bool("persist.waydroid.widevine_l1", false)) {
+-        ::ndk::ScopedAStatus status = mPlugin->setPropertyString("securityLevel", "L3");
+-        if (!status.isOk()) {
+-            ALOGW("Waydroid: could not select Widevine L3: ex %d svc err %d",
+-                  status.getExceptionCode(), status.getServiceSpecificError());
++    if (mInitCheck == OK && memcmp(uuid, kWidevineUuid, sizeof(kWidevineUuid)) == 0) {
++        const bool allowL1 = property_get_bool("persist.waydroid.widevine_l1", false);
++        bool overrideAccepted = false;
++        if (!allowL1) {
++            ::ndk::ScopedAStatus status = mPlugin->setPropertyString("securityLevel", "L3");
++            overrideAccepted = status.isOk();
++            if (!overrideAccepted) {
++                ALOGW("Waydroid: could not select Widevine L3: ex %d svc err %d",
++                      status.getExceptionCode(), status.getServiceSpecificError());
++            }
++        }
++        if (appPackageName == String8("com.netflix.mediaclient") &&
++                __android_log_is_loggable(ANDROID_LOG_DEBUG, "T70NetflixDrm", ANDROID_LOG_INFO)) {
++            __android_log_print(ANDROID_LOG_DEBUG, "T70NetflixDrm",
++                                "aidl_policy l1_allowed=%d l3_attempted=%d l3_accepted=%d",
++                                allowL1, !allowL1, overrideAccepted);
+         }
+     }
+ 
+@@ -1278,4 +1289,4 @@ DrmStatus DrmHalAidl::destroyPlugin() {
+     return mListener->onSessionLostState(sessionId);
+ }
+ 
+-}  // namespace android
+\ No newline at end of file
++}  // namespace android
+diff --git a/drm/libmediadrm/DrmMetricsLogger.cpp b/drm/libmediadrm/DrmMetricsLogger.cpp
+index 7d600cb..272a8c2 100644
+--- a/drm/libmediadrm/DrmMetricsLogger.cpp
++++ b/drm/libmediadrm/DrmMetricsLogger.cpp
+@@ -17,6 +17,8 @@
+ // #define LOG_NDEBUG 0
+ #define LOG_TAG "DrmMetricsLogger"
+ 
++#include <android/log.h>
++#include <cutils/properties.h>
+ #include <media/MediaMetrics.h>
+ #include <media/stagefright/foundation/AString.h>
+ #include <media/stagefright/foundation/base64.h>
+@@ -28,6 +30,15 @@ namespace android {
+ 
+ namespace {
+ 
++constexpr char kNetflixTraceTag[] = "T70NetflixDrm";
++
++int netflixClientLevel(const String8& value) {
++    if (value == String8("L1")) return 1;
++    if (value == String8("L2")) return 2;
++    if (value == String8("L3")) return 3;
++    return -1;
++}
++
+ std::vector<uint8_t> toStdVec(Vector<uint8_t> const& sessionId) {
+     auto sessionKey = sessionId.array();
+     std::vector<uint8_t> vec(sessionKey, sessionKey + sessionId.size());
+@@ -144,10 +155,21 @@ DrmStatus DrmMetricsLogger::createPlugin(const uint8_t uuid[IDRM_UUID_SIZE],
+     } else {
+         mScheme = "Other";
+     }
++    mLastNetflixClientLevel.store(0);
++    mTraceNetflixWidevine.store(mScheme == "Widevine Content Protection" &&
++            appPackageName == String8("com.netflix.mediaclient") &&
++            __android_log_is_loggable(ANDROID_LOG_DEBUG, kNetflixTraceTag, ANDROID_LOG_INFO));
+     if (generateNonce(&mObjNonce, kNonceSize, __func__) != OK) {
+         return ERROR_DRM_RESOURCE_BUSY;
+     }
+     DrmStatus status = mImpl->createPlugin(uuid, appPackageName);
++    if (mTraceNetflixWidevine.load()) {
++        __android_log_print(ANDROID_LOG_DEBUG, kNetflixTraceTag,
++                            "create ok=%d error=%d overlay_allowed=%d display_ready=%d",
++                            status == OK, status == OK ? 0 : MediaErrorToEnum(status),
++                            property_get_bool("persist.waydroid.protected_overlay", false),
++                            property_get_bool("ro.waydroid.protected_display_ready", false));
++    }
+     if (status == OK) {
+         String8 version8;
+         if (getPropertyString(String8("version"), version8) == OK) {
+@@ -174,6 +196,8 @@ DrmStatus DrmMetricsLogger::openSession(DrmPlugin::SecurityLevel securityLevel,
+     if (generateNonce(&ctx.mNonce, kNonceSize, __func__) != OK) {
+         return ERROR_DRM_RESOURCE_BUSY;
+     }
++    const bool traceNetflix = mTraceNetflixWidevine.load();
++    const int clientLevelBeforeOpen = traceNetflix ? mLastNetflixClientLevel.load() : 0;
+     DrmStatus status = mImpl->openSession(securityLevel, sessionId);
+     if (status == OK) {
+         std::vector<uint8_t> sessionKey = toStdVec(sessionId);
+@@ -181,6 +205,13 @@ DrmStatus DrmMetricsLogger::openSession(DrmPlugin::SecurityLevel securityLevel,
+         if (getSecurityLevel(sessionId, &ctx.mActualSecurityLevel) != OK) {
+             ctx.mActualSecurityLevel = DrmPlugin::kSecurityLevelUnknown;
+         }
++        if (traceNetflix) {
++            __android_log_print(ANDROID_LOG_DEBUG, kNetflixTraceTag,
++                                "open requested=%d opened=%d client_setting_before_open=%d",
++                                DrmPluginSecurityLevelToJavaSecurityLevel(securityLevel),
++                                DrmPluginSecurityLevelToJavaSecurityLevel(ctx.mActualSecurityLevel),
++                                clientLevelBeforeOpen);
++        }
+         if (!mVersion.empty()) {
+             ctx.mVersion = mVersion;
+         }
+@@ -190,6 +221,12 @@ DrmStatus DrmMetricsLogger::openSession(DrmPlugin::SecurityLevel securityLevel,
+         }
+         reportMediaDrmSessionOpened(sessionKey);
+     } else {
++        if (traceNetflix) {
++            __android_log_print(ANDROID_LOG_DEBUG, kNetflixTraceTag,
++                                "open_failed requested=%d error=%d client_setting_before_open=%d",
++                                DrmPluginSecurityLevelToJavaSecurityLevel(securityLevel),
++                                MediaErrorToEnum(status), clientLevelBeforeOpen);
++        }
+         reportMediaDrmErrored(status, __func__);
+     }
+     return status;
+@@ -382,6 +419,11 @@ DrmStatus DrmMetricsLogger::getOfflineLicenseState(
+ 
+ DrmStatus DrmMetricsLogger::getPropertyString(String8 const& name, String8& value) const {
+     DrmStatus status = mImpl->getPropertyString(name, value);
++    if (mTraceNetflixWidevine.load() && name == String8("securityLevel")) {
++        __android_log_print(ANDROID_LOG_DEBUG, kNetflixTraceTag, "client_get level=%d ok=%d error=%d",
++                            status == OK ? netflixClientLevel(value) : 0,
++                            status == OK, status == OK ? 0 : MediaErrorToEnum(status));
++    }
+     if (status != OK) {
+         reportMediaDrmErrored(status, __func__);
+     }
+@@ -399,6 +441,12 @@ DrmStatus DrmMetricsLogger::getPropertyByteArray(String8 const& name,
+ 
+ DrmStatus DrmMetricsLogger::setPropertyString(String8 const& name, String8 const& value) const {
+     DrmStatus status = mImpl->setPropertyString(name, value);
++    if (mTraceNetflixWidevine.load() && name == String8("securityLevel")) {
++        const int level = netflixClientLevel(value);
++        if (status == OK) mLastNetflixClientLevel.store(level);
++        __android_log_print(ANDROID_LOG_DEBUG, kNetflixTraceTag, "client_set level=%d ok=%d error=%d",
++                            level, status == OK, status == OK ? 0 : MediaErrorToEnum(status));
++    }
+     if (status != OK) {
+         reportMediaDrmErrored(status, __func__);
+     }
+@@ -648,4 +696,4 @@ const std::map<std::array<int64_t, 2>, std::string> DrmMetricsLogger::kUuidSchem
+         {{(int64_t)0xEDEF8BA979D64ACE, (int64_t)0xA3C827DCD51D21ED}, "Widevine Content Protection"},
+ };
+ 
+-}  // namespace android
+\ No newline at end of file
++}  // namespace android
+diff --git a/drm/libmediadrm/include/mediadrm/DrmMetricsLogger.h b/drm/libmediadrm/include/mediadrm/DrmMetricsLogger.h
+index e72f7f7..7d96149 100644
+--- a/drm/libmediadrm/include/mediadrm/DrmMetricsLogger.h
++++ b/drm/libmediadrm/include/mediadrm/DrmMetricsLogger.h
+@@ -17,6 +17,7 @@
+ #include <mediadrm/DrmStatus.h>
+ #include <mediadrm/IDrm.h>
+ #include <sys/random.h>
++#include <atomic>
+ #include <map>
+ #include <mutex>
+ 
+@@ -221,9 +222,11 @@ class DrmMetricsLogger : public IDrm {
+     std::map<std::vector<uint8_t>, SessionContext> mSessionMap;
+     mutable std::mutex mSessionMapMutex;
+     IDrmFrontend mFrontend;
++    std::atomic<bool> mTraceNetflixWidevine{false};
++    mutable std::atomic<int> mLastNetflixClientLevel{0};
+     DISALLOW_EVIL_CONSTRUCTORS(DrmMetricsLogger);
+ };
+ 
+ }  // namespace android
+ 
+-#endif  // DRM_METRICS_LOGGER_H
+\ No newline at end of file
++#endif  // DRM_METRICS_LOGGER_H
