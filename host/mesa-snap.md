@@ -86,3 +86,15 @@ PanVK reported Vulkan 1.4.368, and GBM passed allocation and emulated PRIME
 sharing. A disconnected consumer refused to start and reconnecting
 restored the results. A physical render node, compositor presentation, and
 GPU execution require separate hardware validation.
+
+## Core 26 consumers
+
+Use an Ubuntu 26.04 ARM64 builder and a Mesa archive linked against the matching
+Ubuntu 26.04 runtime. Add `--base core26` to the build command. The resulting
+`t70-gpu-provider-2604` provides the `gpu-2604` content slot. Apps such as the
+Core 26 Firefox Snap already declare this plug and their launchers use the
+provider at `$SNAP/gpu-2604/mesa-2604/usr`.
+
+The ARM64 provider was tested with a simulated Mali-G57 render node using the
+relocated EGL and Vulkan command chain. A Store installation requires the
+Store's revision assertion for the provider build.
