@@ -1,50 +1,58 @@
-diff --git a/snap/snapcraft.yaml b/snap/snapcraft.yaml
---- a/snap/snapcraft.yaml
-+++ b/snap/snapcraft.yaml
-@@ -21,6 +21,10 @@
-     plugin: rust
-     source: https://github.com/hykilpikonna/hyfetch.git
-     source-tag: '2.1.1'
-+    override-pull: |
-+      craftctl default
-+      git -C "$CRAFT_PART_SRC" apply --whitespace=error-all \
-+        "$CRAFT_PROJECT_DIR/snap/patches/hyfetch-wayland-renderer.patch"
-     # The gnome extension injects an LD_LIBRARY_PATH pointing into the
-     # gnome-46-2404-sdk snap for every part. The classically-confined
-     # rustup build-snap's binary is incompatible with that SDK's glibc
-@@ -35,9 +39,11 @@
-       hyfetch: usr/bin/hyfetch
-     stage-packages:
-       - bind9-dnsutils
-+      - mesa-utils-bin
-       - pciutils
-     prime:
-       - usr/bin/hyfetch
-+      - usr/bin/eglinfo.*-linux-gnu
-       - usr/lib/*/libpci.so*
-       - usr/lib/*/libbind9*.so
-       - usr/lib/*/libdns-9*.so
-@@ -47,6 +53,11 @@
-       - usr/lib/*/liblmdb.so.*
-       - usr/lib/*/libmaxminddb.so.*
-       - usr/lib/*/libns-9*.so
-+    override-prime: |
-+      craftctl default
-+      eglinfo="eglinfo.$CRAFT_ARCH_TRIPLET_BUILD_FOR"
-+      test -x "$CRAFT_PRIME/usr/bin/$eglinfo" || exit 1
-+      ln -sfn "$eglinfo" "$CRAFT_PRIME/usr/bin/eglinfo"
-
-   vte:
-     source: https://gitlab.gnome.org/GNOME/vte.git
+diff --git a/snap/gpu-model-from-udev.c b/snap/gpu-model-from-udev.c
+new file mode 100644
+index 0000000..771018c
+--- /dev/null
++++ b/snap/gpu-model-from-udev.c
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include <libudev.h>
++#include <stdio.h>
++#include <string.h>
++
++int main(void)
++{
++    struct udev *udev = udev_new();
++    if (!udev)
++        return 1;
++
++    struct udev_enumerate *nodes = udev_enumerate_new(udev);
++    if (!nodes) {
++        udev_unref(udev);
++        return 1;
++    }
++
++    if (udev_enumerate_add_match_subsystem(nodes, "drm") == 0 &&
++        udev_enumerate_add_match_sysname(nodes, "renderD[0-9]*") == 0 &&
++        udev_enumerate_scan_devices(nodes) == 0) {
++        struct udev_list_entry *entry;
++        udev_list_entry_foreach(entry, udev_enumerate_get_list_entry(nodes)) {
++            struct udev_device *device = udev_device_new_from_syspath(udev, udev_list_entry_get_name(entry));
++            if (!device)
++                continue;
++
++            const char *model = udev_device_get_property_value(device, "ID_MODEL_FROM_DATABASE");
++            if (model && *model && !strpbrk(model, "\r\n"))
++                puts(model);
++            udev_device_unref(device);
++        }
++    }
++
++    udev_enumerate_unref(nodes);
++    udev_unref(udev);
++    return 0;
++}
 diff --git a/snap/patches/hyfetch-wayland-renderer.patch b/snap/patches/hyfetch-wayland-renderer.patch
 new file mode 100644
+index 0000000..b4e55a8
 --- /dev/null
 +++ b/snap/patches/hyfetch-wayland-renderer.patch
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,87 @@
 +diff --git a/neofetch b/neofetch
++index c7f990e..f77c03b 100755
 +--- a/neofetch
 ++++ b/neofetch
-+@@ -3859,8 +3859,6 @@
++@@ -3858,10 +3858,8 @@ get_gpu() {
++     case $os in
 +         "Linux")
 +             # Read GPUs into array.
 +-            if [[ "$gpu_backend" == "glxinfo" ]]; then
@@ -55,23 +63,28 @@ new file mode 100644
 ++            if [[ "$gpu_backend" != "glxinfo" ]] && command -v lspci &> /dev/null; then
 +                 gpu_cmd="$(lspci -mm |
 +                            awk -F '\"|\" \"|\\(' \
-+@@ -3873,15 +3871,29 @@
++                                   '/"Display|"3D|"VGA/ {
++@@ -3872,17 +3870,38 @@ get_gpu() {
++                                           sub("^[^ ]+ ", "", a[i]);
 +                                           print a[i]
 +                                       }
 +-                                  }}')"
-+-
+++                               }}')"
+++            fi
++ 
 +-                if [[ "$gpu_cmd" == "" ]]; then
 +-                    gpu_cmd="$(glxinfo -B | grep -F 'OpenGL renderer string')"
 +-                    gpu_cmd="${gpu_cmd/OpenGL renderer string: }"
 +-                fi
-++                               }}')"
-+             fi
-+
-+-            # Fallback for systems without lspci/glxinfo (e.g. HarmonyOS's
-+-            # sandboxed userland): ask the Vulkan loader for the device name.
-+-            vulkan_gpu=""
-++            # Platform GPUs have no PCI display entry. Use the renderer of
-++            # this Wayland display, including a software renderer if selected.
+++            # Platform GPUs have no PCI display entry. The DRM udev model
+++            # is available with the Snap's existing OpenGL connection.
+++            if [[ -z "$gpu_cmd" && "$gpu_backend" != "glxinfo" ]] &&
+++                command -v gpu-model-from-udev &> /dev/null; then
+++                gpu_cmd="$(gpu-model-from-udev)"
+++                gpu_from_probe=on
+++            fi
+++
+++            # Use the Wayland renderer on systems without a known DRM model.
 ++            if [[ -z "$gpu_cmd" && "$gpu_backend" != "glxinfo" &&
 ++                  ( -n "${WAYLAND_DISPLAY:-}" || -n "${WAYLAND_SOCKET:-}" ) ]] &&
 ++                command -v eglinfo &> /dev/null && command -v timeout &> /dev/null; then
@@ -89,20 +102,27 @@ new file mode 100644
 ++                gpu_cmd="$(glxinfo -B | grep -F 'OpenGL renderer string')"
 ++                gpu_cmd="${gpu_cmd/OpenGL renderer string: }"
 ++                gpu_from_probe=on
-++            fi
-++
++             fi
++ 
++-            # Fallback for systems without lspci/glxinfo (e.g. HarmonyOS's
++-            # sandboxed userland): ask the Vulkan loader for the device name.
++-            vulkan_gpu=""
 ++            # Ask Vulkan if PCI and the display renderer returned no name.
 +             if [[ -z "$gpu_cmd" ]] && command -v python3 &> /dev/null; then
 +                 read -r -d '' py_vulkan <<'END'
-+@@ -3935,5 +3947,5 @@
++ import ctypes
++@@ -3934,7 +3953,7 @@ if vk is not None:
++                     print(dev_name)
 + END
 +                 gpu_cmd="$(python3 -c "$py_vulkan" 2>/dev/null)"
 +-                [[ -n "$gpu_cmd" ]] && vulkan_gpu=on
 ++                gpu_from_probe=on
 +             fi
-+
-+@@ -4001,8 +4013,8 @@
-+
++ 
++             IFS=$'\n' read -d "" -ra gpus <<< "$gpu_cmd"
++@@ -4000,10 +4019,10 @@ END
++                     ;;
++ 
 +                     *)
 +-                        # Keep names that came from the Vulkan probe;
 +-                        # skip everything else that wasn't recognized.
@@ -113,3 +133,56 @@ new file mode 100644
 ++                        [[ -n "$gpu" ]] || continue
 +                     ;;
 +                 esac
++ 
+diff --git a/snap/snapcraft.yaml b/snap/snapcraft.yaml
+index 1cfd002..b7156ce 100644
+--- a/snap/snapcraft.yaml
++++ b/snap/snapcraft.yaml
+@@ -21,6 +21,10 @@ parts:
+     plugin: rust
+     source: https://github.com/hykilpikonna/hyfetch.git
+     source-tag: '2.1.1'
++    override-pull: |
++      craftctl default
++      git -C "$CRAFT_PART_SRC" apply --whitespace=error-all \
++        "$CRAFT_PROJECT_DIR/snap/patches/hyfetch-wayland-renderer.patch"
+     # The gnome extension injects an LD_LIBRARY_PATH pointing into the
+     # gnome-46-2404-sdk snap for every part. The classically-confined
+     # rustup build-snap's binary is incompatible with that SDK's glibc
+@@ -31,13 +35,24 @@ parts:
+     build-environment:
+       - PATH: /snap/bin:$PATH
+       - LD_LIBRARY_PATH: ""
++    build-packages:
++      - libudev-dev
++    override-build: |
++      craftctl default
++      install -Dm0755 "$CRAFT_PART_SRC/neofetch" "$CRAFT_PART_INSTALL/usr/bin/neofetch"
++      cc -Os -Wall -Wextra -Werror "$CRAFT_PROJECT_DIR/snap/gpu-model-from-udev.c" \
++        -ludev -o "$CRAFT_PART_INSTALL/usr/bin/gpu-model-from-udev"
+     organize:
+       hyfetch: usr/bin/hyfetch
+     stage-packages:
+       - bind9-dnsutils
++      - mesa-utils-bin
+       - pciutils
+     prime:
+       - usr/bin/hyfetch
++      - usr/bin/neofetch
++      - usr/bin/gpu-model-from-udev
++      - usr/bin/eglinfo.*-linux-gnu
+       - usr/lib/*/libpci.so*
+       - usr/lib/*/libbind9*.so
+       - usr/lib/*/libdns-9*.so
+@@ -47,6 +62,11 @@ parts:
+       - usr/lib/*/liblmdb.so.*
+       - usr/lib/*/libmaxminddb.so.*
+       - usr/lib/*/libns-9*.so
++    override-prime: |
++      craftctl default
++      eglinfo="eglinfo.$CRAFT_ARCH_TRIPLET_BUILD_FOR"
++      test -x "$CRAFT_PRIME/usr/bin/$eglinfo" || exit 1
++      ln -sfn "$eglinfo" "$CRAFT_PRIME/usr/bin/eglinfo"
+ 
+   vte:
+     source: https://gitlab.gnome.org/GNOME/vte.git
