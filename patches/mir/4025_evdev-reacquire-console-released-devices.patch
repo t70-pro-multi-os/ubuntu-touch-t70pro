@@ -1,0 +1,320 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] evdev: reacquire console-released devices on udev add
+
+A terminal console removal stops libinput and drops its fd. Keep track of
+that release so a subsequent udev ADD can acquire a new descriptor even
+if there was no intervening udev REMOVE. A normal pause retains the grant
+for ResumeDevice. Ignore removal work queued by an obsolete observer.
+
+---
+diff --git a/src/platforms/evdev/platform.h b/src/platforms/evdev/platform.h
+--- a/src/platforms/evdev/platform.h
++++ b/src/platforms/evdev/platform.h
+@@ -28,6 +28,7 @@
+ 
+ #include <vector>
+ #include <unordered_map>
++#include <unordered_set>
+ #include <future>
+ 
+ struct libinput_device_group;
+@@ -86,6 +87,7 @@
+     std::shared_ptr<dispatch::ActionQueue> action_queue;
+     std::unordered_map<dev_t, std::future<std::unique_ptr<mir::Device>>> pending_devices;
+     std::unordered_map<dev_t, std::unique_ptr<mir::Device>> device_watchers;
++    std::unordered_set<dev_t> released_devices;
+ 
+     std::vector<std::shared_ptr<LibInputDevice>> devices;
+     auto find_device(libinput_device* dev) -> decltype(devices)::iterator;
+diff --git a/src/platforms/evdev/platform.cpp b/src/platforms/evdev/platform.cpp
+--- a/src/platforms/evdev/platform.cpp
++++ b/src/platforms/evdev/platform.cpp
+@@ -155,7 +155,8 @@
+         mu::Device const& device,
+         std::vector<std::shared_ptr<mie::LibInputDevice>>& devices,
+         std::unordered_map<dev_t, std::future<std::unique_ptr<mir::Device>>>& pending_devices,
+-        std::unordered_map<dev_t, std::unique_ptr<mir::Device>>& device_watchers)
++        std::unordered_map<dev_t, std::unique_ptr<mir::Device>>& device_watchers,
++        std::unordered_set<dev_t>& released_devices)
+         : action_queue{std::move(action_queue)},
+           device_fds{device_fds},
+           lib{lib},
+@@ -164,7 +165,8 @@
+           syspath{device.syspath()},
+           devices{devices},
+           pending_devices{pending_devices},
+-          device_watchers{device_watchers}
++          device_watchers{device_watchers},
++          released_devices{released_devices}
+     {
+         /*
+          * We take everything shared with Platform (except action_queue) by reference.
+@@ -245,10 +247,19 @@
+             [
+                 &devices = devices,
+                 &device_fds = device_fds,
++                &released_devices = released_devices,
++                devnum = devnum,
+                 syspath = syspath,
+-                devnode = devnode
++                devnode = devnode,
++                observer_lifetime = std::weak_ptr<const int>{observer_lifetime}
+             ]()
+             {
++                // A delayed callback must not remove a replacement opened by udev.
++                if (observer_lifetime.expired())
++                    return;
++
++                mir::log_info("Console released input device: %s", devnode.c_str());
++                released_devices.insert(devnum);
+                 for (auto const& input_device : devices)
+                 {
+                     auto device_udev = libinput_device_get_udev_device(input_device->device());
+@@ -277,6 +288,8 @@
+     std::vector<std::shared_ptr<mie::LibInputDevice>>& devices;
+     std::unordered_map<dev_t, std::future<std::unique_ptr<mir::Device>>>& pending_devices;
+     std::unordered_map<dev_t, std::unique_ptr<mir::Device>>& device_watchers;
++    std::unordered_set<dev_t>& released_devices;
++    std::shared_ptr<const int> const observer_lifetime = std::make_shared<const int>(0);
+ };
+ }
+ 
+@@ -324,18 +337,24 @@
+                         {
+                             return;
+                         }
+-                        if (pending_devices.count(workaround_device->devnum()) > 0 ||
+-                            device_watchers.count(workaround_device->devnum()) > 0)
++                        auto const devnum = workaround_device->devnum();
++                        if (released_devices.erase(devnum))
++                        {
++                            // A terminal console removal can precede an ADD without a udev REMOVE.
++                            device_watchers.erase(devnum);
++                            pending_devices.erase(devnum);
++                        }
++                        if (pending_devices.count(devnum) > 0 || device_watchers.count(devnum) > 0)
+                         {
+                             // We're already handling this, ignore.
+                             return;
+                         }
+ 
+                         pending_devices.emplace(
+-                            workaround_device->devnum(),
++                            devnum,
+                             console->acquire_device(
+-                                major(workaround_device->devnum()),
+-                                minor(workaround_device->devnum()),
++                                major(devnum),
++                                minor(devnum),
+                                 std::make_unique<InputDeviceObserver>(
+                                     action_queue,
+                                     device_fds,
+@@ -343,7 +362,8 @@
+                                     *workaround_device,
+                                     devices,
+                                     pending_devices,
+-                                    device_watchers)));
++                                    device_watchers,
++                                    released_devices)));
+                     }
+                     break;
+                 }
+@@ -366,6 +386,7 @@
+                      * we do not have a valid udev_device attached to it.
+                      */
+                     device_watchers.erase(device.devnum());
++                    released_devices.erase(device.devnum());
+                     break;
+                 }
+                 default:
+@@ -482,6 +503,7 @@
+     // This must only be called from the dispatch thread, so this doesn't race
+     device_watchers.clear();
+     pending_devices.clear();
++    released_devices.clear();
+ 
+     if (action_queue)
+     {
+diff --git a/tests/include/mir_test_framework/udev_environment.h b/tests/include/mir_test_framework/udev_environment.h
+--- a/tests/include/mir_test_framework/udev_environment.h
++++ b/tests/include/mir_test_framework/udev_environment.h
+@@ -37,6 +37,8 @@
+                            std::initializer_list<char const*> attributes,
+                            std::initializer_list<char const*> properties);
+     void remove_device(std::string const& device_path);
++    void emit_device_added(std::string const& device_path);
++    void emit_device_removed(std::string const& device_path);
+     void emit_device_changed(std::string const& device_path);
+ 
+     /**
+diff --git a/tests/mir_test_framework/udev_environment.cpp b/tests/mir_test_framework/udev_environment.cpp
+--- a/tests/mir_test_framework/udev_environment.cpp
++++ b/tests/mir_test_framework/udev_environment.cpp
+@@ -128,6 +128,16 @@
+     remove_subtree(testbed, *device_to_remove);
+ }
+ 
++void mtf::UdevEnvironment::emit_device_added(std::string const& device_path)
++{
++    umockdev_testbed_uevent(testbed, device_path.c_str(), "add");
++}
++
++void mtf::UdevEnvironment::emit_device_removed(std::string const& device_path)
++{
++    umockdev_testbed_uevent(testbed, device_path.c_str(), "remove");
++}
++
+ void mtf::UdevEnvironment::emit_device_changed(std::string const& device_path)
+ {
+     umockdev_testbed_uevent(testbed, device_path.c_str(), "change");
+diff --git a/tests/unit-tests/input/evdev/test_evdev_input_platform.cpp b/tests/unit-tests/input/evdev/test_evdev_input_platform.cpp
+--- a/tests/unit-tests/input/evdev/test_evdev_input_platform.cpp
++++ b/tests/unit-tests/input/evdev/test_evdev_input_platform.cpp
+@@ -30,6 +30,7 @@
+ #include <gtest/gtest.h>
+ #include <gmock/gmock.h>
+ 
++#include <fcntl.h>
+ #include <memory>
+ #include <vector>
+ 
+@@ -49,6 +50,36 @@
+ {
+     MOCK_METHOD(std::weak_ptr<mi::Device>, add_device, (std::shared_ptr<mi::InputDevice> const&), (override));
+     MOCK_METHOD(void, remove_device, (std::shared_ptr<mi::InputDevice> const&), (override));
++};
++
++class ObservableConsole : public mtd::StubConsoleServices
++{
++    struct Device : mir::Device
++    {
++        explicit Device(std::unique_ptr<Observer> observer) : observer{std::move(observer)} {}
++        std::unique_ptr<Observer> const observer;
++    };
++
++public:
++    std::future<std::unique_ptr<mir::Device>> acquire_device(
++        int, int, std::unique_ptr<mir::Device::Observer> observer) override
++    {
++        auto device = std::make_unique<Device>(std::move(observer));
++        current_observer = device->observer.get();
++        ++acquisitions;
++        activate();
++        std::promise<std::unique_ptr<mir::Device>> promise;
++        promise.set_value(std::move(device));
++        return promise.get_future();
++    }
++
++    void activate()
++    {
++        current_observer->activated(mir::Fd{open("/dev/null", O_RDWR | O_CLOEXEC)});
++    }
++
++    mir::Device::Observer* current_observer = nullptr;
++    int acquisitions = 0;
+ };
+ 
+ std::shared_ptr<udev_device> device_for_path(char const* devnode)
+@@ -125,14 +156,15 @@
+ 
+     }
+ 
+-    auto create_input_platform()
++    auto create_input_platform(
++        std::shared_ptr<mir::ConsoleServices> console = std::make_shared<mtd::StubConsoleServices>())
+     {
+         auto ctx = std::make_unique<mu::Context>();
+         return std::make_unique<mie::Platform>(
+             mt::fake_shared(mock_registry),
+             mr::null_input_report(),
+             std::move(ctx),
+-            std::make_shared<mtd::StubConsoleServices>());
++            std::move(console));
+     }
+ 
+     void remove_all_devices()
+@@ -231,6 +263,84 @@
+                             "usb-mouse",
+                             "mt-screen-detection",
+                             "bluetooth-magic-trackpad"));
++
++TEST_F(EvdevInputPlatform, udev_add_does_not_replace_a_paused_device)
++{
++    udev.add_standard_device("mt-screen-detection");
++    auto const input_device = device_for_path("/dev/input/event4");
++    auto const syspath = udev_device_get_syspath(input_device.get());
++    auto const console = std::make_shared<ObservableConsole>();
++    auto platform = create_input_platform(console);
++    InSequence sequence;
++    EXPECT_CALL(mock_registry, add_device(_));
++    EXPECT_CALL(mock_registry, remove_device(_));
++    EXPECT_CALL(mock_registry, add_device(_));
++
++    platform->start();
++    run_dispatchable(*platform);
++    ASSERT_EQ(console->acquisitions, 1);
++
++    console->current_observer->suspended();
++    run_dispatchable(*platform);
++    udev.emit_device_added(syspath);
++    run_dispatchable(*platform);
++    EXPECT_EQ(console->acquisitions, 1);
++    console->activate();
++    run_dispatchable(*platform);
++    EXPECT_EQ(console->acquisitions, 1);
++}
++
++TEST_F(EvdevInputPlatform, udev_add_reacquires_a_console_released_device)
++{
++    udev.add_standard_device("mt-screen-detection");
++    auto const input_device = device_for_path("/dev/input/event4");
++    auto const syspath = udev_device_get_syspath(input_device.get());
++    auto const console = std::make_shared<ObservableConsole>();
++    auto platform = create_input_platform(console);
++    InSequence sequence;
++    EXPECT_CALL(mock_registry, add_device(_));
++    EXPECT_CALL(mock_registry, remove_device(_));
++    EXPECT_CALL(mock_registry, add_device(_));
++
++    platform->start();
++    run_dispatchable(*platform);
++    ASSERT_EQ(console->acquisitions, 1);
++
++    console->current_observer->removed();
++    run_dispatchable(*platform);
++    udev.emit_device_added(syspath);
++    run_dispatchable(*platform);
++    EXPECT_EQ(console->acquisitions, 2);
++    udev.emit_device_added(syspath);
++    run_dispatchable(*platform);
++    EXPECT_EQ(console->acquisitions, 2);
++}
++
++TEST_F(EvdevInputPlatform, old_console_removal_does_not_retire_the_replacement)
++{
++    udev.add_standard_device("mt-screen-detection");
++    auto const input_device = device_for_path("/dev/input/event4");
++    auto const syspath = udev_device_get_syspath(input_device.get());
++    auto const console = std::make_shared<ObservableConsole>();
++    auto platform = create_input_platform(console);
++    InSequence sequence;
++    EXPECT_CALL(mock_registry, add_device(_));
++    EXPECT_CALL(mock_registry, remove_device(_));
++    EXPECT_CALL(mock_registry, add_device(_));
++
++    platform->start();
++    run_dispatchable(*platform);
++    ASSERT_EQ(console->acquisitions, 1);
++
++    udev.emit_device_removed(syspath);
++    udev.emit_device_added(syspath);
++    console->current_observer->removed();
++    run_dispatchable(*platform);
++    EXPECT_EQ(console->acquisitions, 2);
++    udev.emit_device_added(syspath);
++    run_dispatchable(*platform);
++    EXPECT_EQ(console->acquisitions, 2);
++}
+ 
+ TEST_F(EvdevInputPlatform, register_ungrouped_devices)
+ {
