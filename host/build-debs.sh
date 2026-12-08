@@ -187,9 +187,9 @@
 #                  ~/Applications and ~/Downloads (read without running them)
 #                  and lomiri-appimage-run, which makes them executable
 #   filemanager    the File Manager click from t70-pro-multi-os/lomiri-filemanager-app
-#                  (upstream main, Qt 5), with both Ubuntu 26.04's /run/media/<user>
-#                  and the older /media/<user> mount roots. It tracks Linux
-#                  mount-table notifications for SD cards and USB drives.
+#                  (upstream main, Qt 5), with per-user and direct removable
+#                  mounts under /run/media and /media. It tracks Linux mount
+#                  table notifications for SD cards and USB drives.
 #   openstore      the OpenStore app v4.2.0 as a click for
 #                  ubuntu-touch-26.04-1.x, built as upstream's 26.04 CI does
 #                  (clickable-qt6.yaml: Qt 6), into <repository>/clicks (the
