@@ -121,6 +121,22 @@ if [ -e "$mesa_deb" ]; then
     fi
     mesa_package="t70-mesa-integration4=$mesa_version"
 fi
+plymouth_packages=(plymouth-label)
+plymouth_version=24.004.60+git20250831.4a3c171d-0ubuntu8+t70pro1
+if [ -e "$debs/plymouth_${plymouth_version}_arm64.deb" ] ||
+   [ -e "$debs/libplymouth5_${plymouth_version}_arm64.deb" ] ||
+   [ -e "$debs/plymouth-label_${plymouth_version}_arm64.deb" ]; then
+    plymouth_packages=()
+    for package in libplymouth5 plymouth plymouth-label; do
+        deb="$debs/${package}_${plymouth_version}_arm64.deb"
+        if [ ! -f "$deb" ] ||
+           [ "$(dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}' "$deb")" != "$package $plymouth_version arm64" ]; then
+            printf 'Plymouth package missing or mismatched: %s. Run host/build-debs.sh %s plymouth\n' "$deb" "$debs" >&2
+            exit 1
+        fi
+        plymouth_packages+=("$package=$plymouth_version")
+    done
+fi
 work="${T70_ROOTFS_WORK:-$HOME/.cache/t70pro/rootfs-builder-debos}"
 [ -d "$work/.git" ] || git clone -q -b t70pro "$repo" "$work"
 git -C "$work" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$work" fetch -q "$repo" t70pro
@@ -132,7 +148,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     gnome-software gnome-software-plugin-flatpak gnome-software-plugin-snap
     libfuse2t64 lomiri-appimage xdg-utils
     ubuntu-touch-korean wl-clipboard xclip
-    systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64 plymouth-label
+    systemd-coredump systemd-resolved deviceinfo-tools widevine-arm64 "${plymouth_packages[@]}"
     swapspace
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
     libdrm-tests drm-info

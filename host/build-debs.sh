@@ -170,6 +170,7 @@
 #                  coded dimensions and contiguous tiled NV12 capture (M21S)
 #   flatpak       Ubuntu Flatpak with per-launch selection of an installed,
 #                  runtime-compatible T70 Mesa extension in K mode
+#   plymouth      Keep the boot scanout during the handoff to the compositor
 #   secure-video-blit
 #                  lexia/secure-video-blit (private; host/private-sources.sh
 #                  names the commit and the mirror it is read from): the
@@ -209,7 +210,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
-[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub qtvideo-node gst-plugins-good1.0 flatpak secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
+[ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub qtvideo-node gst-plugins-good1.0 flatpak plymouth secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
 
 # The private sources' mirror and commit, read before any work: a mirror
 # without the pinned commit stops the run here, and the last line it prints
@@ -361,6 +362,9 @@ gst_good_url=https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/gst-plug
 flatpak_version=1.16.6-1
 flatpak_dsc_sha256=2c55d0e3cc9323fa65de536a4c2df038ccb91b6dc240aae5a60355d7bbb8dc9f
 flatpak_url=https://archive.ubuntu.com/ubuntu/pool/universe/f/flatpak
+plymouth_version=24.004.60+git20250831.4a3c171d-0ubuntu8
+plymouth_dsc_sha256=5f3f5e9b84f838427e924ce01e49399c6e30a545f7ceded2b430b92b451d0b43
+plymouth_url=https://ports.ubuntu.com/ubuntu-ports/pool/main/p/plymouth
 
 in_chroot() { sudo chroot "$chroot" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive \
@@ -672,6 +676,31 @@ for p in "${packages[@]}"; do
             } > "$flatpak_source/debian/changelog.new"
             mv "$flatpak_source/debian/changelog.new" "$flatpak_source/debian/changelog"
             build flatpak 'nocheck nodoc' 'nocheck nodoc noinsttest' ;;
+        plymouth)
+            plymouth_downloads="$work/plymouth-dl"
+            plymouth_source_name="plymouth-${plymouth_version%-*}"
+            plymouth_source="$work/$plymouth_source_name"
+            dsc="plymouth_$plymouth_version.dsc"
+            mkdir "$plymouth_downloads"
+            curl -fsSL -o "$plymouth_downloads/$dsc" "$plymouth_url/$dsc"
+            printf '%s  %s\n' "$plymouth_dsc_sha256" "$plymouth_downloads/$dsc" | sha256sum -c --quiet
+            while IFS= read -r source_file; do
+                curl -fsSL -o "$plymouth_downloads/$source_file" "$plymouth_url/$source_file"
+            done < <(awk '/^Checksums-Sha256:/ { read_files = 1; next } /^[^ ]/ { read_files = 0 } read_files { print $3 }' "$plymouth_downloads/$dsc")
+            dpkg-source -x "$plymouth_downloads/$dsc" "$plymouth_source"
+            plymouth_patch=0001-retain-boot-scanout-on-drm-handoff.patch
+            cp "$here/patches/plymouth/$plymouth_patch" "$plymouth_source/debian/patches/"
+            printf '%s\n' "$plymouth_patch" >> "$plymouth_source/debian/patches/series"
+            (cd "$plymouth_source" && QUILT_PATCHES=debian/patches quilt push -a -q --fuzz=0)
+            plymouth_date=$(dpkg-parsechangelog -l "$plymouth_source/debian/changelog" -S Date)
+            {
+                printf 'plymouth (%s+t70pro1) resolute; urgency=medium\n\n' "$plymouth_version"
+                printf '  * Preserve the boot scanout when a compositor retains the splash.\n\n'
+                printf ' -- T70 Pro build <build@localhost>  %s\n\n' "$plymouth_date"
+                cat "$plymouth_source/debian/changelog"
+            } > "$plymouth_source/debian/changelog.new"
+            mv "$plymouth_source/debian/changelog.new" "$plymouth_source/debian/changelog"
+            build "$plymouth_source_name" nocheck ;;
         secure-video-blit)
             fetch secure-video-blit "$secure_video_blit_url" "$secure_video_blit_rev" "$work/secure-video-blit"
             git -C "$work/secure-video-blit" apply "$here"/patches/secure-video-blit/*.patch
