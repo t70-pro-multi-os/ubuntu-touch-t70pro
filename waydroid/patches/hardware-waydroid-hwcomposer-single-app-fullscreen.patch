@@ -1,0 +1,128 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: request host fullscreen for the selected Android app
+
+A single Android app uses its task toplevel to size the guest display.
+Use the panel's fullscreen area once the foreground task matches the
+selected package and the guest size is automatic. Share the XDG request
+with explicit full UI.
+
+diff --git a/hwcomposer/modes/full-ui.cpp b/hwcomposer/modes/full-ui.cpp
+index 12f34e7..42193b6 100644
+--- a/hwcomposer/modes/full-ui.cpp
++++ b/hwcomposer/modes/full-ui.cpp
+@@ -24,7 +24,6 @@
+  */
+ 
+ #include "full-ui.h"
+-#include "xdg-shell-client-protocol.h"
+ 
+ #include <cinttypes>
+ #include <cstring>
+@@ -32,18 +31,6 @@
+ #include <log/log.h>
+ #include <cutils/properties.h>
+ 
+-static void request_fullscreen(window& full_ui, bool enabled) {
+-    if (!full_ui.xdg_toplevel || full_ui.fullscreen_requested == enabled)
+-        return;
+-
+-    if (enabled)
+-        xdg_toplevel_set_fullscreen(full_ui.xdg_toplevel, nullptr);
+-    else
+-        xdg_toplevel_unset_fullscreen(full_ui.xdg_toplevel);
+-    full_ui.fullscreen_requested = enabled;
+-    wl_display_flush(full_ui.conn->display);
+-}
+-
+ window *full_ui_mode_base::get_window(waydroid_hwc_composer_device_1 *pdev) {
+     auto& windows = pdev->display->windows;
+     assert(windows.size() <= 1);
+@@ -65,7 +52,7 @@ window *full_ui_mode_base::get_window(waydroid_hwc_composer_device_1 *pdev) {
+     const bool fullscreen = pdev->display->isMaximized &&
+             std::strcmp(active_apps, "Waydroid") == 0 &&
+             property_get_bool("waydroid.full_ui_fullscreen", false);
+-    request_fullscreen(*full_ui, fullscreen);
++    full_ui->request_fullscreen(fullscreen);
+     return full_ui;
+ }
+ 
+@@ -76,4 +63,4 @@ int full_ui_mode_base::cleanup_stale_windows(waydroid_hwc_composer_device_1* pde
+         return it.first != "Waydroid";
+     });
+     return 0;
+-}
+\ No newline at end of file
++}
+diff --git a/hwcomposer/modes/single-window.cpp b/hwcomposer/modes/single-window.cpp
+index fe22cd4..f50f63e 100644
+--- a/hwcomposer/modes/single-window.cpp
++++ b/hwcomposer/modes/single-window.cpp
+@@ -37,12 +37,25 @@ window *single_window_mode_base::get_window(waydroid_hwc_composer_device_1 *pdev
+ 
+     auto &windows = pdev->display->windows;
+     auto it = windows.find(target_layer_tid);
++    window *app_window;
+     if (it != windows.end()) {
+-        return it->second.get();
++        app_window = it->second.get();
+     } else {
+         pdev->display->note_task_from_layer(target_layer_tid, target_layer_aid);
+-        return windows.add(pdev, target_layer_tid, target_layer_aid, target_layer_tid);
++        app_window = windows.add(pdev, target_layer_tid, target_layer_aid, target_layer_tid);
+     }
++    if (!app_window)
++        return nullptr;
++
++    // Host geometry stands for the whole guest display in single-window mode.
++    // Wait until the selected package has a real task surface before changing it.
++    char active_app[PROPERTY_VALUE_MAX];
++    property_get("waydroid.active_apps", active_app, "none");
++    const bool fullscreen = pdev->display->isMaximized &&
++            target_layer_aid == active_app && !target_layer_aid.empty() &&
++            target_layer_aid != "none" && target_layer_aid != "Waydroid";
++    app_window->request_fullscreen(fullscreen);
++    return app_window;
+ }
+ 
+ int single_window_mode_base::setup_set(waydroid_hwc_composer_device_1* pdev, hwc_display_contents_1_t* contents) {
+@@ -150,4 +163,4 @@ int compositing_single_window_mode::handle_layer(waydroid_hwc_composer_device_1*
+     }
+ 
+     return Base::handle_layer(pdev, hwc_layer, i);
+-}
+\ No newline at end of file
++}
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+index 154fba8..ae060bd 100644
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -972,6 +972,18 @@ void window::set_maximize(bool enabled) {
+     }
+ }
+ 
++void window::request_fullscreen(bool enabled) {
++    if (!xdg_toplevel || fullscreen_requested == enabled)
++        return;
++
++    if (enabled)
++        xdg_toplevel_set_fullscreen(xdg_toplevel, nullptr);
++    else
++        xdg_toplevel_unset_fullscreen(xdg_toplevel);
++    fullscreen_requested = enabled;
++    wl_display_flush(conn->display);
++}
++
+ void window::set_title(const char* title) {
+     if (xdg_toplevel) {
+         xdg_toplevel_set_title(xdg_toplevel, title);
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+index 6be7842..1a8b8d6 100644
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -470,5 +470,6 @@ struct window {
+ 
+     void minimize();
+     void set_maximize(bool enabled);
++    void request_fullscreen(bool enabled);
+     void set_title(const char *title);
+     void set_app_id(std::string appID);

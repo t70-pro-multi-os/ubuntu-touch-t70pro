@@ -652,6 +652,8 @@ build|prepare)
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-display-default.patch
     grep -qF 'waydroid.full_ui_fullscreen' hardware/waydroid/hwcomposer/modes/full-ui.cpp \
         || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch
+    grep -qF 'window::request_fullscreen' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
+        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-single-app-fullscreen.patch
     mesa_patch_subjects=$(git -C external/mesa3d log --format=%s "$mesa_rev..HEAD")
     for mesa_import_patch in "$patches"/mesa-android-rgb-egl-import.patch \
         "$patches"/mesa-android-egl-single-layer-layout.patch \

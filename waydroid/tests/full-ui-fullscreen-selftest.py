@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Waydroid commands and XDG fullscreen transitions."""
+"""Exercise the Waydroid commands and full-UI and single-app XDG fullscreen transitions."""
 
 import argparse
 import ast
@@ -14,18 +14,20 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = Path("tools/actions/app_manager.py")
-MODE = Path("hwcomposer/modes/full-ui.cpp")
+FULL_UI = Path("hwcomposer/modes/full-ui.cpp")
+SINGLE_APP = Path("hwcomposer/modes/single-window.cpp")
 SHELL = Path("hwcomposer/wayland-hwc.cpp")
 HEADER = Path("hwcomposer/wayland-hwc.h")
 FLAG = "waydroid.full_ui_fullscreen"
 
 
-def patched_sources(source, destination, files, patch):
+def patched_sources(source, destination, files, *patches):
     for path in files:
         (destination / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / path, destination / path)
-    subprocess.run(["git", "apply", "--whitespace=error-all", ROOT / patch], cwd=destination,
-                   check=True)
+    for patch in patches:
+        subprocess.run(["git", "apply", "--whitespace=error-all", ROOT / patch], cwd=destination,
+                       check=True)
 
 
 def check_commands(source):
@@ -107,6 +109,7 @@ struct window {
     struct xdg_toplevel *xdg_toplevel = nullptr;
     connection *conn = nullptr;
     bool fullscreen_requested = false;
+    void request_fullscreen(bool enabled);
 };
 struct display;
 struct waydroid_hwc_composer_device_1 { struct display *display; };
@@ -114,11 +117,14 @@ class windows : std::map<std::string, std::unique_ptr<window>> {
     using storage = std::map<std::string, std::unique_ptr<window>>;
 public:
     using storage::begin;
+    using storage::end;
+    using storage::find;
     using storage::size;
     bool fail_create = false;
     window *add(waydroid_hwc_composer_device_1 *, const std::string &key,
                 const std::string &app, const std::string &task) {
-        assert(key == "Waydroid" && app == "Waydroid" && task == "0");
+        assert((key == "Waydroid" && app == "Waydroid" && task == "0") ||
+               (app != "Waydroid" && key == task));
         if (fail_create)
             return nullptr;
         return emplace(key, std::make_unique<window>()).first->second.get();
@@ -127,9 +133,16 @@ public:
 struct display {
     class windows windows;
     bool isMaximized = true;
+    void note_task_from_layer(const std::string &, const std::string &) {}
 };
 struct full_ui_mode_base {
     window *get_window(waydroid_hwc_composer_device_1 *pdev);
+};
+struct single_window_mode_base {
+    std::string target_layer_tid = "42";
+    std::string target_layer_aid = "org.example.app";
+    bool should_show() const { return !target_layer_tid.empty(); }
+    window *get_window(waydroid_hwc_composer_device_1 *pdev) const;
 };
 
 METHODS
@@ -174,15 +187,49 @@ int main() {
     requested = false;
     mode.get_window(&pdev);
     assert(exits == 2 && flushes == 4);
+
+    single_window_mode_base single_app;
+    display app_display;
+    waydroid_hwc_composer_device_1 app_pdev{&app_display};
+    app_display.windows.fail_create = true;
+    assert(single_app.get_window(&app_pdev) == nullptr && enters == 2);
+    app_display.windows.fail_create = false;
+    auto *app_window = single_app.get_window(&app_pdev);
+    app_window->conn = &conn;
+    app_window->xdg_toplevel = &xdg;
+
+    single_app.get_window(&app_pdev);
+    assert(enters == 2);                      // A full-UI chooser is not an app launch.
+    active = "org.example.previous";
+    single_app.get_window(&app_pdev);
+    assert(enters == 2);                      // A stale foreground task does not match.
+    active = "org.example.app";
+    app_display.isMaximized = false;
+    single_app.get_window(&app_pdev);
+    assert(enters == 2);                      // Honor fixed guest size for apps too.
+    app_display.isMaximized = true;
+    app_window->xdg_toplevel = nullptr;
+    single_app.get_window(&app_pdev);
+    assert(enters == 2);                      // Leave legacy app windows alone.
+    app_window->xdg_toplevel = &xdg;
+    single_app.get_window(&app_pdev);
+    single_app.get_window(&app_pdev);
+    assert(enters == 3 && flushes == 5);      // Selected app, regardless of full-UI flag.
+    active = "org.example.next";
+    single_app.get_window(&app_pdev);
+    assert(exits == 3 && flushes == 6);       // Previous foreground app loses fullscreen.
 }
 """
 
 
 def check_composer(directory):
-    mode = (directory / MODE).read_text()
-    patterns = (r"^static void request_fullscreen\([^\n]+\) \{.*?^\}",
-                r"^window \*full_ui_mode_base::get_window\([^\n]+\) \{.*?^\}")
-    methods = [re.search(pattern, mode, re.MULTILINE | re.DOTALL).group() for pattern in patterns]
+    methods = []
+    for path, signature in ((SHELL, r"void window::request_fullscreen"),
+                            (FULL_UI, r"window \*full_ui_mode_base::get_window"),
+                            (SINGLE_APP, r"window \*single_window_mode_base::get_window")):
+        source = (directory / path).read_text()
+        methods.append(re.search(fr"^{signature}\([^\n]+\)(?: const)? \{{.*?^\}}", source,
+                                 re.MULTILINE | re.DOTALL).group())
     source = directory / "fullscreen-test.cpp"
     source.write_text(MOCK_COMPOSER.replace("METHODS", "\n\n".join(methods)))
     binary = directory / "fullscreen-test"
@@ -201,11 +248,12 @@ def main():
         composer = Path(scratch) / "composer"
         patched_sources(args.waydroid_host, host, (HOST,),
                         "patches/waydroid/0037-show-full-ui-without-host-decoration.patch")
-        patched_sources(args.waydroid_composer, composer, (MODE, SHELL, HEADER),
-                        "waydroid/patches/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch")
+        patched_sources(args.waydroid_composer, composer, (FULL_UI, SINGLE_APP, SHELL, HEADER),
+                        "waydroid/patches/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch",
+                        "waydroid/patches/hardware-waydroid-hwcomposer-single-app-fullscreen.patch")
         check_commands((host / HOST).read_text())
         check_composer(composer)
-    print("Waydroid explicit full-UI fullscreen checks passed")
+    print("Waydroid full-UI and selected single-app fullscreen checks passed")
 
 
 if __name__ == "__main__":
