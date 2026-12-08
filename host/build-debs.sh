@@ -803,6 +803,7 @@ CHANGELOG
             build lomiri-system-settings-extras ;;
         lomiri-system-settings)
             fetch t70pro-lomiri-system-settings "$lss_url" "$lss_rev" "$work/lomiri-system-settings"
+            git -C "$work/lomiri-system-settings" apply "$here"/patches/lomiri-system-settings/*.patch
             build lomiri-system-settings nocheck ;;
         lomiri-system-settings-phone)
             fetch lomiri-system-settings-phone "$lss_phone_url" "$lss_phone_rev" "$work/lomiri-system-settings-phone"
