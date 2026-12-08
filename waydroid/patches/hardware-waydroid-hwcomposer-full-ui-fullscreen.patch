@@ -1,0 +1,88 @@
+From: Codex <codex@localhost>
+Subject: [PATCH] hwcomposer: request host fullscreen for the full Android UI
+
+Honor the explicit host request for the full UI and let the compositor
+configure the Android display. Keep per-app windows, legacy Wayland shells,
+and explicitly configured display sizes on their existing paths.
+
+diff --git a/hwcomposer/modes/full-ui.cpp b/hwcomposer/modes/full-ui.cpp
+--- a/hwcomposer/modes/full-ui.cpp
++++ b/hwcomposer/modes/full-ui.cpp
+@@ -24,23 +24,49 @@
+  */
+ 
+ #include "full-ui.h"
++#include "xdg-shell-client-protocol.h"
+ 
+ #include <cinttypes>
++#include <cstring>
+ 
+ #include <log/log.h>
+ #include <cutils/properties.h>
+ 
++static void request_fullscreen(window& full_ui, bool enabled) {
++    if (!full_ui.xdg_toplevel || full_ui.fullscreen_requested == enabled)
++        return;
++
++    if (enabled)
++        xdg_toplevel_set_fullscreen(full_ui.xdg_toplevel, nullptr);
++    else
++        xdg_toplevel_unset_fullscreen(full_ui.xdg_toplevel);
++    full_ui.fullscreen_requested = enabled;
++    wl_display_flush(full_ui.conn->display);
++}
++
+ window *full_ui_mode_base::get_window(waydroid_hwc_composer_device_1 *pdev) {
+     auto& windows = pdev->display->windows;
+     assert(windows.size() <= 1);
+-    if (windows.size() == 1) {
+-        // The full-ui windows should be the only one after cleanup_stale_windows
++    window *full_ui;
++    if (windows.size() == 0) {
++        full_ui = windows.add(pdev, "Waydroid", "Waydroid", "0");
++    } else {
+         auto it = windows.begin();
+-        assert(it != windows.end() && it->first == "Waydroid");
+-        return it->second.get();
+-    } else {
+-        return windows.add(pdev, "Waydroid", "Waydroid", "0");
++        assert(it->first == "Waydroid");
++        full_ui = it->second.get();
+     }
++    if (!full_ui)
++        return nullptr;
++
++    // The boot animation can select this mode without a request to show Android.
++    // isMaximized is false when a display size was explicitly configured.
++    char active_apps[PROPERTY_VALUE_MAX];
++    property_get("waydroid.active_apps", active_apps, "");
++    const bool fullscreen = pdev->display->isMaximized &&
++            std::strcmp(active_apps, "Waydroid") == 0 &&
++            property_get_bool("waydroid.full_ui_fullscreen", false);
++    request_fullscreen(*full_ui, fullscreen);
++    return full_ui;
+ }
+ 
+ int full_ui_mode_base::cleanup_stale_windows(waydroid_hwc_composer_device_1* pdev,
+diff --git a/hwcomposer/wayland-hwc.cpp b/hwcomposer/wayland-hwc.cpp
+--- a/hwcomposer/wayland-hwc.cpp
++++ b/hwcomposer/wayland-hwc.cpp
+@@ -751,6 +751,7 @@
+     if (display->task != nullptr) {
+         if (window->taskID != "none") {
+             if (window->taskID == "0") {
++                property_set("waydroid.full_ui_fullscreen", "false");
+                 property_set("waydroid.active_apps", "none");
+                 display->task->removeAllVisibleRecentTasks();
+             } else {
+diff --git a/hwcomposer/wayland-hwc.h b/hwcomposer/wayland-hwc.h
+--- a/hwcomposer/wayland-hwc.h
++++ b/hwcomposer/wayland-hwc.h
+@@ -422,6 +422,7 @@
+      * Used to detect the rising edge so a Lomiri-driven focus/raise of this
+      * toplevel brings the matching Android task to the front exactly once. */
+     bool activated = false;
++    bool fullscreen_requested = false;
+ 
+     /* Whether this window's configured size is the Android display's size.
+      * Only ever true for one window at a time; see window_owns_display_geometry. */

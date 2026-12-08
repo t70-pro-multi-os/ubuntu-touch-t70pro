@@ -694,6 +694,12 @@ for p in "${packages[@]}"; do
             changelog="$work/waydroid/debian/changelog"
             {
                 cat <<'CHANGELOG'
+waydroid (1.6.3-0ubports1+t70pro32) unstable; urgency=medium
+
+  * Request host fullscreen for the complete Android UI opened by show-full-ui.
+
+ -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 20:33:00 +0900
+
 waydroid (1.6.3-0ubports1+t70pro31) unstable; urgency=medium
 
   * Report Helio G100 on the verified T70 Pro when the host model is missing
