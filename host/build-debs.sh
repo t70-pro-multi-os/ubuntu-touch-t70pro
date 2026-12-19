@@ -316,8 +316,8 @@ korean_rev=158fca2af52a312b899c078542104d40047fe711
 apps_url=https://github.com/t70-pro-multi-os/ubuntu-touch-apps.git
 apps_rev=f0de39cc0767a98ff2b42f17a210ae85cb4d4035
 # The Mesa tree for mesa-vulkan-panvk-v9 and mesa-gl-v9: t70-pro-multi-os/mesa
-# feat/integration-3, the Valhall v9 job-manager series (panvk-v9) with the
-# GL and Vulkan work merged on it. The packaging takes any Mesa tree:
+# at a commit in the history of t70pro, the Valhall v9 job-manager series with
+# the GL and Vulkan work merged on it. The packaging takes any Mesa tree:
 # PANVK_MESA_URL and PANVK_MESA_REV in the environment build another commit
 # without editing this file.
 panvk_mesa_url=${PANVK_MESA_URL:-https://github.com/t70-pro-multi-os/mesa.git}
