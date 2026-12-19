@@ -175,10 +175,13 @@
 # vendor image only, such as the hwcomposer.
 # T70_WAYDROID_BUILD_VARIANT=user selects the production Android variant.
 # The development variant is userdebug.
-# Mesa is t70-pro-multi-os/mesa (mesa_rev below): upstream main with PanVK
-# for Mali-G57 (branch panvk-v9) and the Android build commits of Waydroid's
-# Mesa (WayDroid-ATV/android_external_mesa3d). On an arm64 build host its
-# build-time compilers come from waydroid/mesa-host-tools.sh.
+# Mesa is t70-pro-multi-os/mesa (mesa_rev below): the Mesa of the host's
+# packages (panvk_mesa_rev in host/build-debs.sh, branch feat/integration-3:
+# upstream main with the PanVK and Panfrost work for Mali-G57) with the
+# Android build commits of Waydroid's Mesa (WayDroid-ATV/android_external_mesa3d)
+# on top, so the container and the host draw with the same drivers. On an
+# arm64 build host its build-time compilers come from
+# waydroid/mesa-host-tools.sh.
 set -euo pipefail
 action=${1:?sync, prepare, build, images, m or restore}
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -197,8 +200,10 @@ wd_device_rev=3d278f51c57b7369dd273c4908538c2fce4a0305
 wd_vndk_rev=abe57d2399e143ca59692d2ca47f1e26d6e9802d
 wd_rust_rev=a0fe673b5f877fb0caff27afc014ed89a010cb0d
 wd_ffmpeg_rev=c5b53ceda3390c614bc10095d31f7be6b29337eb
-# t70-pro-multi-os/mesa, branch panvk-v9-android
-mesa_rev=09eebfba61ce6880bbe365851e4c82e15a4ceb9d
+# t70-pro-multi-os/mesa, branch integration-3-android: panvk_mesa_rev of
+# host/build-debs.sh and the Android build commits. A new host Mesa needs
+# those commits on it and its commit here.
+mesa_rev=12ca1e44a71aa2f643eb406518ff6f7bf9f731ba
 mesa_tools="mesa_clc vtn_bindgen2 panfrost_compile"
 # Waydroid's 64-bit-only arm64 product. The T70's stock vendor is 64-bit only
 # (/vendor/lib/egl has no libGLES_mali.so), and Waydroid binds the host's
