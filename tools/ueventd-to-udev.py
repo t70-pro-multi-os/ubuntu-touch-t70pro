@@ -10,6 +10,9 @@ on Ubuntu Touch.
 The inputs are Halium 16's /system/etc/ueventd.rc (system/core/rootdir in
 the Halium tree) and the stock /vendor/etc/ueventd.rc, in that order: as in
 ueventd, a later line for the same node wins, and so does a later udev rule.
+The stock file is in the vendor image the Halium tree keeps
+(vendor/teclast/t70pro/images/vendor.img, EROFS):
+  dump.erofs --cat --path=/etc/ueventd.rc vendor.img > vendor-ueventd.rc
 
 This replaces the UBports porting guide's one-liner (grep ^/dev | awk), which
 copies Android's names as they are. Ubuntu Touch has users only for root,
@@ -27,14 +30,23 @@ udev's KERNEL matches the kernel name (event3, pcmC0D0p), never a path with
 a directory (input/event3), so such lines are dead rules: dma_heap/<name>
 becomes a SUBSYSTEM=="dma_heap" match, the others are left out and listed in
 the output's header (Ubuntu Touch's own rules set those nodes:
-50-udev-default, 65-android, 70-uaccess). HOST_POLICY keeps Ubuntu Touch's
-owner for the nodes the session user needs.
+50-udev-default, 65-android, 70-uaccess). HOST_POLICY keeps the host's
+owner for the nodes the session user or a host daemon needs, and HOST_OWNED
+leaves Linux's own nodes to Ubuntu's rules.
 
 The Halium container does not use these nodes: its /dev is a tmpfs of its
 own (lxc-android-config var/lib/lxc/android/config) that its ueventd fills
-from the same files with the numeric AIDs. Waydroid chmods the host nodes it
-binds. These rules are for host processes: the vendor HALs PulseAudio and the
-EGL clients load through libhybris, and the host daemons.
+from the same files with the numeric AIDs. These rules are for host
+processes: the vendor HALs PulseAudio and the EGL clients load through
+libhybris, and the host daemons. Not every host daemon that runs as root
+may open any node: a strict snap's daemon (AppArmor profile without
+dac_override) and bluetoothd (capability bounding set) open a node only as
+its owner, in its group or through the mode for others, so a node Ubuntu's
+programs use must not go to an Android user. Waydroid binds host nodes into
+its Android: it chmods the graphics and media ones at each start, but uhid
+and net/tun (Android's /dev/tun) keep the host's owner and mode, which then
+have to serve Android's users too. tests/udev-host-nodes-test.sh checks
+both sides with a built image's udev.
 """
 import sys
 import textwrap
@@ -99,16 +111,22 @@ HOST_POLICY = {
     # CAP_NET_BIND_SERVICE: as root without CAP_DAC_OVERRIDE it opens the node
     # only as its owner. Written out, not left to the defaults, because
     # lxc-android-config's 65-android.rules gives the node to system:system.
-    "uhid": ("root", "root", "0660"),
+    # The group is Android's uhid (AID 3011), as in ueventd.rc: Waydroid binds
+    # this node, and Android's Bluetooth stack (bluetooth, in group uhid) and
+    # system_server open it there when Android has the controller.
+    "uhid": ("root", "3011", "0660"),
 }
 
-# Nodes that only Ubuntu's own programs open on the host: no rule is written,
-# so Ubuntu's rules and defaults stand (tun 0666 from 50-udev-default, hidraw*
-# root:root 0600 with 70-uaccess for the session user's devices). Android's
-# owners lock out host daemons that run as root without CAP_DAC_OVERRIDE: with
-# tun as system:vpn 0660 the Tailscale snap's daemon (its AppArmor profile has
-# no dac_override) cannot open /dev/net/tun.
-HOST_OWNED = ("tun", "hidraw*")
+# Linux's own nodes, which Ubuntu's programs open on the host: no rule is
+# written, so Ubuntu's rules and defaults stand (50-udev-default.rules: tun
+# 0666; no rule, so root:root 0600: hidraw*, with 70-uaccess for the session
+# user's devices, ppp and hw_random). Android's owners lock out host daemons
+# that run as root without CAP_DAC_OVERRIDE: with tun as system:vpn 0660 the
+# Tailscale snap's daemon (its AppArmor profile has no dac_override) cannot
+# open /dev/net/tun; ppp as radio:vpn 0660 and hw_random as prng_seeder 0400
+# do the same to a snap with the ppp or hardware-random interface. Android's
+# VPN in Waydroid opens the bound tun as system: 0666 serves it.
+HOST_OWNED = ("tun", "hidraw*", "ppp", "hw_random")
 
 
 def host_name(name, table):
@@ -161,9 +179,13 @@ def main(paths):
         "# wifi 1010, vpn 1016, usb 1018, nfc 1027, secure_element 1068, uhid 3011).\n"
         "# uinput and mtp_usb keep Ubuntu Touch's root:plugdev.\n"
     )
+    out.write("# uhid is root's (BlueZ) with Android's uhid group (Android's Bluetooth in\n"
+              "# Waydroid).\n")
     if owned:
-        out.write("# uhid is root's (BlueZ). No rule for " + ", ".join(owned) + ": Ubuntu's own rules and\n"
-                  "# defaults stand, for host daemons without CAP_DAC_OVERRIDE (Tailscale).\n")
+        out.write(textwrap.fill(
+            "No rule for " + ", ".join(sorted(owned)) + ": Ubuntu's own rules and defaults "
+            "stand, for host daemons that run as root without CAP_DAC_OVERRIDE (Tailscale's).",
+            width=79, initial_indent="# ", subsequent_indent="# ") + "\n")
     out.write("#\n")
     # Block devices (by-name links among them) collapse into one entry.
     blocks = [n for n in skipped if n.startswith("block/")]
