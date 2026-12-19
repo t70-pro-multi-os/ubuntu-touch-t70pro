@@ -174,7 +174,13 @@ partitions at run time.
     26.04.
 
   The rootfs recipe adds this repository above the UBports one
-  (`local_apt_repo`) and takes it out of the image afterwards.
+  (`local_apt_repo`) and takes it out of the image afterwards, pinning
+  what it installed at those versions
+  (`/etc/apt/preferences.d/image-builds.pref`, priority 2001, above the
+  UBports repository's 2000). These packages change only with a new image:
+  apt on a read-write root keeps them instead of taking the archives'
+  builds, some of which sort higher (UBports' Mir 2 and qtmir, without the
+  T70's patches).
 
 ## Building
 
@@ -304,6 +310,12 @@ partition back afterwards, and leaves the active slot, userdata and the AVB
 rollback values alone. The recovery carries no OTA keys, so it reports that
 the signature could not be verified and asks "Install anyway?": choose Yes,
 then Reboot system now.
+
+The T70's own packages (`host/build-debs.sh`) are updated only this way. The
+image pins them at its versions (`/etc/apt/preferences.d/image-builds.pref`),
+so `apt upgrade` on a read-write root leaves them alone. Deleting that file
+and running `apt full-upgrade` replaces them with the UBports and Ubuntu
+archives' builds, and Lomiri may then not start.
 
 ## Testing
 

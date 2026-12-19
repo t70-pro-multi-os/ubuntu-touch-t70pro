@@ -201,7 +201,10 @@ First install from the bootloader's fastboot: `host/flash-internal.sh --wipe-use
 Later builds: reboot to the UBports recovery on slot A, `adb reboot sideload`,
 `adb sideload ~/out/t70pro-ut/t70pro-ut-update-<date>.zip`, answer Yes to "Install anyway?"
 (the recovery has no OTA keys). Only slot A's OS partitions are written; the
-firmware partitions, slot B and userdata are never touched.
+firmware partitions, slot B and userdata are never touched. The T70's own
+packages come only with a new image: the image pins them at its versions
+(`/etc/apt/preferences.d/image-builds.pref`), so apt on a read-write root does
+not replace them with archive builds.
 
 Pass the project release public certificate and its pinned DER SHA-256 to the
 boot-image build to enable automatic verification of signed recovery updates.

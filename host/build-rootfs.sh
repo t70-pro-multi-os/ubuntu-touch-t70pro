@@ -11,6 +11,17 @@
 # Ubuntu Touch package pulls in). Extra apt repositories go in as debos
 # -t additional_apt_repos:...
 #
+# The package repository is not in the finished image. The recipe pins what
+# it installed at those versions there (/etc/apt/preferences.d/image-builds.pref,
+# at the repository's priority 2001: above the UBports repository's 2000,
+# below ubports-qa's 3001), so apt on a read-write root does not replace them
+# with the archives' builds; they change only with a new image. The recipe
+# makes that list from the installed packages (scripts/remove-local-repo.sh)
+# and stops when apt would still change one of them. The same list for a
+# finished rootfs, from the recipe checkout ($work below):
+#   tar -xzOf <rootfs tarball> ./var/lib/dpkg/status > status
+#   scripts/local-repo-pins.sh <package repository> 2001 status
+#
 # Packages nothing in Ubuntu Touch pulls in (extra_packages, installed
 # with --no-install-recommends):
 #   hybris-vulkan                    the Vulkan loader and Mali wrapper ICD
@@ -101,7 +112,7 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 . "$here/host/paths.sh"
 repo="${T70_ROOTFS_REPO:-https://git.hanast.dev/lexia/rootfs-builder-debos.git}"
-rev=358e6fc8e12e786be421cdf33b6978508b0a3b16
+rev=655ab94ca0ad7bd4ab24e764d524d5c9859a35ba
 out="$(realpath -m "${1:?output directory}")"
 debs="$(realpath "${2:?package repository (host/build-debs.sh)}")"; shift 2
 [ -f "$debs/Release" ] || { echo "$debs: no Release file; run host/build-debs.sh" >&2; exit 1; }
