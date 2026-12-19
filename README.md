@@ -20,7 +20,7 @@ at run time.
 | `build.sh` | Entry point: second stage modules, MTP responder, build tools, boot images, device tarball |
 | `host/build-kleaf.sh` | Kernel, modules and device tree with Kleaf, from the T70 Kleaf manifest |
 | `host/build-debs.sh` | The T70's own Debian packages (repowerd, libhybris, hybris-vulkan, lomiri-telephony-service, pulseaudio-modules-droid, libertine) and the OpenStore click from source, as an apt repository for the rootfs |
-| `host/private-sources.sh` | The sources that are in private repositories only (secure-video-blit), their pinned commits, and the mirror on the build machine that the builds read them from |
+| `host/private-sources.sh` | The sources that are in private repositories only (secure-video-blit, va-v4l2), their pinned commits, and the mirror on the build machine that the builds read them from |
 | `host/` | Also: clang r536225 and Rust 1.82.0 for the kernel, the Halium GSI and recovery, the rootfs, the system image |
 | `bootconfig` | Stock vendor_boot's bootconfig |
 | `vendor-ramdisk-overlay/lib/modules/` | The stock first stage module lists, `modules.load` and `modules.load.recovery` |

@@ -206,6 +206,15 @@
 #                  the click carries as clickable's install_lib does: the
 #                  rootfs has only the Qt 5 one
 #
+# Built only when named (not in the image yet):
+#   libva-v4l2     lexia/va-v4l2 (Halhadus/va-v4l2 with the T70's change;
+#                  host/private-sources.sh names the commit): a VA-API
+#                  driver (v4l2_drv_video.so) on the V4L2 decoders. On the
+#                  MT6789 it takes the H.264, HEVC and VP9 profiles of
+#                  mtk-vcodec-dec, which has no profile controls. libva
+#                  loads it only with LIBVA_DRIVER_NAME=v4l2. Not tried on
+#                  the tablet yet
+#
 # Every source is pinned to a commit: the public ones below, the private
 # ones in host/private-sources.sh, which also says how their mirror on this
 # machine is filled. The chroot (debootstrap, ports mirror)
@@ -225,6 +234,10 @@ for p in "${packages[@]}"; do
     if [ "$p" = secure-video-blit ]; then
         secure_video_blit_url=$("$here/host/private-sources.sh" path secure-video-blit)
         secure_video_blit_rev=$("$here/host/private-sources.sh" rev secure-video-blit)
+    fi
+    if [ "$p" = libva-v4l2 ]; then
+        va_v4l2_url=$("$here/host/private-sources.sh" path va-v4l2)
+        va_v4l2_rev=$("$here/host/private-sources.sh" rev va-v4l2)
     fi
 done
 
@@ -758,6 +771,9 @@ for p in "${packages[@]}"; do
         secure-video-blit)
             fetch secure-video-blit "$secure_video_blit_url" "$secure_video_blit_rev" "$work/secure-video-blit"
             build secure-video-blit ;;
+        libva-v4l2)
+            fetch va-v4l2 "$va_v4l2_url" "$va_v4l2_rev" "$work/libva-v4l2"
+            build libva-v4l2 ;;
         ubuntu-touch-korean)
             fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" ubuntu-touch-korean "$work/ubuntu-touch-korean"
             build ubuntu-touch-korean ;;

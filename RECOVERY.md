@@ -53,7 +53,7 @@ once outside the build if that happens).
 | Device tree of the Halium tree (arm64 host prebuilts script, host patches) | Gitea `LineagePorts/android_device_teclast_t70pro`, `halium-16.0` |
 | Rootfs recipe (debos) | Gitea `lexia/rootfs-builder-debos`, branch `t70pro` (host/build-rootfs.sh clones it) |
 | Package sources | GitHub `t70-pro-multi-os/*` (public), pinned in host/build-debs.sh; a few private ones on Gitea `lexia/t70pro-*` |
-| Private sources of the builds | Gitea `lexia/secure-video-blit` (protected video in graphics mode K: the package and the Android container's service), pinned in host/private-sources.sh |
+| Private sources of the builds | Gitea `lexia/secure-video-blit` (protected video in graphics mode K: the package and the Android container's service) and `lexia/va-v4l2` (the V4L2 VA-API driver, branch t70pro), pinned in host/private-sources.sh |
 | Waydroid build | Waydroid's own manifests, pinned in waydroid/build-images.sh |
 
 Gitea is `git.hanast.dev` (ssh port 32222). From the OrbStack machine its ssh

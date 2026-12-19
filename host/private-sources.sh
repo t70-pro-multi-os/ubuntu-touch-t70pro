@@ -45,6 +45,9 @@
 #                       Android container (host/build-halium.sh). Both
 #                       sides speak one protocol version, so both builds
 #                       take this one commit.
+#   va-v4l2             lexia/va-v4l2: Halhadus/va-v4l2, the V4L2 VA-API
+#                       driver, with the MT6789 decoder's profiles
+#                       (host/build-debs.sh libva-v4l2).
 set -euo pipefail
 # host/paths.sh's default; whether T70_PRIVATE_SOURCES was set matters below.
 default_mirror=$(unset T70_PRIVATE_SOURCES; . "$(dirname -- "$0")/paths.sh"; echo "$T70_PRIVATE_SOURCES")
@@ -54,6 +57,7 @@ gitea=ssh://git@git.hanast.dev:32222
 sources() {
     cat <<EOF
 secure-video-blit $gitea/lexia/secure-video-blit.git a2c0bee76692ba996bacbdef38b906330508911f
+va-v4l2 $gitea/lexia/va-v4l2.git 3e2beff051dd6cf21e71a84ba706f00c282c7145
 EOF
 }
 
