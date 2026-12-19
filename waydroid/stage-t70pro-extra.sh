@@ -5,11 +5,11 @@
 #   waydroid/stage-t70pro-extra.sh <overlay system directory>
 # They come from T70_WAYDROID_EXTRA (default ~/out/waydroid-t70pro-extra) and
 # go to usr/share/waydroid-extra/t70pro:
-#   hwcomposer.waydroid.so  the T70 hwcomposer; patches/waydroid 0032 binds it
+#   hwcomposer.waydroid.so  the T70 hwcomposer; waydroid-packaging 0032 binds it
 #                           over the image's, 0034 reads its protected
 #                           display marker
 #   mesa/vendor.img         the Mesa vendor image paired with the Waydroid
-#                           system image; patches/waydroid 0033 mounts it, and
+#                           system image; waydroid-packaging 0033 mounts it, and
 #                           its ro.vendor.build.date.utc is that patch's
 #                           T70_MESA_VENDOR_DATETIME
 # Both are Waydroid build outputs, kept out of git and pinned by

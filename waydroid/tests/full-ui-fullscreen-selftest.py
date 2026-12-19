@@ -2,6 +2,7 @@
 """Exercise the Waydroid commands and full-UI and single-app XDG fullscreen transitions."""
 
 import argparse
+import os
 import ast
 from contextlib import nullcontext
 from pathlib import Path
@@ -28,6 +29,19 @@ def patched_sources(source, destination, files, *patches):
     for patch in patches:
         subprocess.run(["git", "apply", "--whitespace=error-all", ROOT / patch], cwd=destination,
                        check=True)
+
+
+def packaged_host(source, destination, last):
+    """The Waydroid source as the package build has it once quilt reached `last`
+    (the patch itself goes in with git apply, which also checks its whitespace)."""
+    shutil.copytree(source, destination, symlinks=True, ignore=shutil.ignore_patterns(".git", ".pc"))
+    series = (destination / "debian/patches/series").read_text().split()
+    before = series[:series.index(last)]
+    if before:
+        subprocess.run(["quilt", "push", "-q", before[-1]], cwd=destination, check=True,
+                       env=dict(os.environ, QUILT_PATCHES="debian/patches"), stdout=subprocess.DEVNULL)
+    subprocess.run(["git", "apply", "--whitespace=error-all", f"debian/patches/{last}"],
+                   cwd=destination, check=True)
 
 
 def check_commands(source):
@@ -240,14 +254,15 @@ def check_composer(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("waydroid_host", type=Path)
+    parser.add_argument("waydroid_host", type=Path,
+                        help="the Waydroid source with waydroid-packaging's debian/, patches not applied,"
+                             " as host/build-debs.sh puts it together")
     parser.add_argument("waydroid_composer", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="t70-full-ui-") as scratch:
         host = Path(scratch) / "host"
         composer = Path(scratch) / "composer"
-        patched_sources(args.waydroid_host, host, (HOST,),
-                        "patches/waydroid/0037-show-full-ui-without-host-decoration.patch")
+        packaged_host(args.waydroid_host, host, "0037-show-full-ui-without-host-decoration.patch")
         patched_sources(args.waydroid_composer, composer, (FULL_UI, SINGLE_APP, SHELL, HEADER),
                         "waydroid/patches/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch",
                         "waydroid/patches/hardware-waydroid-hwcomposer-single-app-fullscreen.patch")

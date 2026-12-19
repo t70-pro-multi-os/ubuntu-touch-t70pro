@@ -304,7 +304,7 @@ qtmir_rev=45d519b97c3eca3899c8cd823de70c9b90397825
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
-waydroid_packaging_rev=85886ecba4548a9e648a02caa155f147fee984f6
+waydroid_packaging_rev=84b9da86bca73dc9198c86d83e708f5a27618690
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build predates the fixes), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
@@ -778,56 +778,14 @@ for p in "${packages[@]}"; do
             fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" ubuntu-touch-korean "$work/ubuntu-touch-korean"
             build ubuntu-touch-korean ;;
         waydroid)
-            # Waydroid 1.6.3 (tag) with UBports' packaging and patch 0013:
-            # the session tells Android how Lomiri turned the shell.
+            # Waydroid 1.6.3 (tag) with the T70 fork of UBports' packaging,
+            # whose debian/patches carry the T70 changes (0013: the session
+            # tells Android how Lomiri turned the shell).
             fetch waydroid "$waydroid_url" "$waydroid_rev" "$work/waydroid"
             fetch waydroid-packaging "$waydroid_packaging_url" "$waydroid_packaging_rev" "$work/waydroid-packaging"
             rm -rf "$work/waydroid/debian"
             cp -a "$work/waydroid-packaging/debian" "$work/waydroid/"
-            for waydroid_patch in "$here"/patches/waydroid/*.patch; do
-                cp "$waydroid_patch" "$work/waydroid/debian/patches/"
-                basename "$waydroid_patch" >> "$work/waydroid/debian/patches/series"
-            done
             (cd "$work/waydroid" && QUILT_PATCHES=debian/patches quilt push -a -q)
-            changelog="$work/waydroid/debian/changelog"
-            {
-                cat <<'CHANGELOG'
-waydroid (1.6.3-0ubports1+t70pro32) unstable; urgency=medium
-
-  * Request host fullscreen for the complete Android UI opened by show-full-ui.
-
- -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 20:33:00 +0900
-
-waydroid (1.6.3-0ubports1+t70pro31) unstable; urgency=medium
-
-  * Report Helio G100 on the verified T70 Pro when the host model is missing
-    or identifies the legacy Helio G99 board.
-
- -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 20:00:00 +0900
-
-waydroid (1.6.3-0ubports1+t70pro30) unstable; urgency=medium
-
-  * Report the host SoC manufacturer and model in the guest.
-
- -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 12:15:00 +0900
-
-waydroid (1.6.3-0ubports1+t70pro29) unstable; urgency=medium
-
-  * Select the paired Mesa vendor on Mesa-only T70 images.
-
- -- T70 Mesa integration <t70-mesa@localhost>  Tue, 08 Dec 2026 09:00:00 +0900
-
-waydroid (1.6.3-0ubports1+t70pro28) unstable; urgency=medium
-
-  * Reuse the matching Waydroid vendor image and retain overlays on no-op updates.
-  * Check the running Mesa compositor before selecting protected playback defaults.
-
- -- T70 Mesa integration <t70-mesa@localhost>  Mon, 07 Dec 2026 14:00:00 +0900
-
-CHANGELOG
-                cat "$changelog"
-            } > "$changelog.new"
-            mv "$changelog.new" "$changelog"
             build waydroid ;;
         widevine-arm64)
             fetch_subdir ubuntu-touch-apps "$apps_url" "$apps_rev" widevine-arm64 "$work/widevine-arm64"
