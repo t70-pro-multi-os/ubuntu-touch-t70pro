@@ -15,10 +15,10 @@
 # own manifest already brings vendor/gapps (WayDroid-ATV/android_vendor_gapps,
 # branch baklava, MindTheGapps' layout), as for Waydroid's GAPPS images. Its OTA
 # channel type is then GAPPS instead of VANILLA.
-# The tree is T70_HALIUM_TREE (default ~/halium-16) with the arm64 host port
+# The tree is T70_HALIUM_TREE (default ~/work/halium-16) with the arm64 host port
 # (native builds on an arm64 host, Rosetta-free); the build log of Waydroid's
 # patch step and the tree's pinned manifest from before the first sync are
-# kept in T70_WAYDROID_STATE (default ~). The images end up in
+# kept in T70_WAYDROID_STATE (default .t70-waydroid in the tree). The images end up in
 # ${OUT_DIR:-out}/target/product/waydroid_arm64_only (system.img, vendor.img).
 # T70_WAYDROID_SOURCE_MIRROR can supply local bare repositories named by
 # project, such as t70-pro-multi-os/mesa.git, for the pinned dependencies.
@@ -300,8 +300,9 @@ set -euo pipefail
 action=${1:?sync, prepare, build, images, m or restore}
 here="$(cd -- "$(dirname -- "$0")" && pwd)"
 patches="$here/patches"
-tree=$(realpath -- "${T70_HALIUM_TREE:-$HOME/halium-16}")
-state="${T70_WAYDROID_STATE:-$HOME}"
+tree=$(realpath -- "${T70_HALIUM_TREE:-$HOME/work/halium-16}")
+state="${T70_WAYDROID_STATE:-$tree/.t70-waydroid}"
+mkdir -p "$state"
 graphics="${T70_WAYDROID_GRAPHICS:-mesa}"
 vendor_only="${T70_WAYDROID_VENDOR_ONLY:-0}"
 variant="${T70_WAYDROID_BUILD_VARIANT:-userdebug}"

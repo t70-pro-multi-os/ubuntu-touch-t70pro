@@ -51,7 +51,7 @@ if [[ -z $development ]]; then
         exit 1
     fi
 fi
-tree="${T70_HALIUM_TREE:-$HOME/halium-16}"
+tree="${T70_HALIUM_TREE:-$HOME/work/halium-16}"
 product=waydroid_arm64_only
 cd "$here"
 tree=$(realpath -- "$tree") || exit 1
