@@ -77,11 +77,6 @@ pin "$tree/bootable/recovery" https://github.com/t70-pro-multi-os/halium_bootabl
 pin "$tree/vendor/halium/libhybris" https://github.com/t70-pro-multi-os/libhybris \
     t70pro "$libhybris_rev"
 pin "$tree/vendor/securevideoblit" "$securevideoblit_url" "" "$securevideoblit_rev"
-# Program full NV12 tiles while retaining the visible crop from the client.
-tile_patch="$here/patches/secure-video-blit/0003-pass-padded-nv12-tile-geometry-to-mdp.patch"
-if ! git -C "$tree/vendor/securevideoblit" apply --check --reverse "$tile_patch"; then
-    git -C "$tree/vendor/securevideoblit" apply "$tile_patch"
-fi
 rm -f "$tree/vendor/securevideoblit/.find-ignore"
 # The GSI's framework needs MediaProvider's exported aconfig flags
 # (mediaprovider_exported_aconfig_flag_lib), but the Halium manifest leaves

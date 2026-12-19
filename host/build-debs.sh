@@ -704,7 +704,6 @@ for p in "${packages[@]}"; do
             build "$plymouth_source_name" nocheck ;;
         secure-video-blit)
             fetch secure-video-blit "$secure_video_blit_url" "$secure_video_blit_rev" "$work/secure-video-blit"
-            git -C "$work/secure-video-blit" apply "$here"/patches/secure-video-blit/*.patch
             build secure-video-blit ;;
         ubuntu-touch-korean)
             fetch_subdir ubuntu-touch-korean "$korean_url" "$korean_rev" ubuntu-touch-korean "$work/ubuntu-touch-korean"

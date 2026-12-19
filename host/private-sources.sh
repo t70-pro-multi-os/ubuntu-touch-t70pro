@@ -53,7 +53,7 @@ gitea=ssh://git@git.hanast.dev:32222
 # name, repository, commit
 sources() {
     cat <<EOF
-secure-video-blit $gitea/lexia/secure-video-blit.git 47c013e5157c3bb48677fff1fe84c5a514a7a35d
+secure-video-blit $gitea/lexia/secure-video-blit.git a2c0bee76692ba996bacbdef38b906330508911f
 EOF
 }
 
