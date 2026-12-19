@@ -149,7 +149,7 @@ Waydroid development build (Android 16 for the container, 64-bit only,
 `--gapps` for the Google apps build):
 
 ```
-waydroid/build-release.sh --development --gapps ~/waydroid16-images-gapps ~/waydroid-ota-gapps file:///home/phablet/waydroid-ota
+waydroid/build-release.sh --development --gapps ~/out/waydroid16-images-gapps ~/out/waydroid-ota-gapps file:///home/phablet/waydroid-ota
 ```
 
 It syncs Waydroid's projects into the Halium tree, builds, and restores the
