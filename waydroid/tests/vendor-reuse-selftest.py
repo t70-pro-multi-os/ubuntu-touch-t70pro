@@ -30,6 +30,8 @@ for name in ("gpu", "http"):
     sys.modules[module.__name__] = module
     setattr(sys.modules["tools.helpers"], name, module)
 sys.modules["tools.helpers.gpu"].MESA_VENDOR_TYPE = "MAINLINE"
+# A dual-mode image: no /usr/share/t70pro/mesa-only, so both vendors stay.
+sys.modules["tools.helpers.gpu"].mesa_only = lambda settings: False
 
 import tools.config
 from tools.helpers import images

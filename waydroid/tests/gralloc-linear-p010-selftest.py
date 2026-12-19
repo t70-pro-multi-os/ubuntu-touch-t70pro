@@ -144,7 +144,11 @@ def compile_and_run(directory, android, handler, fd_header, expected_status):
     source = directory / 'verify.cpp'
     source.write_text(FIXTURE + planes + layout + description + '} // namespace\n' + CHECKS)
     binary = directory / 'verify'
+    # GCC 15 takes "layout.offsetInBytes < 0 || ... > UINT32_MAX" in the
+    # header's template for a template name without its keyword; other
+    # compilers do not know the warning's name.
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                    '-Wno-unknown-warning-option', '-Wno-missing-template-keyword',
                     '-I', android / 'external/libdrm/include/drm',
                     '-I', android / 'system/core/libsystem/include', source, '-o', binary], check=True)
     assert subprocess.run([binary]).returncode == expected_status
