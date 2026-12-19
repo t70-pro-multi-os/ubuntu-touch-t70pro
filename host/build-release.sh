@@ -9,17 +9,19 @@
 #     -p "a b"       rebuild only these packages into the repository (default:
 #                    every package host/build-debs.sh knows; "" for none)
 #     <package repo dir>  the apt repository host/build-debs.sh fills
-#                    (e.g. ~/t70-debs); this indexes it for the rootfs
+#                    (T70_DEBS_OUT, ~/out/t70pro-debs); this indexes it for
+#                    the rootfs
 #     <halium tarball>    halium_halium_arm64.tar.xz from host/build-halium.sh
-# Then: the rootfs (host/build-rootfs.sh into ~/rootfs-out or T70_ROOTFS_OUT),
-# ./build.sh (kernel, boot images, overlay; out/), the system image, vbmeta
-# and the update.zip. It prints the SHA-256 of what goes on the device and
+# Then: the rootfs (host/build-rootfs.sh into T70_ROOTFS_OUT), ./build.sh
+# (kernel, boot images, overlay), the system image, vbmeta and the update.zip,
+# all into T70_OUT; host/paths.sh says where each place is. It prints the SHA-256 of what goes on the device and
 # ends with "RELEASE-END ok" or "RELEASE-END failed: <step>".
 #
 # Checks use here-strings and grep on files: "cmd | grep -q" fails under
 # pipefail when grep stops reading early.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+. "$here/host/paths.sh"
 kernel=0
 packages=all
 while getopts kp: o; do
@@ -32,7 +34,7 @@ done
 shift $((OPTIND - 1))
 repo="$(realpath -m "${1:?package repository dir}")"
 halium="$(realpath "${2:?halium_halium_arm64.tar.xz}")"
-rootfs_out="${T70_ROOTFS_OUT:-$HOME/rootfs-out}"
+rootfs_out="$T70_ROOTFS_OUT"
 cd "$here"
 step() { echo "== $* $(date)"; df -h / | tail -1; }
 fail() { echo "RELEASE-END failed: $*"; exit 1; }
@@ -44,8 +46,8 @@ if [ "$kernel" = 1 ]; then
     step kernel
     host/build-kleaf.sh -n || fail kernel
     t=$(mktemp -d)
-    lz4 -dc kleaf/out/mgk_64_k612/dist/Image.lz4 > "$t/Image"
-    cfg=$(sh kleaf/kernel-6.12/scripts/extract-ikconfig "$t/Image")
+    lz4 -dc "$T70_KLEAF_DIST/Image.lz4" > "$t/Image"
+    cfg=$(sh "$T70_KLEAF/kernel-6.12/scripts/extract-ikconfig" "$t/Image")
     rm -rf "$t"
     # The Image options Ubuntu Touch needs (t70pro-halium.config); a module
     # fragment cannot set them.
@@ -76,14 +78,13 @@ echo "repository: $(grep -c '^Package:' "$repo/Packages") packages"
 step rootfs
 host/build-rootfs.sh "$rootfs_out" "$repo" || fail rootfs
 step build.sh
-./build.sh -b workdir -o out || fail build.sh
+./build.sh -o "$T70_OUT" || fail build.sh
 step "system image"
 host/build-system-image.sh "$rootfs_out/ubuntu-touch-android9plus-rootfs-arm64.tar.gz" "$halium" || fail "system image"
 step vbmeta
 host/build-vbmeta.sh || fail vbmeta
 step update.zip
-host/build-update-zip.sh out || fail update.zip
-sha256sum out/rootfs.img out/system.img out/boot.img out/init_boot.img out/vendor_boot.img \
-    out/dtbo.img out/vbmeta.img out/t70pro-ut-update-*.zip
-ls -la out/t70pro-ut-update-*.zip
+host/build-update-zip.sh "$T70_OUT" || fail update.zip
+(cd "$T70_OUT" && sha256sum rootfs.img system.img boot.img init_boot.img vendor_boot.img \
+    dtbo.img vbmeta.img t70pro-ut-update-*.zip && ls -la t70pro-ut-update-*.zip)
 echo "RELEASE-END ok"

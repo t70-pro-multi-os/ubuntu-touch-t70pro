@@ -98,6 +98,8 @@
 # The recipes come from a branch that also runs without fakemachine: with no
 # /dev/kvm (e.g. in a VM) debos needs --disable-fakemachine and root.
 set -euo pipefail
+here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$here/host/paths.sh"
 repo="${T70_ROOTFS_REPO:-https://git.hanast.dev/lexia/rootfs-builder-debos.git}"
 rev=358e6fc8e12e786be421cdf33b6978508b0a3b16
 out="$(realpath -m "${1:?output directory}")"
@@ -137,7 +139,7 @@ if [ -e "$debs/plymouth_${plymouth_version}_arm64.deb" ] ||
         plymouth_packages+=("$package=$plymouth_version")
     done
 fi
-work="${T70_ROOTFS_WORK:-$HOME/.cache/t70pro/rootfs-builder-debos}"
+work="$T70_ROOTFS_WORK"
 [ -d "$work/.git" ] || git clone -q -b t70pro "$repo" "$work"
 git -C "$work" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$work" fetch -q "$repo" t70pro
 git -C "$work" checkout -q --detach "$rev"

@@ -17,7 +17,7 @@
 #
 #   fetch   run where Gitea answers, with the build machine's mirror
 #           directory (on the Mac that hosts an OrbStack machine:
-#           /Users/<you>/OrbStack/<machine>/home/<user>/.cache/t70pro/private-sources).
+#           /Users/<you>/OrbStack/<machine>/home/<user>/work/t70pro-ut/private-sources).
 #           Makes the mirror's branches those of each source's repository
 #           and fails unless the pinned commit is on one of them. Its first
 #           line names the mirror directory it fills; without the argument
@@ -33,7 +33,7 @@
 #   rev     prints the pinned commit.
 #
 # The mirror directory is the argument, else T70_PRIVATE_SOURCES, else
-# ~/.cache/t70pro/private-sources. It only holds what Gitea has: its
+# host/paths.sh's default, ~/work/t70pro-ut/private-sources. It only holds what Gitea has: its
 # branches are Gitea's as of the last fetch, and the pinned commit is
 # content-addressed, so a build from the mirror is the build from Gitea at
 # that commit.
@@ -46,6 +46,8 @@
 #                       sides speak one protocol version, so both builds
 #                       take this one commit.
 set -euo pipefail
+# host/paths.sh's default; whether T70_PRIVATE_SOURCES was set matters below.
+default_mirror=$(unset T70_PRIVATE_SOURCES; . "$(dirname -- "$0")/paths.sh"; echo "$T70_PRIVATE_SOURCES")
 gitea=ssh://git@git.hanast.dev:32222
 
 # name, repository, commit
@@ -91,7 +93,7 @@ has_pin() {
 command=${1:-}
 case "$command" in
 fetch|check)
-    default=$HOME/.cache/t70pro/private-sources
+    default=$default_mirror
     mirror=${2:-${T70_PRIVATE_SOURCES:-$default}}
     fill="where Gitea answers, run: host/private-sources.sh fetch <this machine's $mirror>"
     if [ "$command" = fetch ]; then
@@ -121,7 +123,7 @@ fetch|check)
     done < <(sources)
     exit "$status" ;;
 path)
-    mirror=${T70_PRIVATE_SOURCES:-$HOME/.cache/t70pro/private-sources}
+    mirror=${T70_PRIVATE_SOURCES:-$default_mirror}
     fill="where Gitea answers, run: host/private-sources.sh fetch <this machine's $mirror>"
     lookup "${2:-}"
     dir=$mirror/$2.git

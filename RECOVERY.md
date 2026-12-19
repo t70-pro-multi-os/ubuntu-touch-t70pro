@@ -18,8 +18,11 @@ orb -m builder -u builder                     # a user named builder, sudo witho
 ```
 
 The Kleaf and Android builds run natively on arm64 (no Rosetta, no x86
-emulation). Give the machine at least 400 GB of disk: the Halium 16 tree and
-its out/ take about 240 GB, the Kleaf workspace and caches about 40 GB. On
+emulation). Checkouts go in `~/src`, build environments in `~/work`, outputs
+in `~/out` (host/paths.sh has each place and the variable that moves it);
+a checkout holds source only. Give the machine at least 400 GB of disk: the
+Halium 16 tree and its out/ take about 240 GB, the Kleaf workspace and
+caches about 40 GB. On
 OrbStack the machine's disk lives in the Mac's free space: keep 50 GB or more
 free on the Mac (Time Machine local snapshots hold what the machine deleted;
 `tmutil deletelocalsnapshots <date>` frees it, and `sudo fstrim /` inside the
@@ -44,6 +47,7 @@ once outside the build if that happens).
 | What | Where |
 |---|---|
 | This repository (port: overlay, scripts, deviceinfo, tests) | Gitea `lexia/ubuntu-touch-t70pro`, branch `halium-16.0` |
+| Build tools (halium-generic-adaptation-build-tools with the T70's changes) | Gitea `lexia/halium-generic-adaptation-build-tools`, branch `t70pro`, the commit pinned in build.sh |
 | Kernel workspace manifest | Gitea `lexia/t70pro-kleaf-manifest` (`main`), projects `lexia/t70pro-kernel`, `t70pro-kernel_device_modules-6.12`, `t70pro-mediatek_kernel_modules`, `t70pro-kleaf`, `t70pro-kleaf-build`, `t70pro-bazel_mgk_rules`, the rest AOSP |
 | Halium 16 tree manifest | Gitea `LineagePorts/android`, branch `halium-16.0`, file `t70pro.xml` (every project pinned; the arm64 host port is in the forks `LineagePorts/android_build`, `android_build_soong`, `android_bionic`, `android_system_sepolicy`, `android_external_flatbuffers`, `android_vendor_lineage`) |
 | Device tree of the Halium tree (arm64 host prebuilts script, host patches) | Gitea `LineagePorts/android_device_teclast_t70pro`, `halium-16.0` |
@@ -66,35 +70,42 @@ device identifiers, VPN or Tailscale details.
 ## 3. Sources and toolchains
 
 ```
-git clone -b halium-16.0 ssh://git@git.hanast.dev:32222/lexia/ubuntu-touch-t70pro.git ~/ubuntu-touch-t70pro
-cd ~/ubuntu-touch-t70pro
-host/build-kleaf.sh -s            # repo init + sync of the Kleaf workspace into kleaf/
+git clone -b halium-16.0 ssh://git@git.hanast.dev:32222/lexia/ubuntu-touch-t70pro.git ~/src/ubuntu-touch-t70pro
+git clone -b t70pro ssh://git@git.hanast.dev:32222/lexia/halium-generic-adaptation-build-tools.git \
+    ~/src/halium-generic-adaptation-build-tools
+cd ~/src/ubuntu-touch-t70pro
+host/build-kleaf.sh -s            # repo init + sync of the Kleaf workspace into ~/work/kleaf
 ```
 
-The kernel toolchains are made on first use and cached in ~/.cache/t70pro:
+./build.sh takes the build tools (halium-generic-adaptation-build-tools,
+Gitea `lexia/halium-generic-adaptation-build-tools`, branch `t70pro`) at the
+commit it pins, from that checkout; it clones the checkout itself when there
+is none.
+
+The kernel toolchains are made on first use and kept in ~/work/t70pro-ut/toolchains:
 host/build-kernel-clang.sh builds clang r536225 from source (about an hour;
 no arm64 prebuilt of that revision exists), host/prepare-kernel-rust.sh gets
 Rust 1.82.0; host/build-kleaf.sh calls both.
 
 The private sources (host/private-sources.sh lists them with their commits)
 are read from a mirror on the build machine,
-`~/.cache/t70pro/private-sources/<name>.git`, which a build script uses in
+`~/work/t70pro-ut/private-sources/<name>.git`, which a build script uses in
 place of a URL (`host/private-sources.sh path <name>`, with
 `host/private-sources.sh rev <name>` for the commit; host/build-debs.sh and
 host/build-halium.sh do so). Fill it where Gitea answers. On the Mac, from
 this repository in the machine's files:
 
 ```
-cd /Users/<you>/OrbStack/builder/home/builder/ubuntu-touch-t70pro
-host/private-sources.sh fetch /Users/<you>/OrbStack/builder/home/builder/.cache/t70pro/private-sources
+cd /Users/<you>/OrbStack/builder/home/builder/src/ubuntu-touch-t70pro
+host/private-sources.sh fetch /Users/<you>/OrbStack/builder/home/builder/work/t70pro-ut/private-sources
 ```
 
 The fetch names the directory it fills on its first line, and wants the
 directory named as long as the machine it runs on has no mirror of its own:
-the Mac's `~/.cache` is not the build machine's. In the machine,
+the Mac's home is not the build machine's. In the machine,
 `host/private-sources.sh check` names each source, its pinned commit and its
 mirror. A build machine that reaches Gitea itself runs
-`host/private-sources.sh fetch ~/.cache/t70pro/private-sources` there. Run
+`host/private-sources.sh fetch ~/work/t70pro-ut/private-sources` there. Run
 the fetch again when a pin in host/private-sources.sh changes; a build whose
 pinned commit is not in the mirror stops and says so, and when git on the
 build machine refuses the mirror (its files belong to another user), the
@@ -103,7 +114,7 @@ build stops with git's message.
 The Halium 16 tree (about 100 GB of sources):
 
 ```
-mkdir ~/halium-16 && cd ~/halium-16
+mkdir -p ~/work/halium-16 && cd ~/work/halium-16
 repo init -u ssh://git@git.hanast.dev:32222/LineagePorts/android.git -b halium-16.0 -m t70pro.xml \
     --depth=1 --repo-rev=v2.68.1
 repo sync -c -j8 --no-tags --no-clone-bundle
@@ -120,18 +131,18 @@ which host/build-halium.sh and waydroid/build-images.sh set.
 ## 4. Building
 
 ```
-cd ~/ubuntu-touch-t70pro
-host/build-halium.sh ~/halium-16 ~/halium-out        # GSI tarball and recovery ramdisk
-host/build-release.sh -k ~/t70-debs ~/halium-out/halium_halium_arm64.tar.xz
+cd ~/src/ubuntu-touch-t70pro
+host/build-halium.sh ~/work/halium-16 ~/out/t70pro-halium     # GSI tarball and recovery ramdisk
+host/build-release.sh -k ~/out/t70pro-debs ~/out/t70pro-halium/halium_halium_arm64.tar.xz
 ```
 
 host/build-release.sh builds the kernel (-k), every package
 (host/build-debs.sh, in a debootstrap chroot it makes under
-~/.cache/t70pro/debs-chroot), indexes the package repository, then the rootfs,
+~/work/t70pro-ut/debs-chroot), indexes the package repository, then the rootfs,
 `./build.sh`, the system image, vbmeta and the update.zip
-(`out/t70pro-ut-update-<date>.zip`). `-p "pkg ..."` rebuilds only some
+(`~/out/t70pro-ut/t70pro-ut-update-<date>.zip`). `-p "pkg ..."` rebuilds only some
 packages into an existing repository. Set
-`T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img` for build.sh to put the
+`T70_RECOVERY_RAMDISK=~/out/t70pro-halium/ramdisk-recovery.img` for build.sh to put the
 UBports recovery in.
 
 Waydroid development build (Android 16 for the container, 64-bit only,
@@ -176,19 +187,19 @@ modules' signer certificates the kernel trusts are public and committed
   here-strings (`grep -q x <<< "$var"`).
 - host/build-debs.sh empties `<chroot>/build` with sudo: never bind-mount a
   work tree there.
-- Kernel Image options go in kleaf/kernel-6.12 arch/arm64/configs/t70pro-halium.config
+- Kernel Image options go in ~/work/kleaf/kernel-6.12 arch/arm64/configs/t70pro-halium.config
   (the module fragment cannot set them); check the built Image with
   `scripts/extract-ikconfig`. Options that change structures the stock vendor
   modules use (nf_tables changes struct net) must not be turned on.
-- A new GKI module (=m) must also be listed in kleaf/t70/build.config.t70pro
+- A new GKI module (=m) must also be listed in ~/work/kleaf/t70/build.config.t70pro
   GKI_MODULE_OUTS.
 - Waydroid's manifest already brings vendor/gapps; do not add a second one.
 
 ## 5. Installing
 
-First install from the bootloader's fastboot: `host/flash-internal.sh out --wipe-userdata`.
+First install from the bootloader's fastboot: `host/flash-internal.sh --wipe-userdata` (the images in ~/out/t70pro-ut).
 Later builds: reboot to the UBports recovery on slot A, `adb reboot sideload`,
-`adb sideload out/t70pro-ut-update-<date>.zip`, answer Yes to "Install anyway?"
+`adb sideload ~/out/t70pro-ut/t70pro-ut-update-<date>.zip`, answer Yes to "Install anyway?"
 (the recovery has no OTA keys). Only slot A's OS partitions are written; the
 firmware partitions, slot B and userdata are never touched.
 
@@ -198,8 +209,8 @@ boot-image build to enable automatic verification of signed recovery updates.
 ```sh
 T70_RECOVERY_OTA_CERT=/path/to/releasekey.x509.pem \
     T70_RECOVERY_OTA_CERT_SHA256="$release_certificate_sha256" \
-    T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img \
-    ./build.sh -b workdir out
+    T70_RECOVERY_RAMDISK=~/out/t70pro-halium/ramdisk-recovery.img \
+    ./build.sh
 ```
 
 Use the certificate fingerprint from the signed release's build record. The

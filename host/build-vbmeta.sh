@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# out/vbmeta.img for the slot the boot images go to, after ./build.sh:
+# vbmeta.img in T70_OUT for the slot the boot images go to, after ./build.sh:
 #   host/build-vbmeta.sh
 #
 # The T70's bootloader loads init_boot, vendor_boot and dtbo by the image
@@ -17,11 +17,12 @@
 # run and thrown away.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-avbtool="$here/workdir/downloads/avb/avbtool"
-out="$here/out"
+. "$here/host/paths.sh"
+avbtool="$T70_DEVICE_WORK/workdir/downloads/avb/avbtool"
+out="$T70_OUT"
 dtbo_partition=8388608
 for f in boot init_boot vendor_boot dtbo; do
-    [ -f "$out/$f.img" ] || { echo "Run ./build.sh first: no out/$f.img" >&2; exit 1; }
+    [ -f "$out/$f.img" ] || { echo "Run ./build.sh first: no $out/$f.img" >&2; exit 1; }
 done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

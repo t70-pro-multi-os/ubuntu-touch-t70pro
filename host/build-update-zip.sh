@@ -25,7 +25,7 @@
 #      recovery; Advanced > Enable ADB if adb does not see it) has init
 #      write --sideload to misc and restart the recovery in sideload mode.
 #      The UBports recovery has no Apply update menu item.
-#   3. adb sideload out/t70pro-ut-update-<YYYYMMDD>.zip
+#   3. adb sideload <out directory>/t70pro-ut-update-<YYYYMMDD>.zip
 #   4. The recovery carries no OTA keys (its ramdisk has no otacerts.zip), so
 #      it reports "Signature verification failed" and asks "Install anyway?":
 #      choose Yes. When it has finished, Reboot system now.
@@ -33,7 +33,8 @@
 # stays host/flash-internal.sh --wipe-userdata.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-out="${1:-out}"
+. "$here/host/paths.sh"
+out="${1:-$T70_OUT}"
 [ -d "$out" ] || { echo "no directory $out" >&2; exit 1; }
 zip="$out/t70pro-ut-update-$(date +%Y%m%d).zip"
 describe="$(git -C "$here" describe --always --dirty 2>/dev/null || echo unknown)"

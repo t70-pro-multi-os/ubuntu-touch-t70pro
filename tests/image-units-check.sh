@@ -3,7 +3,7 @@
 #
 # The units of a built root file system, checked for ordering cycles as the
 # tablet would load them:
-#   tests/image-units-check.sh [out/rootfs.img]        (needs sudo: loop mount)
+#   tests/image-units-check.sh [rootfs.img]     (default T70_OUT's)        (needs sudo: loop mount)
 #
 # systemd breaks an ordering cycle by dropping a start job of its choice. On
 # this port everything hangs off lxc-android-config.service, which
@@ -19,7 +19,8 @@
 # t70pro-gpu-mode are not part of it. Exit status 1 on a cycle.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-img="${1:-$here/out/rootfs.img}"
+. "$here/host/paths.sh"
+img="${1:-$T70_OUT/rootfs.img}"
 [ -f "$img" ] || { echo "image-units-check: no $img" >&2; exit 2; }
 m=$(mktemp -d)
 cleanup() { sudo umount "$m" 2> /dev/null || true; rmdir "$m" 2> /dev/null || true; }

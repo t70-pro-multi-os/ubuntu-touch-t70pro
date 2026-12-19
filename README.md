@@ -192,38 +192,50 @@ sudo apt install bc bison build-essential clang cmake cpio curl fakeroot flex gi
 
 ```
 host/build-kleaf.sh
-./build.sh -b workdir -o out
+./build.sh
 ```
 
-`host/build-kleaf.sh` syncs the Kleaf workspace into `kleaf/` (or the
-directory given), prepares its arm64 host prebuilts and builds; the result
-is `kleaf/out/mgk_64_k612/dist`, where `deviceinfo_kernel_prebuilt_dir`
-points (`T70_KLEAF_DIST` names another one). The first run builds clang
-r536225 from source (about an hour), since no arm64 prebuilt of that
-revision exists; it is cached under `~/.cache/t70pro`. The manifest has no
-x86_64 host prebuilts, so the Kleaf build runs on arm64 hosts only.
+Nothing a build fetches, prepares or makes goes into this checkout.
+`host/paths.sh` names each place, and each follows its variable: build
+environments under `~/work` (the Kleaf workspace `~/work/kleaf`, the rest in
+`~/work/t70pro-ut`), outputs under `~/out` (this build's in
+`~/out/t70pro-ut`), the build tools' checkout in
+`~/src/halium-generic-adaptation-build-tools`.
 
-The result is `out/device_t70pro.tar.xz`, which holds the rootfs overlay,
-the kernel modules, and `boot.img`, `init_boot.img`, `vendor_boot.img` and
-`dtbo.img` under `partitions/`.
+`host/build-kleaf.sh` syncs the Kleaf workspace into `T70_KLEAF` (or the
+directory given), prepares its arm64 host prebuilts and builds; the result
+is the workspace's `out/mgk_64_k612/dist`, which `./build.sh` hands to the
+build tools as the prebuilt kernel (`T70_KLEAF_DIST` names another one).
+The first run builds clang r536225 from source (about an hour), since no
+arm64 prebuilt of that revision exists; it is kept in
+`~/work/t70pro-ut/toolchains`. The manifest has no x86_64 host prebuilts, so
+the Kleaf build runs on arm64 hosts only.
+
+`./build.sh` builds in `~/work/t70pro-ut/device`: a fresh copy of the
+checkout's tracked files as the working tree has them (untracked files stay
+out), with the generated overlay files and the build tools at the commit it
+pins, and the build tools' downloads, which it keeps. The result is
+`device_t70pro.tar.xz` in `T70_OUT` (or `./build.sh -o <directory>`), which
+holds the rootfs overlay, the kernel modules, and `boot.img`,
+`init_boot.img`, `vendor_boot.img` and `dtbo.img` under `partitions/`.
 
 The whole system, from source:
 
 ```
-host/build-kleaf.sh                                  # kernel, modules, device tree
-host/build-halium.sh ~/halium-16 ~/halium-out        # GSI and recovery
-host/build-debs.sh ~/t70-debs                        # the T70's packages
-host/build-rootfs.sh ~/rootfs-out ~/t70-debs         # Ubuntu Touch rootfs
-T70_RECOVERY_RAMDISK=~/halium-out/ramdisk-recovery.img ./build.sh -b workdir -o out
-host/build-system-image.sh ~/rootfs-out/ubuntu-touch-android9plus-rootfs-arm64.tar.gz \
-    ~/halium-out/halium_halium_arm64.tar.xz
+host/build-kleaf.sh                                          # kernel, modules, device tree
+host/build-halium.sh ~/work/halium-16 ~/out/t70pro-halium    # GSI and recovery
+host/build-debs.sh ~/out/t70pro-debs                         # the T70's packages
+host/build-rootfs.sh ~/out/t70pro-rootfs ~/out/t70pro-debs   # Ubuntu Touch rootfs
+T70_RECOVERY_RAMDISK=~/out/t70pro-halium/ramdisk-recovery.img ./build.sh
+host/build-system-image.sh ~/out/t70pro-rootfs/ubuntu-touch-android9plus-rootfs-arm64.tar.gz \
+    ~/out/t70pro-halium/halium_halium_arm64.tar.xz
 ```
 
 The rootfs recipe installs the pinned T70 GStreamer package with MediaTek
 M21S support. Include the ARM64 `t70-mesa-integration4` package in the
 indexed package repository to use its private Mesa runtime in K mode.
 
-`out/system.img` (sparse) goes into the logical `system_a` partition; the
+`system.img` (sparse) goes into the logical `system_a` partition; the
 recovery's fastbootd resizes it within the free space of `super`.
 
 Waydroid images for this Android 16 (Halium 16) host, from the same Halium
@@ -266,16 +278,16 @@ The first install, from the bootloader's fastboot, also writes an empty
 userdata and makes A the active slot:
 
 ```
-host/flash-internal.sh out --wipe-userdata
+host/flash-internal.sh --wipe-userdata          # the images in T70_OUT
 ```
 
 A newer build over an installed one goes in as an update.zip from the
 UBports recovery, with adb sideload:
 
 ```
-host/build-update-zip.sh out        # out/t70pro-ut-update-<YYYYMMDD>.zip
+host/build-update-zip.sh            # ~/out/t70pro-ut/t70pro-ut-update-<YYYYMMDD>.zip
 adb reboot sideload                 # from the recovery
-adb sideload out/t70pro-ut-update-<YYYYMMDD>.zip
+adb sideload ~/out/t70pro-ut/t70pro-ut-update-<YYYYMMDD>.zip
 ```
 
 Start the recovery on slot A first (the boot menu's Recovery item, or
@@ -298,7 +310,7 @@ then Reboot system now.
 `tests/qemu-recovery.sh` boots the boot images under QEMU in recovery mode
 with a copy of the stock V1.08 `super` (simg2img of the firmware's
 `super.img`), lets the recovery's fastbootd take `fastboot flash system_a
-out/system.img` over TCP, and checks that every other logical partition
+system.img` over TCP, and checks that every other logical partition
 keeps its extents and contents and that `system_a` holds the system.
 
 `t70pro-gpu-bench` measures the two graphics stacks like for like: the

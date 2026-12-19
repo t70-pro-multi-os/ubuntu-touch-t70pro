@@ -2,11 +2,14 @@
 # Test packages in the private chroot (after the builds): the Mir and qtmir
 # under test from /ime-repo, fcitx5 with the t70pro-input defaults, clients.
 set -euo pipefail
-C=~/.cache/t70pro/debs-chroot-ime
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+. "$here/../../host/paths.sh"
+C=$T70_UT_WORK/debs-chroot-ime
+debs=${T70_IME_DEBS:-$T70_DEBS_OUT}
 for m in proc dev dev/pts sys; do mountpoint -q "$C/$m" || sudo mount --bind "/$m" "$C/$m"; done
-sudo rm -rf "$C/ime-repo"; sudo mkdir -p "$C/ime-repo"; sudo cp ~/ime-debs/*.deb "$C/ime-repo/"
+sudo rm -rf "$C/ime-repo"; sudo mkdir -p "$C/ime-repo"; sudo cp "$debs"/*.deb "$C/ime-repo/"
 sudo chroot "$C" sh -ec 'cd /ime-repo && apt-ftparchive packages . > Packages && apt-ftparchive release -o APT::FTPArchive::Release::Origin=imetest . > Release'
-sudo rm -rf "$C/imetest"; sudo cp -a ~/imetest "$C/imetest"
+sudo rm -rf "$C/imetest"; sudo cp -a "$here" "$C/imetest"
 sudo chroot "$C" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive sh -ec '
 apt-get update -q >/dev/null
 apt-get install -y -q --no-install-recommends mir-demos mir-platform-graphics-virtual23 mir-platform-input-stub10 \

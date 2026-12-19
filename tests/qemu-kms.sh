@@ -31,7 +31,7 @@
 # <work> is made on the builder (modules, prepare) and read where QEMU runs;
 # <state> is a local directory there for the disk's changes and the logs
 # (the guest's sshd and QMP are on 127.0.0.1, T70_QEMU_PORT and the next).
-# T70_IMAGES (default: this tree) is the port tree with out/ and workdir/,
+# T70_IMAGES (default T70_OUT, host/paths.sh) is the out directory of ./build.sh,
 # for a worktree that has neither.
 #
 # Two rounds, as the tablet can be set up either way:
@@ -57,7 +57,7 @@
 # except for a copy of rootfs.img in <work>/disk.img:
 # - <tree>, if given, is a port tree whose overlay/system is newer than the
 #   image: the files it changed, added or removed since the image's build
-#   (out/device_t70pro.tar.build) are changed, added or removed in the copy.
+#   (device_t70pro.tar.build) are changed, added or removed in the copy.
 #   The image's commit is taken to be <tree>'s newest one before that build;
 #   T70_QEMU_IMAGE_COMMIT names it when <tree> has older commits the image
 #   was not built from.
@@ -136,8 +136,9 @@
 # not. The kernel is the image's, so seat0 has VTs as on the tablet.
 set -euo pipefail
 port="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$port/host/paths.sh"
 cmd="${1:?modules, prepare, start, provision, encrypt, login, ssh, put, shot, tap, swipe, key, type, power, plug, unplug, mouse, click, check, stop or reset}"
-images="${T70_IMAGES:-$port}"
+images="${T70_IMAGES:-$T70_OUT}"
 # As tests/qemu-boot.sh.
 blacklist=scp,btif_drv,mtk_lpm_plat_v1_legacy,mtk_lpm_dbg_mt6789_legacy,rpmb_mtk
 # The Android container, and udev's coldplug in place of its ueventd's.
@@ -150,7 +151,7 @@ scale="${T70_QEMU_SCALE:-1.75}"
 guest_ssh=2222
 
 modules() {
-    local work="$1" kleaf="${T70_KLEAF:-$images/kleaf}" clang="${T70_CLANG:-$HOME/.cache/t70pro/clang-r536225/bin}"
+    local work="$1" kleaf="$T70_KLEAF" clang="${T70_CLANG:-$T70_TOOLCHAINS/clang-r536225/bin}"
     local bin prepared symvers src="$kleaf/kernel-6.12" build="$work/modules-build"
     bin="$(find "$kleaf/out/bazel" -type d -path '*/bin/kernel_device_modules-6.12' -not -path '*/sandbox/*' | head -n 1)"
     prepared="$bin/mgk_64_k612.user_modules_prepare/modules_prepare_outdir.tar.gz"
@@ -183,7 +184,7 @@ EOF
 # root file system mounted at $2.
 lay_tree() {
     local tree="$1" root="$2" stamp base status path
-    stamp="$(cat "$images/out/device_t70pro.tar.build")"
+    stamp="$(cat "$images/device_t70pro.tar.build")"
     stamp="${stamp:0:4}-${stamp:4:2}-${stamp:6:2}T${stamp:9:2}:${stamp:11:2}:${stamp:13:2}Z"
     base="${T70_QEMU_IMAGE_COMMIT:-$(git -C "$tree" rev-list -1 --before="$stamp" HEAD)}"
     echo "overlay of $tree ($(git -C "$tree" rev-parse --short HEAD)) over the image's ($(git -C "$tree" rev-parse --short "$base"), built $stamp):"
@@ -201,11 +202,11 @@ lay_tree() {
 }
 
 prepare() {
-    local work="$1" tree="${2:-}" tar="$images/out/device_t70pro.tar.xz" name first last loop root
-    local mkbootimg_tools="$images/workdir/downloads/android_system_tools_mkbootimg"
+    local work="$1" tree="${2:-}" tar="$images/device_t70pro.tar.xz" name first last loop root
+    local mkbootimg_tools="$T70_DEVICE_WORK/workdir/downloads/android_system_tools_mkbootimg"
     [ -d "$work/modules" ] || { echo "Run tests/qemu-kms.sh modules $work first" >&2; exit 1; }
-    [ -f "$images/out/rootfs.img" ] && [ -f "$images/out/userdata.img" ] && [ -f "$tar" ] ||
-        { echo "$images/out has no image (build.sh, host/build-userdata.sh)" >&2; exit 1; }
+    [ -f "$images/rootfs.img" ] && [ -f "$images/userdata.img" ] && [ -f "$tar" ] ||
+        { echo "$images has no image (build.sh, host/build-userdata.sh)" >&2; exit 1; }
     rm -rf "$work/boot" "$work/x" "$work/disk.img" "$work/root" "$work/android"
     [ -z "${T70_QEMU_SUPER:-}" ] || { [ -f "$T70_QEMU_SUPER" ] && : > "$work/android"; } ||
         { echo "T70_QEMU_SUPER: no $T70_QEMU_SUPER" >&2; exit 1; }
@@ -229,7 +230,7 @@ print(" ".join(args[i + 1] for i, a in enumerate(args) if a in ("--cmdline", "--
         1f8b*) gzip -dc "$work/boot/boot/kernel" > "$work/Image" ;;
         *) cp "$work/boot/boot/kernel" "$work/Image" ;;
     esac
-    T70_QEMU_SUPER="${T70_QEMU_SUPER:-}" T70_ROOTFS_SIZE="$(stat -c %s "$images/out/rootfs.img")" python3 - "$work" <<'PY'
+    T70_QEMU_SUPER="${T70_QEMU_SUPER:-}" T70_ROOTFS_SIZE="$(stat -c %s "$images/rootfs.img")" python3 - "$work" <<'PY'
 import binascii, os, struct, sys, uuid
 from pathlib import Path
 work = Path(sys.argv[1])
@@ -284,10 +285,10 @@ with open(work / "disk.img", "wb") as f:
     f.write(table + header(total - 1, 1, total - 33))
 (work / "layout").write_text("".join(f"{n} {a} {b}\n" for n, a, b in layout))
 PY
-    simg2img "$images/out/userdata.img" "$work/x/userdata.raw"
+    simg2img "$images/userdata.img" "$work/x/userdata.raw"
     while read -r name first last; do
         case "$name" in
-            system_a) dd if="$images/out/rootfs.img" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;
+            system_a) dd if="$images/rootfs.img" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;
             userdata) dd if="$work/x/userdata.raw" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;
             metadata) mke2fs -q -t ext4 -F -E offset=$((first * 512)) "$work/disk.img" $(( (last - first + 1) / 2 ))k ;;
             super) dd if="$T70_QEMU_SUPER" of="$work/disk.img" bs=1M seek=$((first / 2048)) conv=notrunc,sparse status=none ;;

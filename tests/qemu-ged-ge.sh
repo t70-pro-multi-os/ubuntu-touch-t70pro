@@ -10,8 +10,8 @@
 #
 # prepare packs an initramfs with busybox, tests/ged-ge/ged_ge_test.c (built
 # with the kernel tree's ged_bridge_id.h; T70_KDM names the tree, default
-# kleaf/kernel_device_modules-6.12 next to the dist) and, from the dist
-# (default kleaf/out/mgk_64_k612/dist), ged_ge.ko, ged.ko and the modules
+# kernel_device_modules-6.12 of the dist's Kleaf workspace) and, from the
+# dist (default T70_KLEAF_DIST, host/paths.sh), ged_ge.ko, ged.ko and the modules
 # ged.ko needs, in their load order. run boots it three times:
 # - ged_ge alone, after system_heap only: the test's checks of /proc/ged pass
 #   (the gralloc_extra commands as MediaTek's user space sends them, the
@@ -23,12 +23,13 @@
 # its module is loaded all the same, which is what the refusal is about.
 set -euo pipefail
 port="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$port/host/paths.sh"
 cmd="${1:?prepare or run}"
 work="$(realpath -m "${2:?work directory}")"
 
 prepare() {
     local dist kdm root m
-    dist="$(realpath "${1:-$port/kleaf/out/mgk_64_k612/dist}")"
+    dist="$(realpath "${1:-$T70_KLEAF_DIST}")"
     kdm="${T70_KDM:-$(dirname "$(dirname "$(dirname "$dist")")")/kernel_device_modules-6.12}"
     for m in Image ged.ko ged_ge.ko system_heap.ko; do
         [ -f "$dist/$m" ] || { echo "no $dist/$m" >&2; exit 1; }

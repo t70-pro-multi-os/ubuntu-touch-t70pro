@@ -204,10 +204,11 @@
 # Every source is pinned to a commit: the public ones below, the private
 # ones in host/private-sources.sh, which also says how their mirror on this
 # machine is filled. The chroot (debootstrap, ports mirror)
-# is kept under ~/.cache/t70pro and brought up to date on each run; build
+# is kept in T70_DEBS_CHROOT (host/paths.sh) and brought up to date on each run; build
 # dependencies are installed with mk-build-deps and removed afterwards.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$here/host/paths.sh"
 repo="$(realpath -m "${1:?repository directory}")"; shift
 packages=("$@")
 [ ${#packages[@]} -gt 0 ] || packages=(repowerd libhybris mir1 mir maliit-framework qtmir media-hub qtvideo-node gst-plugins-good1.0 flatpak plymouth secure-video-blit lomiri-app-launch lomiri-ui-toolkit lomiri lomiri-notifications ubuntu-touch-korean widevine-arm64 hybris-vulkan mesa-vulkan-panvk-v9 mesa-gl-v9 lomiri-telephony-service pulseaudio-modules-droid ayatana-indicator-sound ayatana-indicator-bluetooth libertine lomiri-keyboard lomiri-keyboard-dict-ko lomiri-system-settings lomiri-system-settings-phone lomiri-system-settings-cellular lomiri-system-settings-extras lomiri-url-dispatcher lomiri-indicator-network lomiri-indicator-location lomiri-system-compositor mir-android2-platform lomiri-schemas lxc-android-config ofono-apndb-plugin waydroid waydroid-sensors lomiri-appimage filemanager openstore)
@@ -222,7 +223,7 @@ for p in "${packages[@]}"; do
     fi
 done
 
-chroot="${T70_DEBS_CHROOT:-$HOME/.cache/t70pro/debs-chroot}"
+chroot="$T70_DEBS_CHROOT"
 mirror=http://ports.ubuntu.com/ubuntu-ports
 suite=resolute
 ubports_repo=http://repo.ubports.com/

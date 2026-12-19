@@ -6,11 +6,13 @@
 # (RUSTC_VERSION in the kernel's build.config.constants), with rust-src, and
 # bindgen 0.69.5 built from crates.io. host/build-kleaf.sh hands it to the
 # Kleaf workspace's prebuilts.
-#   host/prepare-kernel-rust.sh [prefix]     (default ~/.cache/t70pro/rust-1.82.0)
+#   host/prepare-kernel-rust.sh [prefix]     (default T70_TOOLCHAINS/rust-1.82.0)
 set -euo pipefail
+here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$here/host/paths.sh"
 version=1.82.0
 bindgen=0.69.5
-prefix="${1:-$HOME/.cache/t70pro/rust-$version}"
+prefix="${1:-$T70_TOOLCHAINS/rust-$version}"
 [[ -x "$prefix/bin/rustc" && -x "$prefix/bin/bindgen" ]] && { echo "$prefix"; exit 0; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

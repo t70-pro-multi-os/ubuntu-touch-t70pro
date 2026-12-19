@@ -10,7 +10,7 @@
 #   tests/qemu-recovery.sh run <work> <system image>    qemu-system-aarch64, fastboot
 #   tests/qemu-recovery.sh check <work> <raw super>     Linux: lpdump, lpunpack, debugfs, sudo
 #
-# prepare takes the boot images of out/device_t70pro.tar.xz and lays out
+# prepare takes the boot images of T70_OUT/device_t70pro.tar.xz and lays out
 # what LK hands the kernel for a recovery boot: vendor_boot's ramdisk
 # fragments (the first stage modules, then the recovery one, which LK
 # adds only for recovery), init_boot's Halium initrd, and bootconfig without
@@ -40,15 +40,16 @@
 set -euo pipefail
 
 port="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$port/host/paths.sh"
 cmd="${1:?prepare, run or check}"
 work="$(realpath -m "${2:?work directory}")"
-mkbootimg_tools="$port/workdir/downloads/android_system_tools_mkbootimg"
+mkbootimg_tools="$T70_DEVICE_WORK/workdir/downloads/android_system_tools_mkbootimg"
 blacklist=scp,btif_drv,mtk_lpm_plat_v1_legacy,mtk_lpm_dbg_mt6789_legacy
 fastboot_port=5554
 host_port="${T70_QEMU_PORT:-$fastboot_port}"
 
 prepare() {
-    local super tar="$port/out/device_t70pro.tar.xz" modules name first last
+    local super tar="$T70_OUT/device_t70pro.tar.xz" modules name first last
     super="$(realpath "$1")"
     rm -rf "$work"
     mkdir -p "$work/boot" "$work/x" "$work/hook/qemu"

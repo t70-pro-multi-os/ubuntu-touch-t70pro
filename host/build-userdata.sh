@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# out/userdata.img: an empty ext4 file system for the T70's userdata
+# userdata.img in T70_OUT: an empty ext4 file system for the T70's userdata
 # partition (sparse), with the encrypt feature:
 #   host/build-userdata.sh
 #
@@ -15,7 +15,8 @@
 # them its resize2fs leaves the file system at this size.
 set -euo pipefail
 here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-out="$here/out"
+. "$here/host/paths.sh"
+out="$T70_OUT"
 size=2G
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

@@ -5,8 +5,9 @@ deviceinfo_arch="aarch64"
 
 # The kernel (GKI android16-6.12-2025-08_r1 with the T70 patches and
 # configuration), all its modules and the device tree, built from source with
-# Kleaf by host/build-kleaf.sh (build.sh takes T70_KLEAF_DIST instead).
-deviceinfo_kernel_prebuilt_dir="kleaf/out/mgk_64_k612/dist"
+# Kleaf by host/build-kleaf.sh, outside this checkout: ./build.sh hands its
+# dist dir (T70_KLEAF_DIST, host/paths.sh) to the build tools as
+# KERNEL_PREBUILT_DIR, which stands for deviceinfo_kernel_prebuilt_dir.
 # As stock boot.img
 deviceinfo_kernel_image_name="Image.lz4"
 # The modules the rootfs gets, and the vendor ramdisk its own from: the

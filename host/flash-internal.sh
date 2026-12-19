@@ -26,11 +26,16 @@
 # the other logical partitions and the firmware partitions (preloader, lk,
 # tee, modem, nvram and the rest) are not touched.
 #
-# out/ needs boot.img, init_boot.img, vendor_boot.img, dtbo.img (./build.sh,
-# from out/device_t70pro.tar.xz), vbmeta.img, userdata.img and system.img
+# The out directory (default T70_OUT, host/paths.sh; on the Mac that hosts
+# the build machine, name the machine's, e.g.
+# /Users/<you>/OrbStack/builder/home/builder/out/t70pro-ut) needs boot.img,
+# init_boot.img, vendor_boot.img, dtbo.img (./build.sh, from
+# device_t70pro.tar.xz), vbmeta.img, userdata.img and system.img
 # (host/build-system-image.sh).
 set -euo pipefail
-out="out"
+here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$here/host/paths.sh"
+out="$T70_OUT"
 wipe=
 system_only=
 update=

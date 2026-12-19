@@ -3,7 +3,8 @@
 # module.  Output: build/compare.txt, build/{stock,rebuilt}.dis
 set -euo pipefail
 cd "$(dirname "$0")"
-B=~/.cache/t70pro/clang-r536225/bin
+. ../../host/paths.sh
+B=$T70_TOOLCHAINS/clang-r536225/bin
 K=build/panel-along_cyx_cv101wu_lh1038b.ko
 S=stock/panel-along_cyx_cv101wu_lh1038b.ko
 # CRCs of the mtk_panel_ext exports, taken from the stock module's

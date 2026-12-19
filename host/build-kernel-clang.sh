@@ -6,17 +6,19 @@
 # exists. The kernel tree asks for this revision (CLANG_VERSION in
 # build.config.constants); host/build-kleaf.sh hands it to the Kleaf
 # workspace's prebuilts, and the patched source (lld) with it.
-#   host/build-kernel-clang.sh [prefix]     (default ~/.cache/t70pro/clang-r536225)
+#   host/build-kernel-clang.sh [prefix]     (default T70_TOOLCHAINS/clang-r536225)
 # Sources: llvm-project fc57f88f0074 and the patches toolchain/llvm_android
 # 43ef7af1325b selects for r536225 (PATCHES.json: platform android, version
 # range), applied in order as external/toolchain-utils' patch_manager does.
 set -euo pipefail
+here="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+. "$here/host/paths.sh"
 llvm_rev=fc57f88f007497a4ead0ec8607ac66e1847b02d6
 android_rev=43ef7af1325b43e13d926d74a89741d4ace5fcf8
 svn=536225
-prefix="${1:-$HOME/.cache/t70pro/clang-r$svn}"
+prefix="${1:-$T70_TOOLCHAINS/clang-r$svn}"
 [[ -x "$prefix/bin/clang" ]] && { echo "$prefix"; exit 0; }
-work="${T70_CLANG_WORK:-$HOME/.cache/t70pro/clang-build}"
+work="${T70_CLANG_WORK:-$T70_TOOLCHAINS/clang-build}"
 mkdir -p "$work"
 cd "$work"
 if [[ ! -d llvm_android/.git ]]; then
