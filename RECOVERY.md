@@ -196,6 +196,19 @@ Waydroid on the tablet: copy the channel to /home/phablet/waydroid-ota, then
 `sudo waydroid init -f -c file:///home/phablet/waydroid-ota/system -v file:///home/phablet/waydroid-ota/vendor -s GAPPS`
 (without `-s GAPPS` for the vanilla build).
 
+### Widevine L1 recovery releases
+
+Build the Ubuntu Touch rootfs with `host/build-rootfs.sh` and the device
+tarball and UBports recovery with `build.sh`. Use the pinned Halium GSI and
+the adaptation tools' `prepare-fake-ota.sh` and
+`system-image-from-ota.sh` to produce the installable images. Keep the
+component tarballs, OTA command file and checksums with the full images
+so the delivery can be installed from the port's supported initial state.
+
+Build and publish the matching Waydroid images through the port's Waydroid
+OTA tooling. Test a fresh Waydroid initialization, official Widevine
+provisioning and protected playback on the physical panel.
+
 Firefox DRM video (Widevine L3): `widevine-arm64 install` on the tablet
 (package in the image); it fetches the module from Google and checks it.
 

@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Read the protected plane state and the Waydroid window submission errors.
+set -eu
+
+printf 'Boot: %s at %s\n' "$(cat /proc/sys/kernel/random/boot_id)" "$(date -Is)"
+printf 'Graphics: %s\n' "$(/usr/libexec/t70pro/gfx-mode)"
+for state in /sys/kernel/debug/dri/[0-9]*/state; do
+    [ -r "$state" ] || continue
+    awk '
+        /^(plane|crtc)\[/ { section = $0 }
+        /^[[:space:]]*(secure-mode=|secure-imports:|secure-switches:|secure-frames:|secure-fb=1|layer-secure=1)/ {
+            if (section != previous) {
+                print FILENAME, section
+                previous = section
+            }
+            print
+        }
+    ' "$state"
+done
+printf '\nLomiri display events in the last five minutes\n'
+timeout 8 journalctl -b -q --no-pager -o short-iso _COMM=lomiri --since '5 minutes ago' \
+    | grep -iE 'viewport.*out_of_buffer|The host cannot show passed-through client buffers|A client buffer .*is not shown on the plane below|Protected buffer converter|Failed to import a client.s dma-buf on the display device|blit.*(timed out|failed)' \
+    | tail -24
+
+if [ "$(id -u)" -ne 0 ]; then
+    printf '\nUse sudo to include the Waydroid window submission events.\n'
+    exit 0
+fi
+state=$(timeout 5 lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH 2>/dev/null || true)
+if [ "$state" != RUNNING ]; then
+    [ -n "$state" ] || state=unavailable
+    printf '\nWaydroid container state: %s\n' "$state"
+    exit 0
+fi
+printf '\nRecent Waydroid window submission events\n'
+timeout 10 lxc-attach -P /var/lib/waydroid/lxc -n waydroid --clear-env -- \
+    /system/bin/logcat -d -t 8000 -v threadtime -b main -b system \
+    | grep -E 'hwcomposer skipped (a protected attachment|frame with acquire fence)|release fences: no sw_sync timeline|refusing a buffer with unknown protection usage|Failed to get wayland buffer|gralloc buffer .*exporter .mtk_(svp|prot)_' \
+    | tail -32
