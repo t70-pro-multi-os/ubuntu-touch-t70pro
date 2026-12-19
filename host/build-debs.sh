@@ -458,7 +458,7 @@ fetch_subdir() {
 # its system compositor services use the server's internal headers
 # (libmirserver-internal-dev, which needs this Mir's libmirserver exactly).
 install_mir2_dev() {
-    [ -d "$work/mir-packaging" ] ||
+    [ "$(git -C "$work/mir-packaging" rev-parse HEAD 2>/dev/null)" = "$mir_packaging_rev" ] ||
         fetch mir2-packaging "$mir_packaging_url" "$mir_packaging_rev" "$work/mir-packaging"
     local v p d a f c found=()
     v=$(dpkg-parsechangelog -l "$work/mir-packaging/debian/changelog" -S Version)
@@ -496,7 +496,7 @@ use_lut_fork() {
     installed=$(in_chroot dpkg-query -W -f '${Package} ${source:Package} ${db:Status-Status}\n' |
         awk '$2 == "lomiri-ui-toolkit" && $3 == "installed" {print $1}')
     [ -n "$installed" ] || return 0
-    [ -d "$work/lomiri-ui-toolkit" ] ||
+    [ "$(git -C "$work/lomiri-ui-toolkit" rev-parse HEAD 2>/dev/null)" = "$lut_rev" ] ||
         fetch t70pro-lomiri-ui-toolkit "$lut_url" "$lut_rev" "$work/lomiri-ui-toolkit"
     v=$(dpkg-parsechangelog -l "$work/lomiri-ui-toolkit/debian/changelog" -S Version)
     for p in $installed; do
@@ -518,6 +518,46 @@ use_lut_fork() {
     echo "use_lut_fork: $1 builds against lomiri-ui-toolkit $v ($(echo $installed | wc -w) packages)"
 }
 
+# use_qtmir_fork <source being built>: this port's qtmir in place of the
+# archive's, for those of its packages the build dependencies installed
+# (lomiri: libqt5mir2server-dev and what it pulls in), and this Mir 2
+# (install_mir2_dev) with it: the port's qtmir uses symbols only this Mir has,
+# so what links against it links against this Mir as well. The rootfs has the
+# port's builds of both, and qtmir's packages declare "this version or later"
+# to their users (dh_makeshlibs -V), so a package built while the archive is
+# ahead of qtmir_rev depends on a qtmir the rootfs does not have. As
+# use_lut_fork, from this run or from an earlier run's repository.
+use_qtmir_fork() {
+    [ "$1" != qtmir ] || return 0
+    local installed v p d a f found=()
+    installed=$(in_chroot dpkg-query -W -f '${Package} ${source:Package} ${db:Status-Status}\n' |
+        awk '$2 == "qtmir" && $3 == "installed" {print $1}')
+    [ -n "$installed" ] || return 0
+    [ "$(git -C "$work/qtmir" rev-parse HEAD 2>/dev/null)" = "$qtmir_rev" ] ||
+        fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
+    v=$(dpkg-parsechangelog -l "$work/qtmir/debian/changelog" -S Version)
+    for p in $installed; do
+        f=""
+        for d in "$work" "$repo"; do
+            for a in arm64 all; do
+                [ -f "$d/${p}_${v}_$a.deb" ] && { f="$d/${p}_${v}_$a.deb"; break 2; }
+            done
+        done
+        [ -n "$f" ] || { echo "use_qtmir_fork: no ${p} ${v}; build qtmir first" >&2; exit 1; }
+        found+=("$f")
+    done
+    install_mir2_dev
+    rm -rf "$work/qtmir-debs"; mkdir -p "$work/qtmir-debs"
+    cp "${found[@]}" "$work/qtmir-debs/"
+    in_chroot sh -ec "cd /build/qtmir-debs && apt-get install -y -q --no-install-recommends --allow-downgrades ./*.deb"
+    # Still build dependencies: they go when the build's are removed. This
+    # Mir's packages stay, as when qtmir is built.
+    # shellcheck disable=SC2086
+    in_chroot apt-mark auto $installed > /dev/null
+    echo "use_qtmir_fork: $1 builds against qtmir $v ($(echo $installed | wc -w) packages)" \
+        "and Mir $(dpkg-parsechangelog -l "$work/mir-packaging/debian/changelog" -S Version)"
+}
+
 # build <source tree in the chroot under /build> [DEB_BUILD_OPTIONS] [DEB_BUILD_PROFILES]
 build() {
     local src="$1" options="${2:-}" profiles="${3:-}"
@@ -525,6 +565,7 @@ build() {
         export DEB_BUILD_PROFILES='$profiles'
         mk-build-deps -i -r -t 'apt-get -y -q --no-install-recommends' debian/control"
     use_lut_fork "$src"
+    use_qtmir_fork "$src"
     in_chroot sh -ec "cd /build/$src
         export DEB_BUILD_PROFILES='$profiles'
         DEB_BUILD_OPTIONS='$options' dpkg-buildpackage -b -uc -us -j\$(nproc)
