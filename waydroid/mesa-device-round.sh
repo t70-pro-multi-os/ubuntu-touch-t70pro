@@ -68,6 +68,14 @@ log "host"
     dpkg-query -W -f '${Package} ${Version}\n' waydroid 'libmirserver*' 'qtmir-*' libgl1-mesa-dri 2>&1
     grep -E "^(vendor_type|graphics|images_path|system_datetime|vendor_datetime|vendor_mesa_datetime)" "$cfg"
     ls -l /var/lib/waydroid/images /var/lib/waydroid/images/mesa 2>&1
+    # What auto goes by between mesa and mesa-gbm: whether the host Android's
+    # MediaTek allocator runs, which without kbase needs ged_ge for /proc/ged.
+    echo "-- GPU modules and /proc/ged"
+    lsmod | grep -E '^(ged|ged_ge|panfrost|mali_kbase) '
+    ls -ld /proc/ged 2>&1
+    echo "-- the host Android's allocator"
+    lxc-attach -n android -- /system/bin/getprop 2>&1 | grep -iE 'init\.svc\.[^]]*(allocator|gralloc|ged)'
+    lxc-attach -n android -- /system/bin/ps -A 2>&1 | grep -iE 'allocator|gralloc|gpud|ged'
 } > "$top/host.txt" 2>&1
 if [ -e /dev/mali0 ]; then
     log "kbase is loaded (/dev/mali0): this round is for a start with panfrost; nothing done"
@@ -121,6 +129,11 @@ round() {
     grep -iE "allocator|gralloc|ged|mali|c2|codec" "$out/host-android-logcat.txt" | tail -300 > "$out/summary-host-android.txt"
     journalctl -b --no-pager -t lomiri > "$out/journal-lomiri.txt" 2>&1
     dmesg | tail -300 > "$out/dmesg.txt"
+    # Ended connections: the hwcomposer logs why (a protocol error and its
+    # object, or the socket's error); Lomiri logs the client it dropped and
+    # the buffers it skipped because an import found no memory.
+    grep -E "connection ended" "$out/logcat.txt" > "$out/summary-connection-ends.txt"
+    log "$mode: composer connections ended: $(wc -l < "$out/summary-connection-ends.txt"), clients Lomiri dropped: $(grep -c 'error in client communication' "$out/journal-lomiri.txt"), imports Lomiri skipped: $(grep -c 'a buffer did not import' "$out/journal-lomiri.txt")"
     # Booted, and no buffer the hwcomposer could not hand to Lomiri (a
     # modifier Lomiri's Mesa does not take leaves the windows empty)
     refused=$(grep -cE "gralloc buffer (is not a format the compositor takes|has no dma-buf description)" "$out/logcat.txt")
