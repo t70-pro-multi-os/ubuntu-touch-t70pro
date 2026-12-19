@@ -260,7 +260,7 @@ padroid_packaging_rev=9377c5dcbd9b53912c944e5149eb25b0db382b9e
 padroid_url=https://github.com/mer-hybris/pulseaudio-modules-droid.git
 padroid_rev=2bffd33f7927809e0444cccd50a455a0a34b3195
 sound_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging.git
-sound_indicator_packaging_rev=25d74fcd3b72d8aca59dcb54399df32f4cf4799f
+sound_indicator_packaging_rev=ddddc4d26ec537aa7ae82a690dda7cc7785d87c1
 sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound.git
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
 bt_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicator-bluetooth-packaging.git
@@ -364,7 +364,7 @@ mir1_packaging_rev=97201f1875bd2558c344ead1cdee1ce8a10cc2e2
 maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
 maliit_rev=386872f00fdce16a691c49503e8402497f03785f
 lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
-lal_rev=d6f5294b71aa065d64686b8e39f3f6f5e999c3b8
+lal_rev=c83c86a897bac885169de0b62cd8749e199d7995
 filemanager_url=https://github.com/t70-pro-multi-os/lomiri-filemanager-app.git
 filemanager_rev=f228b70182241bc667911c0c68f59b2e13443cb3
 filemanager_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qtbase5-dev,
@@ -672,11 +672,10 @@ for p in "${packages[@]}"; do
             build maliit-framework nocheck ;;
         lomiri-app-launch)
             fetch lomiri-app-launch "$lal_url" "$lal_rev" "$work/lomiri-app-launch"
-            git -C "$work/lomiri-app-launch" apply "$here"/patches/lomiri-app-launch/*.patch
             # nocheck: upstream (3981d49) does not pass helper-test,
             # liblal-cpp-test, list-apps and desktop-hook-test in a 26.04
-            # chroot, with or without the patch (click manifests, app lists);
-            # the patch has a PID test of its own.
+            # chroot, with or without the T70 hasPid change (click manifests,
+            # app lists); that change has a PID test of its own.
             build lomiri-app-launch nocheck ;;
         qtmir)
             fetch qtmir "$qtmir_url" "$qtmir_rev" "$work/qtmir"
@@ -848,10 +847,6 @@ for p in "${packages[@]}"; do
             # tarball UBports packages): the packaging's replaces it.
             rm -rf "$work/ayatana-indicator-sound/debian"
             cp -a "$work/sound-indicator-packaging/debian" "$work/ayatana-indicator-sound/"
-            git -C "$work/ayatana-indicator-sound" apply "$here/patches/ayatana-indicator-sound/changelog.patch"
-            sound_patch=2007-remember-media-volume-by-output.patch
-            cp "$here/patches/ayatana-indicator-sound/$sound_patch" "$work/ayatana-indicator-sound/debian/patches/"
-            printf '%s\n' "$sound_patch" >> "$work/ayatana-indicator-sound/debian/patches/series"
             (cd "$work/ayatana-indicator-sound" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build ayatana-indicator-sound ;;
         ayatana-indicator-bluetooth)
