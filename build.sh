@@ -78,6 +78,11 @@ mkdir -p "$here/overlay/system/usr/libexec/t70pro"
 "$umh_cc" -O2 -Wall -Wextra -Werror -static -o "$here/overlay/system/usr/libexec/t70pro/usermode-helper" \
     "$here/tools/usermode-helper/usermode-helper.c"
 
+# Waydroid's T70 files: the hwcomposer and the Mesa vendor image paired with
+# the Waydroid system image, Waydroid build outputs pinned by
+# waydroid/t70pro-extra.sha256. The build stops when they are missing.
+"$here/waydroid/stage-t70pro-extra.sh" "$here/overlay/system"
+
 # The UBports recovery built on Halium 16 (bootable/recovery from the
 # halium-16.0 port of halium_bootable_recovery, target recoveryramdisk of
 # halium_arm64), in place of the Halium 14 one the build tools download.

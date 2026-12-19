@@ -145,6 +145,21 @@ It syncs Waydroid's projects into the Halium tree, builds, and restores the
 tree for the Halium build afterwards. For release channels, see the
 [Waydroid signing and export steps](waydroid/WIDEVINE.md).
 
+The device tarball carries two Waydroid build outputs, and `./build.sh`
+stops unless `~/out/waydroid-t70pro-extra` (or `T70_WAYDROID_EXTRA`) holds
+the ones `waydroid/t70pro-extra.sha256` pins:
+
+- `hwcomposer.waydroid.so`: the T70 hwcomposer, hardware/waydroid's with the
+  hwcomposer patches waydroid/build-images.sh applies. It carries the
+  `ro.waydroid.protected_display_ready` marker patches/waydroid 0034 reads.
+- `mesa/vendor.img`: the `vendor-mesa.img` from waydroid/build-images.sh for
+  the Waydroid system image on the tablet. Its `ro.vendor.build.date.utc`
+  must equal `T70_MESA_VENDOR_DATETIME` in patches/waydroid 0033.
+
+When you rebuild them, change the checksums and that constant in the same
+commit. Without the two files, Waydroid mounts the older Mesa vendor image in
+/var/lib/waydroid/images/mesa and Android's surfaceflinger aborts at start.
+
 ### Keys
 
 The T70 build has no long-lived keys to keep: host/build-vbmeta.sh makes a new
