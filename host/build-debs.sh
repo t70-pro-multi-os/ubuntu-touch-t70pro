@@ -69,10 +69,15 @@
 #                  devices trusted, the paired devices with one-tap connect
 #                  and battery level in the phone menu, the last audio
 #                  device connected when Bluetooth turns on, Korean prompts
-#   libertine      lexia/t70pro-libertine: upstream with chroot containers
-#                  extracting the Ubuntu base tarball as before Python 3.14,
-#                  whose default 'data' filter refuses its absolute symlinks
-#                  and with container apps drawn at Mir's x11-scale
+#   libertine      t70-pro-multi-os/libertine t70pro: upstream with chroot
+#                  containers extracting the Ubuntu base tarball as before
+#                  Python 3.14, whose default 'data' filter refuses its
+#                  absolute symlinks; container apps drawn at Mir's
+#                  x11-scale; the container registry written atomically and
+#                  created containers kept registered; Resolute chroots
+#                  bootstrapped with a usable locale and without the GTK2
+#                  input plug-in; and the host's hardware Mesa bound into
+#                  chroot apps
 #   lomiri-keyboard
 #                  lexia/t70pro-lomiri-keyboard: upstream at the archive's
 #                  commit, reading a language's prediction database from a
@@ -250,7 +255,7 @@ bt_indicator_packaging_rev=1322af123ed7b947c1e673926f2ed8e16595b8c5
 bt_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-bluetooth.git
 bt_indicator_rev=a4c9d40d00c2d4821210651a105d7d4a4b814c06
 libertine_url=https://github.com/t70-pro-multi-os/libertine.git
-libertine_rev=e1e7861f3dfff6e07c5937c75a928c11aaedd9f6
+libertine_rev=3b355d80097009f3079a5a9fccf6c50d89df3fa3
 keyboard_url=https://github.com/t70-pro-multi-os/lomiri-keyboard.git
 keyboard_rev=933b05ef357a94312ef0075577dd49b2409b6b2c
 settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
@@ -282,7 +287,7 @@ lomiri_rev=59e2bb04368832a1fac08d6f4aca0b1c23a9cb11
 lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=c84034aee0865787e165a084cc25d107539f772b
 qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
-qtmir_rev=27f745d3a36de00ed25e48cead6fa695d1c1002c
+qtmir_rev=13e6c639d24b3ec114ac7084312f6640571b7075
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
@@ -320,11 +325,23 @@ apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
 # windows) drawn into RGBA textures (4004), and for graphics mode K
 # protected dma-bufs, client buffers on the display's planes with
 # atomic-kms and the protected buffer converter hook (4006-4015), and the
-# compositor timing switches (6001-6003, off unless set).
+# compositor timing switches (6001-6003, off unless set). Also: clipboard
+# observers hear a send request (2013), keys the shell hands to a surface
+# reach its client (3004), touchscreen positions follow the output scale
+# (3005), a buffer import that fails for want of memory skips its frame
+# (4016), buffer transforms undone when drawn (4017), errors that end a
+# client logged (4018), the gbm-kms first framebuffer covers the mode
+# (4019), the latest surface state applied (4020), and for protected
+# buffers on atomic-kms: fence status checked before scanout (4021), the
+# active framebuffer kept when every commit fails (4022), discarded
+# conversions kept until their fence completes (4023), the converter loaded
+# before the first frame (4024); and input devices the console released
+# acquired again when udev adds them (4025). This is +t70pro16+l1.4, the
+# Mir the T70 Pro runs.
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
 mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
-mir_packaging_rev=9b0b636dbc10716b259455c35fe9157fc17b0db6
+mir_packaging_rev=ca8e3c58a1fcc91cafe06ce13cca8c77d3056f49
 # Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
 # with the mir1 packaging fork.
 mir1_url=https://github.com/canonical/mir.git
@@ -593,11 +610,6 @@ for p in "${packages[@]}"; do
             # Upstream's own debian/ is replaced by UBports' packaging.
             rm -rf "$work/mir/debian"
             cp -a "$work/mir-packaging/debian" "$work/mir/"
-            git -C "$work/mir" apply "$here/patches/mir/changelog.patch"
-            for mir_patch in "$here"/patches/mir/40*.patch; do
-                cp "$mir_patch" "$work/mir/debian/patches/"
-                printf '%s\n' "${mir_patch##*/}" >> "$work/mir/debian/patches/series"
-            done
             (cd "$work/mir" && QUILT_PATCHES=debian/patches quilt push -a -q)
             build mir nocheck ;;
         maliit-framework)
@@ -836,7 +848,6 @@ CHANGELOG
             build ayatana-indicator-bluetooth ;;
         libertine)
             fetch t70pro-libertine "$libertine_url" "$libertine_rev" "$work/libertine"
-            git -C "$work/libertine" apply "$here"/patches/libertine/*.patch
             # nocheck: upstream's test_libertine_container_manager does not
             # pass on 26.04 (Python 3.14), with or without the patch.
             build libertine nocheck ;;
