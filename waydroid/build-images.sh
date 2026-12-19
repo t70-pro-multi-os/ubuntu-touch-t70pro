@@ -2,7 +2,7 @@
 # Waydroid images for an Android 16 (HALIUM_16) host, from the Halium 16 tree
 # (LineageOS 23.2): Waydroid's own lineage-23.2 manifests and patches at
 # android_vendor_waydroid 3258696f1c06ad9d304220ad977f6f4331d65cfa, the Halium patches taken off for the build.
-#   waydroid/build-images.sh sync|prepare|build|restore
+#   waydroid/build-images.sh sync|prepare|build|images|m|restore
 #   waydroid/build-images.sh prepare       apply the patches before an m build
 #   waydroid/build-images.sh images        after build: the images again, in
 #                                          the tree as it is (a change made
@@ -29,6 +29,9 @@
 # Patches this applies on top of Waydroid's (waydroid/patches):
 #   system-core-0020-ashmem-memfd-eperm.patch
 #                  Waydroid's system/core 0020 rebased on the Halium tree
+#   frameworks-base-waydroid-hide-app-handle.patch
+#                  WM Shell decorates freeform tasks only: their captions stay,
+#                  and no app handle is drawn over fullscreen and split tasks
 #   system-core-waydroid-ueventd-game-controllers.patch
 #                  game controllers (gamepads, joysticks, wheels; USB, host
 #                  Bluetooth or Android's own Bluetooth) reach Android: ueventd
@@ -116,6 +119,12 @@
 #                  back through an imported handle; the EGL readback handed
 #                  MediaTek's gralloc5 mapper an unimported handle and the
 #                  hwcomposer died in getMetadata whenever a pointer showed
+#   hardware-interfaces-hwc2on1-surface-damage.patch and
+#   hardware-waydroid-hwcomposer-cursor-readback-on-change.patch
+#                  hwc2on1adapter passes each layer's surface damage on to
+#                  HWC 1.5, and the hwcomposer reads the pointer's SHM buffer
+#                  back only when its frame changed, instead of at every
+#                  composition while a pointer shows
 #   hardware-waydroid-hwcomposer-protected-overlay.patch
 #                  with persist.waydroid.protected_overlay=true (default
 #                  false): protected layers (a secure decoder's output,
@@ -150,6 +159,98 @@
 #                  use the host capability for the protected-overlay default
 #   hardware-waydroid-hwcomposer-validate-reported-p010.patch
 #                  require the same layout evidence for reported P010 FourCCs
+#   hardware-waydroid-hwcomposer-surfaceview-task-window.patch
+#                  an app's SurfaceView layers (a video, a camera preview, a
+#                  game's surface) go to its task's window in the per-app
+#                  window mode, by the package and activity in their names.
+#                  Without "TID:" in the name they reached no window there,
+#                  and as that mode claims every layer, nothing drew them
+#                  (waydroid/tests/hwcomposer-surfaceview-test.sh)
+#   hardware-waydroid-hwcomposer-input-region-per-frame.patch
+#                  each frame a window's input region is a new, empty region
+#                  that its layers add to; it was emptied with
+#                  wl_region.subtract, which Mir ignores, so there it kept
+#                  the rectangles of every frame
+#   hardware-waydroid-hwcomposer-keep-wl-buffers.patch
+#                  the wl_buffer cache outlives geometry changes (Android 16's
+#                  SurfaceFlinger flags most frames so, and every layer got a
+#                  new wl_buffer to import); a reused handle is caught by the
+#                  allocation's id, idle entries go, and
+#                  persist.waydroid.keep_wl_buffers=false brings back the old
+#                  clearing (waydroid/tests/hwcomposer-buffer-cache-test.sh)
+#   hardware-waydroid-hwcomposer-release-fences.patch
+#                  a layer composed by the host is released when the host
+#                  says so (wl_buffer.release), or after
+#                  persist.waydroid.release_timeout_ms, instead of at the
+#                  next frame: a host that samples the buffer when it
+#                  composes read a buffer a decoder was writing again
+#                  (waydroid/tests/hwcomposer-release-fence-test.sh)
+#   hardware-waydroid-hwcomposer-idle-wl-buffers-by-time.patch
+#                  a cached wl_buffer goes once no composition has used it
+#                  for two seconds, instead of after 300 compositions: the
+#                  host keeps each cached buffer imported, and so the memory
+#                  of a buffer Android freed, also while the screen is still
+#                  (waydroid/tests/hwcomposer-buffer-cache-test.sh)
+#   hardware-waydroid-hwcomposer-log-connection-end.patch
+#                  the log says why the host ended a connection: a protocol
+#                  error, with its code and the interface and id of the
+#                  object, or the socket's error
+#   hardware-waydroid-hwcomposer-release-per-attachment.patch
+#                  each wl_buffer.release signals one release fence point,
+#                  the oldest: Mir 2 releases a buffer attached again for its
+#                  earlier attachment while still showing it. The release
+#                  timeout starts when a composition no longer attaches the
+#                  buffer (waydroid/tests/hwcomposer-release-fence-test.sh)
+#   hardware-waydroid-hwcomposer-crop-per-transform.patch
+#                  a layer's crop goes to wp_viewport in the surface's
+#                  coordinates for every transform (it was only transposed,
+#                  which names other pixels for a crop off the buffer's
+#                  middle), and FLIP_H and FLIP_V get the buffer transform
+#                  of their own flip
+#                  (waydroid/tests/hwcomposer-crop-transform-test.sh)
+#   hardware-waydroid-hwcomposer-fractional-vsync-period.patch
+#                  the guest's vsync period from the host's refresh rate in
+#                  millihertz, not rounded down to whole hertz first
+#   hardware-waydroid-hwcomposer-close-touch-fifo-on-resize.patch
+#                  a display change closes the touch pipe's writer it
+#                  replaces (one descriptor leaked each time), and touch
+#                  writes wait for that reset
+#                  (waydroid/tests/touch-fifo-selftest.py)
+#   hardware-waydroid-hwcomposer-keep-protected-usage.patch
+#                  a buffer's protected usage stays marked whatever window
+#                  its layer goes to, and protected or unclassified buffers
+#                  are kept from the ordinary export and from CPU copies
+#   hardware-waydroid-hwcomposer-wait-before-submitting.patch and
+#   hardware-waydroid-hwcomposer-wait-for-task-scenes.patch
+#                  a layer's acquire fence is waited for before its buffer
+#                  is looked up, read back or attached, and a task scene is
+#                  committed only when every producer fence in it has
+#                  signalled; after a failed fence the surface or scene
+#                  shown before stays
+#   hardware-waydroid-hwcomposer-full-ui-fullscreen.patch
+#                  the full Android UI asks the host for fullscreen when the
+#                  host tools asked for it (waydroid.full_ui_fullscreen, set
+#                  by waydroid show-full-ui)
+#   hardware-waydroid-hwcomposer-single-app-fullscreen.patch
+#                  a single app's window asks the host for fullscreen while
+#                  its task is the selected package's (waydroid.active_apps)
+#                  and the display size is automatic
+#                  (waydroid/tests/full-ui-fullscreen-selftest.py)
+#   mesa-android-rgb-egl-import.patch
+#                  EGL imports clear RGB buffers with the default YUV hints
+#                  when the mapper leaves out chroma siting or dataspace
+#   mesa-android-egl-single-layer-layout.patch
+#                  EGL asks the mapper only for the format, modifier and
+#                  plane layout of a clear single-layer buffer, not for the
+#                  allocation size and layer count Vulkan's arrays need
+#   mesa-android-verify-gralloc-dmabuf-fds.patch
+#                  only the dma-bufs of a gralloc handle, matched to the
+#                  mapper's plane layout, reach EGL and Vulkan; a handle's
+#                  metadata descriptors do not
+#   mesa-android-validate-linear-yuv-planes.patch
+#                  a clear linear YUV420 EGL image is checked by the span
+#                  each plane is sampled over: some MediaTek YV12 buffers
+#                  report a chroma plane longer than the dma-buf
 #   vendor-extra-init-mesa-on-android-vendor-hosts.patch
 #                  waydroid-init takes a host for Halium only with the host's
 #                  vendor bound over /vendor_extra (the bare directory is in
@@ -161,6 +262,19 @@
 #                  (WAYDROID_MESA_GALLIUM_DRIVERS, WAYDROID_MESA_VULKAN_DRIVERS);
 #                  init exports PAN_I_WANT_A_BROKEN_VULKAN_DRIVER, which PanVK
 #                  asks for on Mali-G57 (Valhall with the job manager)
+#   device-waydroid-software-av1-limits.patch and
+#   device-waydroid-apply-software-av1-limits-in-order.patch
+#                  the ffmpeg store's software AV1 decoder offered up to
+#                  1280x1280 and 1280x720 at 30 frames a second: its list
+#                  gave 2048x2048 and no rate, so players took it for 1080p
+#                  AV1 over a host's hardware decoders for other formats.
+#                  The limits are read right after the ffmpeg store's list,
+#                  which declares the decoder they update
+#   device-waydroid-display-ignores-orientation-requests.patch
+#                  the display ignores an app's orientation request whatever
+#                  its size (vendor display_settings.xml): the host shell
+#                  decides its shape, and Android 16 ignores such requests by
+#                  itself only on a large screen
 #
 # Two vendor images (T70_WAYDROID_GRAPHICS, for build):
 #   host  system.img and vendor.img: the host's EGL, gralloc and
@@ -232,19 +346,23 @@ stash_host() {
 unstash_host() {
     repo forall -c 'if git stash list | grep -q t70-arm64-host; then git stash pop -q && echo "restored $REPO_PATH"; fi' || true
 }
-# A failed git am leaves a stopped sequence that repo sync cannot check out
-# on the next run. Clear only the sequence started by this invocation.
-apply_hwc_patch() {
-    local hwc=hardware/waydroid git_dir
-    git_dir=$(git -C "$hwc" rev-parse --absolute-git-dir) || return 1
+# am_patch <project> <patch>: git am, without leaving a stopped sequence. A
+# failed git am stays in the middle of the patch: repo sync then refuses to
+# check the project out, and the next git am there refuses to start. Only the
+# sequence this call started is ended; one that was already there stops the
+# build.
+am_patch() {
+    local project=$1 git_dir
+    git_dir=$(git -C "$project" rev-parse --absolute-git-dir) || return 1
     if [ -d "$git_dir/rebase-apply" ] || [ -d "$git_dir/rebase-merge" ]; then
-        echo 'hardware/waydroid already has a Git patch or rebase in progress' >&2
+        echo "$project already has a Git patch or rebase in progress" >&2
         return 1
     fi
-    git -C "$hwc" am -q "$1" && return 0
+    git -C "$project" am -q "$2" && return 0
     if [ -f "$git_dir/rebase-apply/applying" ]; then
-        git -C "$hwc" am --abort || true
+        git -C "$project" am --abort || true
     fi
+    echo "$project: $(basename "$2") does not apply" >&2
     return 1
 }
 # build_env <false|true>: the build's environment for one vendor image,
@@ -514,151 +632,151 @@ build|prepare)
     # is_memfd_fd() (b/498720726); the same change rebased onto it.
     p0020="Conflicts .*system/core/0020-ashmem-Fallback-to-old-method-for-checking-memfd-whe.patch"
     if grep -q "$p0020" "$state/waydroid16-patches.log"; then
-        git -C system/core am -q "$patches"/system-core-0020-ashmem-memfd-eperm.patch
+        am_patch system/core "$patches"/system-core-0020-ashmem-memfd-eperm.patch
         grep -v "$p0020" "$state/waydroid16-patches.log" > "$state/waydroid16-patches.log.new" && mv "$state/waydroid16-patches.log.new" "$state/waydroid16-patches.log"
         echo "system/core 0020: applied the rebased patch"
     fi
     # Keep freeform captions without adding a handle to other Waydroid tasks.
-    git -C frameworks/base am -q "$patches"/frameworks-base-waydroid-hide-app-handle.patch
+    am_patch frameworks/base "$patches"/frameworks-base-waydroid-hide-app-handle.patch
     # Game controllers: ueventd hands their event nodes to Android (Waydroid
     # drops every input device but a whitelist) and replays the ones already
     # connected, which cold boot cannot do on the container's read-only /sys.
-    git -C system/core am -q "$patches"/system-core-waydroid-ueventd-game-controllers.patch
+    am_patch system/core "$patches"/system-core-waydroid-ueventd-game-controllers.patch
     # Host nodes: ueventd leaves the nodes LXC binds in from the host alone
     # (hot plugs reach the container: /dev/bus/usb); USB MIDI ports replayed.
-    git -C system/core am -q "$patches"/system-core-waydroid-ueventd-host-nodes.patch
+    am_patch system/core "$patches"/system-core-waydroid-ueventd-host-nodes.patch
     # Cold boot without writing the kernel's uevent files (no add uevents
     # sent to the host's udev at every start).
-    git -C system/core am -q "$patches"/system-core-waydroid-ueventd-coldboot-read-only.patch
+    am_patch system/core "$patches"/system-core-waydroid-ueventd-coldboot-read-only.patch
     # apexd: its detached sysfs mount is switched to read-write before any of
     # its threads takes it. The cold boot above does not switch sysfs, so
     # apexd is the first to, and its threads would race for the mount (EROFS
     # for read_ahead_kb ends apexd-bootstrap).
-    git -C system/apex am -q "$patches"/system-apex-waydroid-sysfs-mount-once.patch
+    am_patch system/apex "$patches"/system-apex-waydroid-sysfs-mount-once.patch
     # Cronet's libc++ says glibc for every target; the host tools it builds
     # need musl on this arm64 host (Soong's ANDROID_HOST_MUSL).
-    git -C external/cronet am -q "$patches"/external-cronet-libcxx-musl-host.patch
+    am_patch external/cronet "$patches"/external-cronet-libcxx-musl-host.patch
     # fmt's format.h uses malloc and free without <cstdlib>, which clang 22's
     # libc++ no longer pulls in (tools/rootcanal does not build otherwise).
     # Upstream includes it.
     grep -q "<cstdlib>" external/fmtlib/include/fmt/format.h \
-        || git -C external/fmtlib am -q "$patches"/external-fmtlib-cstdlib.patch
+        || am_patch external/fmtlib "$patches"/external-fmtlib-cstdlib.patch
     # reference-ril sends an uninitialized AT command pointer for a request
     # its switch does not know; clang 22 makes that an error.
     grep -q "char\* atCommand = NULL;" hardware/ril/reference-ril/reference-ril.c \
-        || git -C hardware/ril am -q "$patches"/hardware-ril-reference-ril-uninit.patch
+        || am_patch hardware/ril "$patches"/hardware-ril-reference-ril-uninit.patch
     # Rotation: Waydroid takes its window as it stands for the natural
     # orientation, while the T70's camera HAL and sensors report against the
     # device's (portrait). The host session sets persist.waydroid.display_rotation
     # and sensor_rotation from Lomiri's shell angle (waydroid-packaging 0013);
     # cameraserver reports SENSOR_ORIENTATION and SensorService turns the motion
     # sensor axes against the window. Without those properties nothing changes.
-    git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-sensor-orientation.patch
-    git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-sensor-axes.patch
+    am_patch frameworks/av "$patches"/frameworks-av-waydroid-sensor-orientation.patch
+    am_patch frameworks/native "$patches"/frameworks-native-waydroid-sensor-axes.patch
     # Pen: the tablet pipe's tilt and hover distance ranges, which Waydroid's
     # EventHub left at 0..0 (no tilt, no distance for a pen in Android)
-    git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-tablet-axes.patch
-    git -C frameworks/native am -q "$patches"/frameworks-native-waydroid-protected-overlay-mode.patch
+    am_patch frameworks/native "$patches"/frameworks-native-waydroid-tablet-axes.patch
+    am_patch frameworks/native "$patches"/frameworks-native-waydroid-protected-overlay-mode.patch
     # Widevine: the host's HAL (TrustKernel TEE, the device's keybox) through
     # the host binder. Select the HAL default only with the protected path
     # enabled. vendor/extra is not reset by the sync above.
-    git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-widevine-l3.patch
+    am_patch frameworks/av "$patches"/frameworks-av-waydroid-widevine-l3.patch
     grep -q "IDrmFactory/widevine" vendor/extra/hostaidls.conf \
-        || git -C vendor/extra am -q "$patches"/vendor-extra-hostaidls-widevine.patch
+        || am_patch vendor/extra "$patches"/vendor-extra-hostaidls-widevine.patch
     # Location: a GNSS HAL fed with the host's fixes (waydroid-packaging 0020
     # runs the host side); Waydroid already declares the GPS feature.
     [ -d vendor/extra/gnss ] \
-        || git -C vendor/extra am -q "$patches"/vendor-extra-gnss-host-location.patch
+        || am_patch vendor/extra "$patches"/vendor-extra-gnss-host-location.patch
     # Bluetooth: Android's own stack on the host's controller, handed over
     # by waydroid-bt-broker on the host when the user turns Bluetooth on in
     # Android (waydroid/BLUETOOTH.md). Neither project is reset by the sync
     # above, so apply each once.
     grep -q "openHciFromBroker" hardware/interfaces/bluetooth/aidl/default/net_bluetooth_mgmt.cpp \
-        || git -C hardware/interfaces am -q "$patches"/hardware-interfaces-bluetooth-waydroid-broker.patch
+        || am_patch hardware/interfaces "$patches"/hardware-interfaces-bluetooth-waydroid-broker.patch
     grep -q "android.hardware.bluetooth-service.default" device/waydroid/waydroid/device.mk \
-        || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-bluetooth-host-controller.patch
+        || am_patch device/waydroid/waydroid "$patches"/device-waydroid-bluetooth-host-controller.patch
     # Codec lists: the container's own media_codecs.xml next to the host's
     # (from /vendor_extra, first in the search path), so the ffmpeg store's
     # decoders are listed; they are marked software only.
-    git -C frameworks/av am -q "$patches"/frameworks-av-waydroid-codec-lists.patch
+    am_patch frameworks/av "$patches"/frameworks-av-waydroid-codec-lists.patch
     # USB audio stays with the host. hardware/waydroid is not reset by the
     # sync above, so apply once.
     if grep -q 'href="usb_audio_policy_configuration.xml"' hardware/waydroid/audio/audio_policy_configuration.xml; then
-        apply_hwc_patch "$patches"/hardware-waydroid-audio-usb-to-host.patch
+        am_patch hardware/waydroid "$patches"/hardware-waydroid-audio-usb-to-host.patch
     fi
     # Protected layers on their own subsurface (off unless
     # persist.waydroid.protected_overlay); not reset by the sync either.
     grep -q "protected_overlay_enabled" hardware/waydroid/hwcomposer/gralloc_handler.h \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-overlay.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-protected-overlay.patch
     # The pointer's SHM buffer through an imported handle (after the patch
     # above, which it applies on); not reset by the sync either.
     grep -q "update_shm_buffer_android" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-shm-readback-imported.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-shm-readback-imported.patch
     # The pointer read back only when its frame changed, from each layer's
     # surface damage, which hwc2on1adapter now passes on to HWC 1.5. Neither
     # project is reset by the sync above, so apply each once.
     grep -q "hwc1Damage" hardware/interfaces/graphics/composer/2.1/utils/hwc2on1adapter/HWC2On1Adapter.cpp \
-        || git -C hardware/interfaces am -q "$patches"/hardware-interfaces-hwc2on1-surface-damage.patch
+        || am_patch hardware/interfaces "$patches"/hardware-interfaces-hwc2on1-surface-damage.patch
     grep -q "layer_content_changed" hardware/waydroid/hwcomposer/hwcomposer.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-cursor-readback-on-change.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-cursor-readback-on-change.patch
     # The host's gralloc buffers as dma-bufs, for a compositor without
     # android_wlegl (after the three hwcomposer patches above).
     grep -q "create_gralloc_dmabuf_wl_buffer" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-gralloc-dmabuf.patch
     # An app's SurfaceView layers in its task's window (per-app window mode).
     grep -q "adopt_surface_views" hardware/waydroid/hwcomposer/modes/waydroid_mode.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-surfaceview-task-window.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-surfaceview-task-window.patch
     # A new input region each frame (Mir ignores wl_region.subtract).
     grep -q "input_region = wl_compositor_create_region" hardware/waydroid/hwcomposer/wayland-hwc.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-input-region-per-frame.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-input-region-per-frame.patch
     # wl_buffers kept across geometry changes, checked by the allocation's id.
     [ -f hardware/waydroid/hwcomposer/buffer_cache.h ] \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-keep-wl-buffers.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-keep-wl-buffers.patch
     # Release fences from the host's wl_buffer.release.
     [ -f hardware/waydroid/hwcomposer/release_fence.cpp ] \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-release-fences.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-release-fences.patch
     # A cached wl_buffer goes after two seconds without use.
     grep -q "kIdleTime" hardware/waydroid/hwcomposer/buffer_cache.h \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-idle-wl-buffers-by-time.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-idle-wl-buffers-by-time.patch
     # Why the host ended a connection, in the log.
     grep -q "log_connection_end" hardware/waydroid/hwcomposer/wayland-hwc.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-log-connection-end.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-log-connection-end.patch
     # One release fence point per wl_buffer.release.
     grep -q "signal_one" hardware/waydroid/hwcomposer/release_fence.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-release-per-attachment.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-release-per-attachment.patch
     # A layer's crop in the surface's coordinates for every transform.
     grep -q "uint32_t transform, float width, float height" hardware/waydroid/hwcomposer/hwcomposer.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-crop-per-transform.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-crop-per-transform.patch
     # Keep the host's millihertz precision in the guest vsync period.
     grep -Fq "Keep fractional hertz" hardware/waydroid/hwcomposer/hwcomposer.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-fractional-vsync-period.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-fractional-vsync-period.patch
     # Retire the old touch writer on resize and serialize writes with the reset.
     grep -qF 'write_touch_events(struct display*' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-close-touch-fifo-on-resize.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-close-touch-fifo-on-resize.patch
     grep -q '"gralloc_dmabuf_fds.h"' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-validate-plane-fds.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-validate-plane-fds.patch
     grep -q 'query_buffer_protection' hardware/waydroid/hwcomposer/gralloc_handler.h \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-keep-protected-usage.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-keep-protected-usage.patch
     grep -q 'window::skip_next_layer' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-wait-before-submitting.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-wait-before-submitting.patch
     grep -q 'finish_task_scene_work' hardware/waydroid/hwcomposer/wayland-hwc.h \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-wait-for-task-scenes.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-wait-for-task-scenes.patch
     grep -q 'pending_protected_buffers' hardware/waydroid/hwcomposer/wayland-hwc.h \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-release.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-protected-release.patch
     grep -q 'pending_scene_attachments' hardware/waydroid/hwcomposer/wayland-hwc.h \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-scene-release.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-protected-scene-release.patch
     grep -qF 'pdev->task_streams = !protected_overlay_enabled()' hardware/waydroid/hwcomposer/hwcomposer.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-overlay-mode.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-protected-overlay-mode.patch
     grep -qF 'missing verified linear P010 plane layout' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-linear-p010.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-linear-p010.patch
     grep -qF 'requires_verified_linear_p010' hardware/waydroid/hwcomposer/gralloc_handler.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-validate-reported-p010.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-validate-reported-p010.patch
     grep -qF "ro.waydroid.protected_display_ready" hardware/waydroid/hwcomposer/gralloc_handler.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-protected-display-default.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-protected-display-default.patch
     grep -qF 'waydroid.full_ui_fullscreen' hardware/waydroid/hwcomposer/modes/full-ui.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch
     grep -qF 'window::request_fullscreen' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
-        || apply_hwc_patch "$patches"/hardware-waydroid-hwcomposer-single-app-fullscreen.patch
+        || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-single-app-fullscreen.patch
     mesa_patch_subjects=$(git -C external/mesa3d log --format=%s "$mesa_rev..HEAD")
     for mesa_import_patch in "$patches"/mesa-android-rgb-egl-import.patch \
         "$patches"/mesa-android-egl-single-layer-layout.patch \
@@ -669,7 +787,7 @@ build|prepare)
         if ! grep -Fxq -- "$mesa_patch_subject" <<<"$mesa_patch_subjects" &&
             ! git -C external/mesa3d apply --reverse --check "$mesa_import_patch" 2>/dev/null; then
             git -C external/mesa3d apply --check "$mesa_import_patch"
-            git -C external/mesa3d am -q "$mesa_import_patch"
+            am_patch external/mesa3d "$mesa_import_patch"
         fi
     done
     # Mesa on a host with Android's vendor and a mainline GPU driver:
@@ -679,20 +797,20 @@ build|prepare)
     # by the sync above, so apply each once; the device tree one goes on the
     # Bluetooth patch above.
     grep -q "hostVendorBound" vendor/extra/init/waydroid-init/main.cpp \
-        || git -C vendor/extra/init am -q "$patches"/vendor-extra-init-mesa-on-android-vendor-hosts.patch
+        || am_patch vendor/extra/init "$patches"/vendor-extra-init-mesa-on-android-vendor-hosts.patch
     grep -q "WAYDROID_MESA_GALLIUM_DRIVERS" device/waydroid/waydroid/waydroid_arm64_only/BoardConfig.mk \
-        || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-mesa-drivers-panvk.patch
+        || am_patch device/waydroid/waydroid "$patches"/device-waydroid-mesa-drivers-panvk.patch
     # Apply the software AV1 limits after FFmpeg registers the decoder.
     if ! grep -Fq 'media_codecs_waydroid_av1_limits.xml' device/waydroid/waydroid/configs/media_codecs.xml; then
         if ! grep -Fq 'media_codecs_performance_c2.xml' device/waydroid/waydroid/device.mk; then
-            git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-software-av1-limits.patch
+            am_patch device/waydroid/waydroid "$patches"/device-waydroid-software-av1-limits.patch
         fi
-        git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-apply-software-av1-limits-in-order.patch
+        am_patch device/waydroid/waydroid "$patches"/device-waydroid-apply-software-av1-limits-in-order.patch
     fi
     # The host shell decides the display's shape: an app's orientation
     # request does not turn the display, whatever the display size.
     grep -q "display_settings.xml" device/waydroid/waydroid/device.mk \
-        || git -C device/waydroid/waydroid am -q "$patches"/device-waydroid-display-ignores-orientation-requests.patch
+        || am_patch device/waydroid/waydroid "$patches"/device-waydroid-display-ignores-orientation-requests.patch
     # repo sync -d also took the arm64 host port's commits off the projects
     # Waydroid patches too (prebuilts/build-tools: bison, flex, m4 on arm64).
     # Put back each one that is missing.
@@ -705,7 +823,7 @@ build|prepare)
         # applies the patch a second time and fails).
         subjects=$(git -C "$proj" log --format=%s -100)
         if ! grep -qF "$subj" <<<"$subjects"; then
-            git -C "$proj" am -q "$tree/$hp/$patch"
+            am_patch "$proj" "$tree/$hp/$patch"
             echo "$proj: host patch back on"
         fi
     done
