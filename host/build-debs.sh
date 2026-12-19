@@ -43,7 +43,7 @@
 #                  libglx-mesa0) with a version above Ubuntu's, so the rootfs
 #                  takes them in place of Ubuntu's Mesa
 #   lomiri-telephony-service
-#                  t70-pro-multi-os/lomiri lomiri-telephony-service/: upstream with calls
+#                  t70-pro-multi-os/lomiri-telephony-service: upstream with calls
 #                  routed to the speaker when the sink has no earpiece port;
 #                  upstream skips such a sink, the MediaTek HAL then never
 #                  opens the call path and VoLTE calls end after 10 s
@@ -56,12 +56,12 @@
 #                  gain table, as stock Android's audio policy does), on
 #                  the upstream tag the packaging names (mer-hybris 14.2.111)
 #   ayatana-indicator-sound
-#                  t70-pro-multi-os/ayatana-indicators ayatana-indicator-sound-packaging/: UBports' packaging
+#                  t70-pro-multi-os/ayatana-indicator-sound-packaging: UBports' packaging
 #                  with the output choice in the sound menu (speaker, wired
 #                  or USB headphones, Bluetooth devices), as Android's volume
 #                  panel has, on the upstream tag it packages (24.5.3)
 #   ayatana-indicator-bluetooth
-#                  t70-pro-multi-os/ayatana-indicators ayatana-indicator-bluetooth-packaging/: UBports'
+#                  t70-pro-multi-os/ayatana-indicator-bluetooth-packaging: UBports'
 #                  packaging with its pairing agent exported without the
 #                  system bus name the image's policy does not grant (with
 #                  it BlueZ has an agent that does not exist, and bonded
@@ -79,7 +79,7 @@
 #                  input plug-in; and the host's hardware Mesa bound into
 #                  chroot apps
 #   lomiri-keyboard
-#                  t70-pro-multi-os/lomiri lomiri-keyboard/: upstream at the archive's
+#                  t70-pro-multi-os/lomiri-keyboard: upstream at the archive's
 #                  commit, reading a language's prediction database from a
 #                  dictionary module in /usr/share/lomiri-keyboard/dictionaries
 #   lomiri-keyboard-dict-ko
@@ -88,27 +88,27 @@
 #                  tools/fetch-corpus.sh), in place of the Korean plugin's
 #                  database of one short story
 #   lomiri-system-settings-extras
-#                  t70-pro-multi-os/lomiri lomiri-system-settings-extras/: System Settings pages
+#                  t70-pro-multi-os/lomiri-system-settings-extras: System Settings pages
 #                  Ubuntu Touch lacks (Keyboard: PC keys row, height, split;
 #                  Sound details: where media plays, volume of each kind;
 #                  App permissions: click, snap and Flatpak apps, Android-style;
 #                  Saved networks: each network's IP, DNS, metered, MAC, as on
 #                  Android; Location services; Power options: stay awake charging)
 #   lomiri-system-settings
-#                  t70-pro-multi-os/lomiri lomiri-system-settings/: upstream at the
+#                  t70-pro-multi-os/lomiri-system-settings: upstream at the
 #                  archive's commit with Android's "Stay awake" as a switch on
 #                  the Battery page and network location (BeaconDB) as an
 #                  option of the Location page, both through
 #                  lomiri-system-settings-extras; built without the tests
 #   lomiri-indicator-network
-#                  t70-pro-multi-os/lomiri lomiri-indicator-network/: upstream at the
+#                  t70-pro-multi-os/lomiri-indicator-network: upstream at the
 #                  archive's commit with quick VPN settings in the network
 #                  menu: WireGuard profiles' switches, Tailscale (switch, this
 #                  device's address to copy, subnets, DNS, exit node, LAN
 #                  access, through System Settings' operator helper), "VPN
 #                  settings" always, a lock in the panel while a VPN is up
 #   lomiri-indicator-location
-#                  t70-pro-multi-os/lomiri lomiri-indicator-location/: upstream at
+#                  t70-pro-multi-os/lomiri-indicator-location: upstream at
 #                  the archive's commit (060da71) with Android's location
 #                  modes in the location menu: high accuracy (GPS and network
 #                  location), battery saving (network location, GPS off), GPS
@@ -116,27 +116,27 @@
 #                  again when lomiri-location-service restarts (it always
 #                  starts with GPS on), Korean strings
 #   lomiri-system-compositor
-#                  t70-pro-multi-os/lomiri lomiri-system-compositor/: upstream at the
+#                  t70-pro-multi-os/lomiri-system-compositor: upstream at the
 #                  archive's commit with the mouse and touchpad settings
 #                  Settings offers applied through libinput: reverse
 #                  scrolling for each, pointer acceleration on or off,
 #                  touchpad edge scrolling and bottom-right secondary click
 #   mir1           Mir 1.8.3 (lomiri-system-compositor's Mir) with
-#                  t70-pro-multi-os/mir mir1-packaging/: UBports' packaging plus
+#                  t70-pro-multi-os/mir1-packaging: UBports' packaging plus
 #                  tablet tools (pens: libinput's tablet events with pressure,
 #                  tilt, hover, eraser and buttons, served as
 #                  tablet-unstable-v2; always on) and the overlay path's
 #                  wl_subsurface stacking and wp_viewporter (off unless
 #                  /var/lib/lomiri-system-compositor/hwc2-device-composition)
 #   mir-android2-platform
-#                  t70-pro-multi-os/mir mir-android2-platform/: upstream at the
+#                  t70-pro-multi-os/mir-android2-platform: upstream at the
 #                  archive's commit (72f96d2) with HWC2 device composition
 #                  (overlay planes), off unless
 #                  /var/lib/lomiri-system-compositor/hwc2-device-composition
 #                  exists; on, protected buffers go only to overlay planes
 #                  and client-allocated buffers can use them too; off it runs
 #                  the upstream code unchanged
-#   lomiri-schemas t70-pro-multi-os/lomiri lomiri-schemas/: upstream at the archive's
+#   lomiri-schemas t70-pro-multi-os/lomiri-schemas: upstream at the archive's
 #                  commit with those settings as AccountsService properties
 #   lxc-android-config
 #                  lexia/t70pro-lxc-android-config: upstream with the AppArmor
@@ -192,7 +192,7 @@
 #                  t70-pro-multi-os/ubuntu-touch-apps lomiri-appimage/: app list entries for AppImages in
 #                  ~/Applications and ~/Downloads (read without running them)
 #                  and lomiri-appimage-run, which makes them executable
-#   filemanager    the File Manager click from t70-pro-multi-os/lomiri lomiri-filemanager-app/
+#   filemanager    the File Manager click from t70-pro-multi-os/lomiri-filemanager-app
 #                  (upstream main, Qt 5), with per-user and direct removable
 #                  mounts under /run/media and /media. It tracks Linux mount
 #                  table notifications for SD cards and USB drives.
@@ -253,61 +253,61 @@ libhybris_packaging_url=https://github.com/t70-pro-multi-os/libhybris-packaging.
 libhybris_packaging_rev=75f0a5a30353a038f5f8b62b4e8c9047056a9192
 libhybris_url=https://github.com/libhybris/libhybris.git
 libhybris_rev=7079712a42ea2754adf747e70c6cc75764c8596e
-telephony_url=https://github.com/t70-pro-multi-os/lomiri.git
+telephony_url=https://github.com/t70-pro-multi-os/lomiri-telephony-service.git
 telephony_rev=9f9a0dfd8296c1ff5d21f97c61ae023cf8f9b361
 padroid_packaging_url=https://github.com/t70-pro-multi-os/pulseaudio-modules-droid-packaging.git
 padroid_packaging_rev=9377c5dcbd9b53912c944e5149eb25b0db382b9e
 padroid_url=https://github.com/mer-hybris/pulseaudio-modules-droid.git
 padroid_rev=2bffd33f7927809e0444cccd50a455a0a34b3195
-sound_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicators.git
+sound_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging.git
 sound_indicator_packaging_rev=25d74fcd3b72d8aca59dcb54399df32f4cf4799f
 sound_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-sound.git
 sound_indicator_rev=b4bf93ae9bed4d97c13426c10c5e0471260ff405
-bt_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicators.git
+bt_indicator_packaging_url=https://github.com/t70-pro-multi-os/ayatana-indicator-bluetooth-packaging.git
 bt_indicator_packaging_rev=1322af123ed7b947c1e673926f2ed8e16595b8c5
 bt_indicator_url=https://github.com/AyatanaIndicators/ayatana-indicator-bluetooth.git
 bt_indicator_rev=a4c9d40d00c2d4821210651a105d7d4a4b814c06
 libertine_url=https://github.com/t70-pro-multi-os/libertine.git
 libertine_rev=3b355d80097009f3079a5a9fccf6c50d89df3fa3
-keyboard_url=https://github.com/t70-pro-multi-os/lomiri.git
+keyboard_url=https://github.com/t70-pro-multi-os/lomiri-keyboard.git
 keyboard_rev=933b05ef357a94312ef0075577dd49b2409b6b2c
-settings_extras_url=https://github.com/t70-pro-multi-os/lomiri.git
+settings_extras_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-extras.git
 settings_extras_rev=0112b961788c2ab1fea2aa68e0de64e5d78d979d
-lss_phone_url=https://github.com/t70-pro-multi-os/lomiri.git
+lss_phone_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-phone.git
 lss_phone_rev=76e85697ce47070bda861f8bb5609557250b58bd
-lss_cell_url=https://github.com/t70-pro-multi-os/lomiri.git
+lss_cell_url=https://github.com/t70-pro-multi-os/lomiri-system-settings-cellular.git
 lss_cell_rev=4122e226df36589b63155bf9acd7ab55bbbefae5
-url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri.git
+url_dispatcher_url=https://github.com/t70-pro-multi-os/lomiri-url-dispatcher.git
 url_dispatcher_rev=4b50f75583b99d843ef225b4979caf64c9987542
-lin_url=https://github.com/t70-pro-multi-os/lomiri.git
+lin_url=https://github.com/t70-pro-multi-os/lomiri-indicator-network.git
 lin_rev=416cb83000311490d8e56b6d666be3c7606836e0
-lil_url=https://github.com/t70-pro-multi-os/lomiri.git
+lil_url=https://github.com/t70-pro-multi-os/lomiri-indicator-location.git
 lil_rev=bdf136bf50f9f097271eb167d71ab23565ce4646
-lsc_url=https://github.com/t70-pro-multi-os/lomiri.git
+lsc_url=https://github.com/t70-pro-multi-os/lomiri-system-compositor.git
 lsc_rev=5603ce22c0a018a3f59eb41f3ef1e433e04399e6
-mir_android2_url=https://github.com/t70-pro-multi-os/mir.git
+mir_android2_url=https://github.com/t70-pro-multi-os/mir-android2-platform.git
 mir_android2_rev=3591d940efd82cc3954c754289223db5a39d4c76
-schemas_url=https://github.com/t70-pro-multi-os/lomiri.git
+schemas_url=https://github.com/t70-pro-multi-os/lomiri-schemas.git
 schemas_rev=48eb891501b7840d22a4bad0a834919e84f8e88a
 # Upstream main at the archive's commit (a694cdc) with the component status
 # connections of AsyncLoader and PageWrapper tied to the loader or wrapper
 # (otherwise the messaging app crashes at start when its bottom edge goes
 # away).
-lut_url=https://github.com/t70-pro-multi-os/lomiri.git
+lut_url=https://github.com/t70-pro-multi-os/lomiri-ui-toolkit.git
 lut_rev=1844a756c8885742d202cfa7b6b73b985407f930
 lomiri_url=https://github.com/t70-pro-multi-os/lomiri.git
 lomiri_rev=59e2bb04368832a1fac08d6f4aca0b1c23a9cb11
-lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri.git
+lomiri_notifications_url=https://github.com/t70-pro-multi-os/lomiri-notifications.git
 lomiri_notifications_rev=c84034aee0865787e165a084cc25d107539f772b
-qtmir_url=https://github.com/t70-pro-multi-os/mir.git
+qtmir_url=https://github.com/t70-pro-multi-os/qtmir.git
 qtmir_rev=45d519b97c3eca3899c8cd823de70c9b90397825
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
-waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid.git
+waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
 waydroid_packaging_rev=85886ecba4548a9e648a02caa155f147fee984f6
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build predates the fixes), built for 26.04.
-waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid.git
+waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
 waydroid_sensors_rev=552a532634f523860c82c36d83f4d4ce64ff6333
 korean_url=https://github.com/t70-pro-multi-os/ubuntu-touch-korean.git
 korean_rev=158fca2af52a312b899c078542104d40047fe711
@@ -322,7 +322,7 @@ apps_rev=f0de39cc0767a98ff2b42f17a210ae85cb4d4035
 # without editing this file.
 panvk_mesa_url=${PANVK_MESA_URL:-https://github.com/t70-pro-multi-os/mesa.git}
 panvk_mesa_rev=${PANVK_MESA_REV:-62de8639934198b2133e2bf1206674f907cdfb84}
-lss_url=https://github.com/t70-pro-multi-os/lomiri.git
+lss_url=https://github.com/t70-pro-multi-os/lomiri-system-settings.git
 lss_rev=453f45c1502082cd2a1141ae454a39d9bb6e9127
 lxc_android_config_url=https://github.com/t70-pro-multi-os/lxc-android-config.git
 lxc_android_config_rev=66f6c41307d54197b79d075b3402c96edd27f2e0
@@ -353,19 +353,19 @@ apndb_plugin_rev=d202426d55c6d2bfd68d76149e1c4278badd114e
 # Mir the T70 Pro runs.
 mir_url=https://github.com/canonical/mir.git
 mir_rev=393acd89c724fe2c8797e6a50248a5ed1b6f79b6
-mir_packaging_url=https://github.com/t70-pro-multi-os/mir.git
+mir_packaging_url=https://github.com/t70-pro-multi-os/mir2-packaging.git
 mir_packaging_rev=ca8e3c58a1fcc91cafe06ce13cca8c77d3056f49
 # Mir 1.8.3 (tag v1.8.3), the release UBports' 26.04-1.x mir1 packages,
 # with the mir1 packaging fork.
 mir1_url=https://github.com/canonical/mir.git
 mir1_rev=4da92331904248aae5a940403dfad43711a1df9a
-mir1_packaging_url=https://github.com/t70-pro-multi-os/mir.git
+mir1_packaging_url=https://github.com/t70-pro-multi-os/mir1-packaging.git
 mir1_packaging_rev=97201f1875bd2558c344ead1cdee1ce8a10cc2e2
 maliit_url=https://github.com/t70-pro-multi-os/maliit-framework-packaging.git
 maliit_rev=386872f00fdce16a691c49503e8402497f03785f
-lal_url=https://github.com/t70-pro-multi-os/lomiri.git
+lal_url=https://github.com/t70-pro-multi-os/lomiri-app-launch.git
 lal_rev=d6f5294b71aa065d64686b8e39f3f6f5e999c3b8
-filemanager_url=https://github.com/t70-pro-multi-os/lomiri.git
+filemanager_url=https://github.com/t70-pro-multi-os/lomiri-filemanager-app.git
 filemanager_rev=f228b70182241bc667911c0c68f59b2e13443cb3
 filemanager_build_deps="cmake, g++, pkg-config, gettext, intltool, click, qtbase5-dev,
  qtdeclarative5-dev, libtag1-dev, libsmbclient-dev"

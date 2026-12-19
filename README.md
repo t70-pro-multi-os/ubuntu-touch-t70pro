@@ -102,7 +102,7 @@ partitions at run time.
     the Mali-G57 on panfrost, for graphics mode K. Its manifest is outside the
     loader's search path, so mode H never loads it; `PANVK_MESA_REV` builds
     another Mesa commit with the same packaging.
-  - lomiri-telephony-service: [lomiri/lomiri-telephony-service](https://github.com/t70-pro-multi-os/lomiri/tree/t70pro/lomiri-telephony-service), branch `t70pro`,
+  - lomiri-telephony-service: [lomiri-telephony-service](https://github.com/t70-pro-multi-os/lomiri-telephony-service), branch `t70pro`,
     upstream with calls routed to the speaker when the sink has no earpiece
     port. Upstream skips such a sink; the MediaTek HAL then never opens the
     call path, VoLTE calls end after 10 s ("RTP timeout") and the HAL leaves
@@ -130,10 +130,10 @@ partitions at run time.
     `/etc/apparmor.d` is loaded (snapd and click load their own).
     Its `writable-paths` also syncs `/usr/share/polkit-1/actions`, where
     snapd adds the polkit actions of snaps.
-  - ayatana-indicator-sound: [ayatana-indicators/ayatana-indicator-sound-packaging](https://github.com/t70-pro-multi-os/ayatana-indicators/tree/t70pro/ayatana-indicator-sound-packaging),
+  - ayatana-indicator-sound: [ayatana-indicator-sound-packaging](https://github.com/t70-pro-multi-os/ayatana-indicator-sound-packaging),
     branch `t70pro`: UBports' packaging with the choice of output (speaker,
     headset, Bluetooth) in the sound menu and 15 volume steps for the keys.
-  - lomiri-keyboard: [lomiri/lomiri-keyboard](https://github.com/t70-pro-multi-os/lomiri/tree/t70pro/lomiri-keyboard),
+  - lomiri-keyboard: [lomiri-keyboard](https://github.com/t70-pro-multi-os/lomiri-keyboard),
     branch `t70pro`: Korean layouts with symbols on long press, a split
     layout whose halves sit beside the gap, a number row, cursor moves by
     sliding on the space bar, word deletion by sliding on backspace, and a
@@ -142,25 +142,25 @@ partitions at run time.
   - lomiri-keyboard: [ubuntu-touch-korean/lomiri-keyboard-dict-ko](https://github.com/t70-pro-multi-os/ubuntu-touch-korean/tree/main/lomiri-keyboard-dict-ko),
     the Korean prediction database built from OpenSubtitles2018 at package
     build time (the corpus is downloaded, not kept in the repository).
-  - lomiri-system-settings: [lomiri/lomiri-system-settings](https://github.com/t70-pro-multi-os/lomiri/tree/t70pro/lomiri-system-settings),
-    branch `t70pro`, and [lomiri/lomiri-system-settings-extras](https://github.com/t70-pro-multi-os/lomiri/tree/t70pro/lomiri-system-settings-extras):
+  - lomiri-system-settings: [lomiri-system-settings](https://github.com/t70-pro-multi-os/lomiri-system-settings),
+    branch `t70pro`, and [lomiri-system-settings-extras](https://github.com/t70-pro-multi-os/lomiri-system-settings-extras):
     the Settings app with the T70's pages and backends (app permissions,
     sound details, keyboard, battery and location options).
   - [ubuntu-touch-apps/lomiri-appimage](https://github.com/t70-pro-multi-os/ubuntu-touch-apps/tree/main/lomiri-appimage): AppImages in
     `~/Applications` and `~/Downloads` show in the app list, read without
     running them.
-  - File Manager: [lomiri/lomiri-filemanager-app](https://github.com/t70-pro-multi-os/lomiri/tree/t70pro/lomiri-filemanager-app)
+  - File Manager: [lomiri-filemanager-app](https://github.com/t70-pro-multi-os/lomiri-filemanager-app)
     at an upstream `main` commit that shows SD cards and USB drives under
     `/run/media/<user>`, as a click in the repository's `clicks/`.
   - Mir: Mir 2.28.0 with UBports' packaging,
-    [mir/mir2-packaging](https://github.com/t70-pro-multi-os/mir/tree/t70pro/mir2-packaging),
+    [mir2-packaging](https://github.com/t70-pro-multi-os/mir2-packaging),
     branch `t70pro`, plus a fix for Lomiri aborting while typing: Mir frees
     a deactivated input method context while maliit still uses it
     ("Implementation of resource ... of zwp_input_method_context_v1 is NULL").
   - maliit-framework: [maliit-framework-packaging](https://github.com/t70-pro-multi-os/maliit-framework-packaging),
     branch `t70pro`: maliit destroys an input method context after its
     deactivation, as the protocol says (it needs the Mir fix above).
-  - lomiri-app-launch: [lomiri/lomiri-app-launch](https://github.com/t70-pro-multi-os/lomiri/tree/t70pro/lomiri-app-launch),
+  - lomiri-app-launch: [lomiri-app-launch](https://github.com/t70-pro-multi-os/lomiri-app-launch),
     branch `t70pro`: a process that moved out of its app's systemd unit but
     is still the unit's main process belongs to the app. Chromium and every
     Electron app move into a scope of their own, and without this Lomiri
