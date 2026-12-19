@@ -4,7 +4,10 @@ The kernel build itself takes everything from the Kleaf workspace
 (t70pro-kleaf-manifest). These folders keep how some of those sources were
 made, so the work can be checked or redone; none of it is read by a build.
 Stock binaries (modules, device tree blobs) are not here: the scripts read
-them from the stock V1.08 firmware.
+them from the stock V1.08 firmware. On the builder the files taken from it
+(the stock dtb.0 and dtbo.0 with their decompiled forms, the dlkm images'
+etc/) are in `~/out/t70pro-stock` (`T70_STOCK`), pinned by `stock.sha256`:
+`cd ~/out/t70pro-stock && sha256sum -c <this dir>/stock.sha256`.
 
 - `panel/`: the MIPI panel driver `panel-along_cyx_cv101wu_lh1038b`, which
   has no source release, rebuilt from the stock module until the rebuilt

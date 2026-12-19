@@ -36,7 +36,7 @@ import argparse, difflib, os, struct, subprocess, sys, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-STOCK = Path(os.environ.get("STOCK_DTS", Path.home() / "t70-stock/dts"))
+STOCK = Path(os.environ.get("STOCK_DTS", Path(os.environ.get("T70_STOCK", Path.home() / "out/t70pro-stock")) / "dts"))
 FDT_BEGIN_NODE, FDT_END_NODE, FDT_PROP, FDT_NOP, FDT_END = 1, 2, 3, 4, 9
 
 

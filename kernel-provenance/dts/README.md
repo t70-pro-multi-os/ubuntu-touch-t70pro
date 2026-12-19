@@ -45,7 +45,7 @@ out/                                    generated (build.sh)
 
 Inputs (read only): `KERNEL` (default `~/t70pro-kernel`, dt-bindings),
 `MODULES` (default `~/mtk-src/onn-kernel_device_modules-6.12`), `STOCK_DTS`
-(default `~/t70-stock/dts`, only for compare.py).  cpp/dtc flags are the
+(default `~/out/t70pro-stock/dts`, ../stock.sha256, only for compare.py).  cpp/dtc flags are the
 kernel's dtbs rule (as in `../stock-modules/dtc-mtk.sh`): `cpp -nostdinc
 -undef -D__DTS__ -x assembler-with-cpp` with the onn and kernel include
 paths, then `dtc -@`.  build.sh copies the two onn files the patches touch

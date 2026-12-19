@@ -2,8 +2,8 @@
 """How well stock T70 modules match a source tree: the share of each stock
 module's string literals (printk formats and the like) found verbatim among
 the string literals of the tree's C sources.
-  match.py <name> <tree>... -> <name>.json in ~/t70-stock"""
-import json, re, subprocess, sys
+  match.py <name> <tree>... -> <name>.json next to this script"""
+import json, os, re, subprocess, sys
 from pathlib import Path
 name, trees = sys.argv[1], sys.argv[2:]
 lit = re.compile(r'"((?:[^"\\\n]|\\.){8,})"')
@@ -18,8 +18,11 @@ for t in trees:
             s = m.group(1).replace("\\n", "\n").replace('\\"', '"').replace("\\t", "\t")
             pool.add(s.rstrip("\n"))
 mods = {}
-home = Path.home()
-for root in [home / "ubuntu-touch-t70pro/vendor-ramdisk-overlay/lib/modules", home / "t70-stock/vendor_dlkm"]:
+here = Path(__file__).resolve().parent
+# The stock modules: the port's vendor ramdisk lists name them, the
+# stock vendor_dlkm image has them (T70_STOCK, ../README.md).
+stock = Path(os.environ.get("T70_STOCK", Path.home() / "out/t70pro-stock"))
+for root in [here.parents[1] / "vendor-ramdisk-overlay/lib/modules", stock / "vendor_dlkm"]:
     for ko in root.rglob("*.ko"):
         mods.setdefault(ko.name, ko)
 out = {}
@@ -39,7 +42,7 @@ for mod, ko in sorted(mods.items()):
         return False
     hit = sum(1 for s in cand if found(s))
     out[mod] = round(hit / len(cand), 3)
-(home / f"t70-stock/{name}.json").write_text(json.dumps(out, indent=1))
+(here / f"{name}.json").write_text(json.dumps(out, indent=1))
 vals = [v for v in out.values() if v is not None]
 print(name, "modules:", len(out), "scored:", len(vals),
       ">=90%:", sum(v >= 0.9 for v in vals), "50-90%:", sum(0.5 <= v < 0.9 for v in vals),

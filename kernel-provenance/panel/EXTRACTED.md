@@ -200,7 +200,7 @@ Offsets from the code (`ctx` = panel - 8, `panel` = ctx + 8):
 | 8 | "avee" (+0x349) | GPIOD_ASIS | +0xc0 | +0x358 | "can't get panel avee gpio" (+0x34e) @ +0x558 | GPIO153 |
 | 9 | "reset" (+0x188) | GPIOD_ASIS | +0xc8 | +0x380 | "can't get panel reset gpio" (+0x18e) @ +0x568 | GPIO85 |
 
-   (DTBO column: `~/t70-stock/dts/dtbo.0.dts` fragment@15 panel1@0, all
+   (DTBO column: `~/out/t70pro-stock/dts/dtbo.0.dts` fragment@15 panel1@0, all
    flags 0 = active high.) So at probe bl_power and edp_en are driven high,
    the other lines keep the state LK left.
 8. ctx->prepared = ctx->enabled = true (strh 0x101 @ +0x3b0; panel assumed lit by LK).
