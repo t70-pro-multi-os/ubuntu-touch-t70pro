@@ -842,7 +842,7 @@ for p in "${packages[@]}"; do
             build pulseaudio-modules-droid ;;
         ayatana-indicator-sound)
             fetch ayatana-indicator-sound "$sound_indicator_url" "$sound_indicator_rev" "$work/ayatana-indicator-sound"
-            fetch t70pro-ayatana-indicator-sound "$sound_indicator_packaging_url" "$sound_indicator_packaging_rev" "$work/sound-indicator-packaging"
+            fetch ayatana-indicator-sound-packaging "$sound_indicator_packaging_url" "$sound_indicator_packaging_rev" "$work/sound-indicator-packaging"
             # The upstream tree has a debian/ of its own (not in the release
             # tarball UBports packages): the packaging's replaces it.
             rm -rf "$work/ayatana-indicator-sound/debian"
