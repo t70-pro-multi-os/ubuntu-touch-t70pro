@@ -96,12 +96,13 @@ partitions at run time.
     the Khronos Vulkan loader diverted in place of libvulkan1-hybris's and the
     Termux Vulkan wrapper ported to libhybris as an ICD for the stock Mali
     driver, so that X11 programs get Vulkan too.
-  - mesa-vulkan-panvk-v9: [ubuntu-touch-apps](https://github.com/t70-pro-multi-os/ubuntu-touch-apps)
-    `mesa-vulkan-panvk-v9/` (packaging only) over [mesa](https://github.com/t70-pro-multi-os/mesa)
-    `panvk-v9`: PanVK, Mesa's Vulkan driver, with the Valhall v9 series for
-    the Mali-G57 on panfrost, for graphics mode K. Its manifest is outside the
-    loader's search path, so mode H never loads it; `PANVK_MESA_REV` builds
-    another Mesa commit with the same packaging.
+  - mesa: [mesa](https://github.com/t70-pro-multi-os/mesa), branch `t70pro`,
+    with its own `debian/`: Mesa's GL (panfrost with the Valhall v9 series for
+    the Mali-G57, llvmpipe, softpipe, virgl and zink) under Ubuntu's package
+    names, in place of Ubuntu's Mesa, and `mesa-vulkan-panvk-v9`, PanVK for
+    graphics mode K. PanVK's manifest is outside the loader's search path, so
+    mode H never loads it. Waydroid's Mesa is built from the same commit.
+    `T70_MESA_REV` builds these packages from another commit.
   - lomiri-telephony-service: [lomiri-telephony-service](https://github.com/t70-pro-multi-os/lomiri-telephony-service), branch `t70pro`,
     upstream with calls routed to the speaker when the sink has no earpiece
     port. Upstream skips such a sink; the MediaTek HAL then never opens the
@@ -238,8 +239,7 @@ host/build-system-image.sh ~/out/t70pro-rootfs/ubuntu-touch-android9plus-rootfs-
 ```
 
 The rootfs recipe installs the pinned T70 GStreamer package with MediaTek
-M21S support. Include the ARM64 `t70-mesa-integration4` package in the
-indexed package repository to use its private Mesa runtime in K mode.
+M21S support.
 
 `system.img` (sparse) goes into the logical `system_a` partition; the
 recovery's fastbootd resizes it within the free space of `super`.

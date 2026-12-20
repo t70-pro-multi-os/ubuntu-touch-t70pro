@@ -236,21 +236,6 @@
 #                  its task is the selected package's (waydroid.active_apps)
 #                  and the display size is automatic
 #                  (waydroid/tests/full-ui-fullscreen-selftest.py)
-#   mesa-android-rgb-egl-import.patch
-#                  EGL imports clear RGB buffers with the default YUV hints
-#                  when the mapper leaves out chroma siting or dataspace
-#   mesa-android-egl-single-layer-layout.patch
-#                  EGL asks the mapper only for the format, modifier and
-#                  plane layout of a clear single-layer buffer, not for the
-#                  allocation size and layer count Vulkan's arrays need
-#   mesa-android-verify-gralloc-dmabuf-fds.patch
-#                  only the dma-bufs of a gralloc handle, matched to the
-#                  mapper's plane layout, reach EGL and Vulkan; a handle's
-#                  metadata descriptors do not
-#   mesa-android-validate-linear-yuv-planes.patch
-#                  a clear linear YUV420 EGL image is checked by the span
-#                  each plane is sampled over: some MediaTek YV12 buffers
-#                  report a chroma plane longer than the dma-buf
 #   vendor-extra-init-mesa-on-android-vendor-hosts.patch
 #                  waydroid-init takes a host for Halium only with the host's
 #                  vendor bound over /vendor_extra (the bare directory is in
@@ -289,11 +274,11 @@
 # vendor image only, such as the hwcomposer.
 # T70_WAYDROID_BUILD_VARIANT=user selects the production Android variant.
 # The development variant is userdebug.
-# Mesa is t70-pro-multi-os/mesa (mesa_rev below): the Mesa of the host's
-# packages (panvk_mesa_rev in host/build-debs.sh: upstream main with the
-# PanVK and Panfrost work for Mali-G57) with the
-# Android build commits of Waydroid's Mesa (WayDroid-ATV/android_external_mesa3d)
-# on top, so the container and the host draw with the same drivers. On an
+# Mesa is t70-pro-multi-os/mesa (mesa_rev below), the commit of the host's
+# packages (mesa_rev in host/build-debs.sh): upstream main with the PanVK and
+# Panfrost work for Mali-G57, the Android build commits of Waydroid's Mesa
+# (WayDroid-ATV/android_external_mesa3d) and the Android EGL and gralloc
+# fixes, so the container and the host draw with the same drivers. On an
 # arm64 build host its build-time compilers come from
 # waydroid/mesa-host-tools.sh.
 set -euo pipefail
@@ -315,11 +300,9 @@ wd_device_rev=3d278f51c57b7369dd273c4908538c2fce4a0305
 wd_vndk_rev=abe57d2399e143ca59692d2ca47f1e26d6e9802d
 wd_rust_rev=a0fe673b5f877fb0caff27afc014ed89a010cb0d
 wd_ffmpeg_rev=c5b53ceda3390c614bc10095d31f7be6b29337eb
-# t70-pro-multi-os/mesa, a commit in the history of t70pro: panvk_mesa_rev of
-# host/build-debs.sh with the Android build commits. t70pro has those commits
-# and the fixes of patches/mesa-android-*.patch, so moving mesa_rev onto it
-# drops those patches.
-mesa_rev=12ca1e44a71aa2f643eb406518ff6f7bf9f731ba
+# t70-pro-multi-os/mesa, branch t70pro: the same commit as mesa_rev in
+# host/build-debs.sh; the two move together.
+mesa_rev=6d96522f7d98a7844037d89e26f2890e82137dff
 mesa_tools="mesa_clc vtn_bindgen2 panfrost_compile"
 # Waydroid's 64-bit-only arm64 product. The T70's stock vendor is 64-bit only
 # (/vendor/lib/egl has no libGLES_mali.so), and Waydroid binds the host's
@@ -779,19 +762,6 @@ build|prepare)
         || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-full-ui-fullscreen.patch
     grep -qF 'window::request_fullscreen' hardware/waydroid/hwcomposer/wayland-hwc.cpp \
         || am_patch hardware/waydroid "$patches"/hardware-waydroid-hwcomposer-single-app-fullscreen.patch
-    mesa_patch_subjects=$(git -C external/mesa3d log --format=%s "$mesa_rev..HEAD")
-    for mesa_import_patch in "$patches"/mesa-android-rgb-egl-import.patch \
-        "$patches"/mesa-android-egl-single-layer-layout.patch \
-        "$patches"/mesa-android-verify-gralloc-dmabuf-fds.patch \
-        "$patches"/mesa-android-validate-linear-yuv-planes.patch; do
-        mesa_patch_subject=$(sed -nE 's/^Subject: (\[PATCH[^]]*\] )?//p' "$mesa_import_patch")
-        # Later patches modify earlier hunks, so a reverse apply alone cannot detect them.
-        if ! grep -Fxq -- "$mesa_patch_subject" <<<"$mesa_patch_subjects" &&
-            ! git -C external/mesa3d apply --reverse --check "$mesa_import_patch" 2>/dev/null; then
-            git -C external/mesa3d apply --check "$mesa_import_patch"
-            am_patch external/mesa3d "$mesa_import_patch"
-        fi
-    done
     # Mesa on a host with Android's vendor and a mainline GPU driver:
     # waydroid-init's GPU detection runs unless the host vendor is bound, and
     # Vulkan follows the drivers the image has. Both vendor images carry it

@@ -25,13 +25,12 @@ image. `build-images.sh` defaults to building `system.img` and
 | buffers to the compositor | `android_wlegl` (gralloc handles) | linux-dmabuf |
 
 Mesa is `t70-pro-multi-os/mesa` at the commit `build-images.sh` pins
-(`mesa_rev`): the Mesa of the host's packages (`panvk_mesa_rev` in
-`host/build-debs.sh`: upstream main with the PanVK and Panfrost work for
-Mali-G57, Valhall with the job manager) with the Android build commits of
-Waydroid's Mesa on top. Both commits are in the history of the branch
-`t70pro`, which has the Android build commits merged, so a host Mesa from
-`t70pro` has them already. The container and Lomiri then draw with the same
-drivers; when the host's Mesa moves, `mesa_rev` follows. Only the Mali drivers are built
+(`mesa_rev`), on the branch `t70pro`: the same commit as the host's packages
+(`mesa_rev` in `host/build-debs.sh`), upstream main with the PanVK and
+Panfrost work for Mali-G57 (Valhall with the job manager), the Android build
+commits of Waydroid's Mesa and the Android EGL and gralloc fixes. The
+container and Lomiri then draw with the same drivers; the two pins move
+together. Only the Mali drivers are built
 (`WAYDROID_MESA_GALLIUM_DRIVERS=panfrost`, `WAYDROID_MESA_VULKAN_DRIVERS=panfrost`).
 PanVK still gates Mali-G57 behind `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`; the
 image's init exports it. The interface and the compositor draw with OpenGL ES

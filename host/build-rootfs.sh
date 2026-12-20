@@ -61,15 +61,13 @@
 #                                    both GPU modes (--off-screen), to compare
 #                                    the two drivers
 #   libgles1                         libglvnd OpenGL ES 1.1 dispatch library
-#                                    for mesa-gl-v9
+#                                    for the T70's Mesa (host/build-debs.sh mesa)
 #   mesa-vulkan-panvk-v9             PanVK, Vulkan on the Mali-G57 in graphics
-#                                    mode K (host/build-debs.sh); its manifest is
-#                                    outside the loader's search path and only
-#                                    mode K names it
+#                                    mode K (host/build-debs.sh mesa); its
+#                                    manifest is outside the loader's search
+#                                    path and only mode K names it
 #                                    (usr/share/t70pro/gfx-mode-kms-vulkan.env)
-#   t70-mesa-integration4           prefer the private Mesa integration build
-#                                    in the package repository when supplied
-#   strace, wayland-utils            the measurement and diagnosis tools:
+#   strace, wayland-utils           the measurement and diagnosis tools:
 #                                    system calls and their time (strace)
 #                                    and what the compositor offers its
 #                                    clients (wayland-info), in either mode
@@ -124,16 +122,6 @@ if [ ! -f "$gst_good_deb" ] ||
     printf 'Required package missing or mismatched: %s. Run host/build-debs.sh %s gst-plugins-good1.0\n' "$gst_good_deb" "$debs" >&2
     exit 1
 fi
-mesa_package=mesa-vulkan-panvk-v9
-mesa_version=27.0.0~git20261206.e420a318195-1~ubuntu26.04+t70.1
-mesa_deb="$debs/t70-mesa-integration4_${mesa_version}_arm64.deb"
-if [ -e "$mesa_deb" ]; then
-    if [ "$(dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}' "$mesa_deb")" != "t70-mesa-integration4 $mesa_version arm64" ]; then
-        printf 'Private Mesa package metadata does not match %s\n' "$mesa_deb" >&2
-        exit 1
-    fi
-    mesa_package="t70-mesa-integration4=$mesa_version"
-fi
 plymouth_packages=(plymouth-label)
 plymouth_version=24.004.60+git20250831.4a3c171d-0ubuntu8+t70pro1
 if [ -e "$debs/plymouth_${plymouth_version}_arm64.deb" ] ||
@@ -165,7 +153,7 @@ extra_packages=(hybris-vulkan lomiri-keyboard-dict-ko lomiri-system-settings-ext
     swapspace
     kmscube glmark2-es2-drm glmark2-es2-wayland mesa-utils-bin vulkan-tools vkmark
     libdrm-tests drm-info
-    libgles1 "$mesa_package"
+    libgles1 mesa-vulkan-panvk-v9
     strace wayland-utils
     gstreamer1.0-tools v4l-utils gstreamer1.0-gl "gstreamer1.0-plugins-good=$gst_good_version"
     "libsecure-video-blit0=$secure_video_blit_version"
