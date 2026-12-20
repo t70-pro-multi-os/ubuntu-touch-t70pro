@@ -304,7 +304,7 @@ qtmir_rev=45d519b97c3eca3899c8cd823de70c9b90397825
 waydroid_url=https://github.com/waydroid/waydroid.git
 waydroid_rev=5b7e2e71be3f6bfaaaab3b461251dacaf1ce4991
 waydroid_packaging_url=https://github.com/t70-pro-multi-os/waydroid-packaging.git
-waydroid_packaging_rev=84b9da86bca73dc9198c86d83e708f5a27618690
+waydroid_packaging_rev=097df330048d84e4bda913bebe8972900aed34a1
 # Upstream waydroid-sensors master with timestamps, units and batch()
 # fixed (UBports' 26.04 build predates the fixes), built for 26.04.
 waydroid_sensors_url=https://github.com/t70-pro-multi-os/waydroid-sensors.git
